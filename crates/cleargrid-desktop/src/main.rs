@@ -1,32 +1,29 @@
 #![forbid(unsafe_code)]
 
+mod app_model;
 mod renderer;
 
-use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use engine_core::{col_index_to_label, CellValue};
-use functions_core::eval_with_core_functions;
+use app_model::DesktopModel;
+use engine_core::col_index_to_label;
 use renderer::FrameRenderer;
 use ui_grid::{AxisLayout, FormulaBar, FormulaBarMode, Selection, MAX_COLS, MAX_ROWS};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 const FORMULA_BAR_H: f32 = 34.0;
 const COL_HEADER_H: f32 = 24.0;
+const STATUS_BAR_H: f32 = 24.0;
 const ROW_HEADER_W: f32 = 58.0;
 const DEFAULT_ROW_H: u32 = 24;
 const DEFAULT_COL_W: u32 = 100;
-
-struct CellData {
-    raw: String,
-    display: String,
-}
 
 struct AppState {
     window: Option<Arc<Window>>,
@@ -37,44 +34,24 @@ struct AppState {
     scroll_y: u64,
     selection: Selection,
     cursor_pos: (f64, f64),
+    modifiers: ModifiersState,
     formula_bar: FormulaBar,
-    cells: BTreeMap<(u32, u32), CellData>,
+    model: DesktopModel,
     bench_frames: Option<u32>,
     bench_done: u32,
     bench_start: Option<Instant>,
 }
 
 impl AppState {
-    fn new(bench_frames: Option<u32>) -> Self {
-        let mut cells = BTreeMap::new();
-        let seed: &[(u32, u32, &str)] = &[
-            (1, 1, "ClearGrid"),
-            (1, 2, "Native Rust"),
-            (1, 3, "Status"),
-            (2, 1, "Rows"),
-            (2, 2, "1048576"),
-            (2, 3, "Virtualized"),
-            (3, 1, "Cols"),
-            (3, 2, "16384"),
-            (3, 3, "Virtualized"),
-            (4, 1, "Demo Formula"),
-            (4, 2, "=SUM(10,20,30)"),
-            (4, 3, "=ROUND(3.14159,2)"),
-        ];
-        for &(r, c, raw) in seed {
-            let display = eval_display(raw);
-            cells.insert(
-                (r, c),
-                CellData {
-                    raw: raw.to_owned(),
-                    display,
-                },
-            );
+    fn new(bench_frames: Option<u32>, initial_file: Option<PathBuf>) -> Self {
+        let mut model = DesktopModel::new();
+        if let Some(path) = initial_file {
+            if let Err(e) = model.open_file(&path) {
+                model.status_msg = format!("Open error: {e}");
+            }
         }
-
         let mut formula_bar = FormulaBar::new();
-        let init_raw = cells.get(&(1, 1)).map(|c| c.raw.as_str()).unwrap_or("");
-        formula_bar.begin_enter(init_raw);
+        formula_bar.begin_enter(model.raw_of(1, 1));
         formula_bar.set_mode(FormulaBarMode::Ready);
 
         Self {
@@ -86,8 +63,9 @@ impl AppState {
             scroll_y: 0,
             selection: Selection::range(1, 1, 1, 1),
             cursor_pos: (0.0, 0.0),
+            modifiers: ModifiersState::empty(),
             formula_bar,
-            cells,
+            model,
             bench_frames,
             bench_done: 0,
             bench_start: None,
@@ -95,26 +73,23 @@ impl AppState {
     }
 
     fn sync_formula_bar_to_active(&mut self) {
-        let key = (self.selection.active_row, self.selection.active_col);
-        let raw = self.cells.get(&key).map(|c| c.raw.clone()).unwrap_or_default();
+        let raw = self
+            .model
+            .raw_of(self.selection.active_row, self.selection.active_col)
+            .to_owned();
         self.formula_bar.begin_enter(&raw);
         self.formula_bar.set_mode(FormulaBarMode::Ready);
     }
 
     fn commit_formula_bar(&mut self) {
         let raw = self.formula_bar.commit();
-        let key = (self.selection.active_row, self.selection.active_col);
-        if raw.is_empty() {
-            self.cells.remove(&key);
-        } else {
-            let display = eval_display(&raw);
-            self.cells.insert(key, CellData { raw, display });
-        }
+        self.model
+            .set_cell_raw(self.selection.active_row, self.selection.active_col, &raw);
     }
 
     fn ensure_active_visible(&mut self, vw: f32, vh: f32) {
         let grid_w = (vw - ROW_HEADER_W).max(1.0) as u64;
-        let grid_h = (vh - FORMULA_BAR_H - COL_HEADER_H).max(1.0) as u64;
+        let grid_h = (vh - FORMULA_BAR_H - COL_HEADER_H - STATUS_BAR_H).max(1.0) as u64;
         let r_top = self.rows.offset_of(self.selection.active_row);
         let r_bot = r_top + u64::from(self.rows.size_of(self.selection.active_row));
         if r_top < self.scroll_y {
@@ -137,16 +112,27 @@ impl AppState {
         };
         let (vw, vh) = r.logical_size();
         let grid_top = FORMULA_BAR_H + COL_HEADER_H;
+        let status_top = (vh - STATUS_BAR_H).max(grid_top);
         let grid_w = (vw - ROW_HEADER_W).max(1.0);
-        let grid_h = (vh - grid_top).max(1.0);
+        let grid_h = (status_top - grid_top).max(1.0);
 
         let col_bg_bar = 0x00F2_F4_F7;
         let col_header_bg = 0x00EB_ED_F2;
         let col_line = 0x00D4_D9_E0;
-        let col_accent = 0x000F_7D_52; // ClearGrid green
+        let col_accent = 0x000F_7D_52;
         let col_text = 0x001F_24_2B;
         let col_muted = 0x0059_63_70;
         let col_white = 0x00FF_FF_FF;
+
+        let risk_score = self.model.risk_report.risk_score;
+        let risk_bg = if risk_score >= 50 {
+            0x00C6_28_28
+        } else if risk_score > 0 {
+            0x00B2_6A_00
+        } else {
+            col_accent
+        };
+        let risk_label = format!("RISK {risk_score}");
 
         let active_label = format!(
             "{}{}",
@@ -159,6 +145,12 @@ impl AppState {
             "fx  "
         };
         let fb_text = format!("{fb_prefix}{}", self.formula_bar.text());
+        let status_text = self
+            .model
+            .panel_text
+            .as_deref()
+            .unwrap_or(self.model.status_msg.as_str())
+            .to_owned();
 
         let Some((r_first, r_last)) = self.rows.visible_range(self.scroll_y, grid_h as u64 + 1) else {
             return;
@@ -169,29 +161,32 @@ impl AppState {
 
         let rows = &self.rows;
         let cols = &self.cols;
-        let cells = &self.cells;
+        let model = &self.model;
         let scroll_x = self.scroll_x;
         let scroll_y = self.scroll_y;
         let sel_bounds = self.selection.bounds();
 
         let _ = r.draw(|c| {
-            // Formula bar
+            // Formula bar + Risk badge
+            let badge_w = 82.0;
             c.fill_rect(0.0, 0.0, vw, FORMULA_BAR_H, col_bg_bar, 255);
             c.fill_rect(0.0, FORMULA_BAR_H - 1.0, vw, 1.0, col_line, 255);
             c.fill_rect(6.0, 5.0, 74.0, FORMULA_BAR_H - 10.0, col_white, 255);
-            c.fill_rect(88.0, 5.0, (vw - 96.0).max(40.0), FORMULA_BAR_H - 10.0, col_white, 255);
+            c.fill_rect(88.0, 5.0, (vw - 96.0 - badge_w - 8.0).max(40.0), FORMULA_BAR_H - 10.0, col_white, 255);
+            c.fill_rect(vw - badge_w - 6.0, 5.0, badge_w, FORMULA_BAR_H - 10.0, risk_bg, 255);
             c.draw_text(&active_label, 12.0, 22.0, 78.0, col_text);
-            c.draw_text(&fb_text, 94.0, 22.0, vw - 12.0, col_text);
+            c.draw_text(&fb_text, 94.0, 22.0, vw - badge_w - 16.0, col_text);
+            c.draw_text(&risk_label, vw - badge_w + 4.0, 22.0, vw - 8.0, col_white);
 
             // Headers background
             c.fill_rect(0.0, FORMULA_BAR_H, vw, COL_HEADER_H, col_header_bg, 255);
-            c.fill_rect(0.0, FORMULA_BAR_H, ROW_HEADER_W, vh - FORMULA_BAR_H, col_header_bg, 255);
+            c.fill_rect(0.0, FORMULA_BAR_H, ROW_HEADER_W, status_top - FORMULA_BAR_H, col_header_bg, 255);
 
-            // Rows, horizontal lines, row headers & cell text
+            // Rows, horizontal lines, row headers & live cell text
             for row in r_first..=r_last {
                 let ry = grid_top + (rows.offset_of(row) as f32 - scroll_y as f32);
                 let rh = rows.size_of(row) as f32;
-                if rh <= 0.0 || ry > vh {
+                if rh <= 0.0 || ry > status_top {
                     continue;
                 }
                 c.fill_rect(0.0, ry + rh - 1.0, vw, 1.0, col_line, 255);
@@ -204,8 +199,9 @@ impl AppState {
                     if cw <= 0.0 || cx > vw {
                         continue;
                     }
-                    if let Some(cell) = cells.get(&(row, col)) {
-                        c.draw_text(&cell.display, cx + 6.0, ry + rh * 0.72, cx + cw - 4.0, col_text);
+                    let disp = model.display_of(row, col);
+                    if !disp.is_empty() {
+                        c.draw_text(&disp, cx + 6.0, ry + rh * 0.72, cx + cw - 4.0, col_text);
                     }
                 }
             }
@@ -217,14 +213,14 @@ impl AppState {
                 if cw <= 0.0 || cx > vw {
                     continue;
                 }
-                c.fill_rect(cx + cw - 1.0, FORMULA_BAR_H, 1.0, vh - FORMULA_BAR_H, col_line, 255);
+                c.fill_rect(cx + cw - 1.0, FORMULA_BAR_H, 1.0, status_top - FORMULA_BAR_H, col_line, 255);
                 let clabel = col_index_to_label(col).unwrap_or_default();
                 c.draw_text(&clabel, cx + 8.0, FORMULA_BAR_H + 17.0, cx + cw - 4.0, col_muted);
             }
 
             // Header dividers
             c.fill_rect(0.0, grid_top - 1.0, vw, 1.0, col_line, 255);
-            c.fill_rect(ROW_HEADER_W - 1.0, FORMULA_BAR_H, 1.0, vh - FORMULA_BAR_H, col_line, 255);
+            c.fill_rect(ROW_HEADER_W - 1.0, FORMULA_BAR_H, 1.0, status_top - FORMULA_BAR_H, col_line, 255);
 
             // Selection rectangle
             let (r0, c0, r1, c1) = sel_bounds;
@@ -232,7 +228,7 @@ impl AppState {
             let sy = grid_top + (rows.offset_of(r0) as f32 - scroll_y as f32);
             let sw = (cols.offset_of(c1) + u64::from(cols.size_of(c1)) - cols.offset_of(c0)) as f32;
             let sh = (rows.offset_of(r1) + u64::from(rows.size_of(r1)) - rows.offset_of(r0)) as f32;
-            if sx + sw > ROW_HEADER_W && sy + sh > grid_top {
+            if sx + sw > ROW_HEADER_W && sy + sh > grid_top && sy < status_top {
                 c.fill_rect(sx, sy, sw, sh, col_accent, 26);
                 let b = 2.0;
                 c.fill_rect(sx, sy, sw, b, col_accent, 255);
@@ -240,29 +236,12 @@ impl AppState {
                 c.fill_rect(sx, sy, b, sh, col_accent, 255);
                 c.fill_rect(sx + sw - b, sy, b, sh, col_accent, 255);
             }
-        });
-    }
-}
 
-fn eval_display(raw: &str) -> String {
-    if !raw.starts_with('=') {
-        return raw.to_owned();
-    }
-    match eval_with_core_functions(raw) {
-        CellValue::Number(n) => {
-            if n.fract() == 0.0 && n.abs() < 1e15 {
-                format!("{}", n as i64)
-            } else {
-                format!("{n}")
-            }
-        }
-        CellValue::Text(s) => s,
-        CellValue::Bool(true) => "TRUE".to_owned(),
-        CellValue::Bool(false) => "FALSE".to_owned(),
-        CellValue::Error(e) => e.as_str().to_owned(),
-        CellValue::Empty => String::new(),
-        CellValue::Array { .. } => "#SPILL!".to_owned(),
-        CellValue::Image(img) => img.alt_text,
+            // Status / X-Ray / PR-diff bar
+            c.fill_rect(0.0, status_top, vw, STATUS_BAR_H, col_bg_bar, 255);
+            c.fill_rect(0.0, status_top, vw, 1.0, col_line, 255);
+            c.draw_text(&status_text, 10.0, status_top + 16.0, vw - 10.0, col_muted);
+        });
     }
 }
 
@@ -287,6 +266,16 @@ impl ApplicationHandler for AppState {
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::DroppedFile(path) => {
+                if let Err(e) = self.model.open_file(&path) {
+                    self.model.status_msg = format!("Open error: {e}");
+                }
+                self.sync_formula_bar_to_active();
+                if let Some(w) = self.window.as_ref() {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::Resized(size) => {
                 if let (Some(r), Some(w)) = (self.renderer.as_mut(), self.window.as_ref()) {
                     r.resize(size.width, size.height, w.scale_factor() as f32);
@@ -333,14 +322,58 @@ impl ApplicationHandler for AppState {
                 self.cursor_pos = (position.x, position.y);
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                let ctrl = self.modifiers.control_key() || self.modifiers.super_key();
                 let editing = self.formula_bar.mode() == FormulaBarMode::Edit;
+                if ctrl {
+                    if let Key::Character(ref ch) = event.logical_key {
+                        match ch.as_str().to_ascii_lowercase().as_str() {
+                            "z" => {
+                                self.model.undo();
+                                self.sync_formula_bar_to_active();
+                            }
+                            "y" => {
+                                self.model.redo();
+                                self.sync_formula_bar_to_active();
+                            }
+                            "s" => {
+                                let target = self
+                                    .model
+                                    .active_file
+                                    .clone()
+                                    .unwrap_or_else(|| PathBuf::from("workbook.cgrid"));
+                                if let Err(e) = self.model.save_file(&target) {
+                                    self.model.status_msg = format!("Save error: {e}");
+                                }
+                            }
+                            "o" => {
+                                if let Some(target) = self.model.active_file.clone() {
+                                    if let Err(e) = self.model.open_file(&target) {
+                                        self.model.status_msg = format!("Open error: {e}");
+                                    }
+                                    self.sync_formula_bar_to_active();
+                                } else {
+                                    self.model.status_msg = "Drop .xlsx/.cgrid or pass path arg".to_owned();
+                                }
+                            }
+                            "d" => self.model.toggle_xray(self.selection.active_row, self.selection.active_col),
+                            "b" => self.model.toggle_pr_diff(),
+                            _ => {}
+                        }
+                        if let Some(w) = self.window.as_ref() {
+                            w.request_redraw();
+                        }
+                        return;
+                    }
+                }
                 match event.logical_key {
                     Key::Named(NamedKey::F2) => {
                         let cur = self.formula_bar.text().to_owned();
                         self.formula_bar.begin_edit(&cur);
                     }
+                    Key::Named(NamedKey::F5) => self.model.recalculate_volatile(),
                     Key::Named(NamedKey::Escape) => {
                         self.formula_bar.cancel();
+                        self.model.panel_text = None;
                         self.sync_formula_bar_to_active();
                     }
                     Key::Named(NamedKey::Enter) => {
@@ -433,8 +466,13 @@ fn main() {
                 None
             }
         });
+    let initial_file = args
+        .iter()
+        .skip(1)
+        .find(|a| !a.starts_with("--") && !a.chars().all(|c| c.is_ascii_digit()))
+        .map(PathBuf::from);
 
     let event_loop = EventLoop::new().expect("create event loop");
-    let mut app = AppState::new(bench_frames);
+    let mut app = AppState::new(bench_frames, initial_file);
     let _ = event_loop.run_app(&mut app);
 }

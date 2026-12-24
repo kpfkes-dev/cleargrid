@@ -317,12 +317,16 @@ dependencies = [
 name = "cleargrid-desktop"
 version = "0.1.0"
 dependencies = [
+ "agent-bridge",
+ "auditing-views",
+ "calc-graph",
  "engine-core",
  "fontdue",
  "functions-core",
  "softbuffer",
  "ui-grid",
  "winit",
+ "xlsx-io",
 ]
 
 [[package]]
