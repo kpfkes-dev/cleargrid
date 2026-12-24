@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 10/14 — Next: `auditing-views`**
+Progress: **Completed: 11/14 — Next: `ui-grid`**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -18,7 +18,8 @@ Progress: **Completed: 10/14 — Next: `auditing-views`**
 - [x] `formatting-print-review` — 4-section number format engine, conditions, colors, dates/elapsed `[h]:mm:ss`, metric-compatible font fallbacks, print headers/footers & page count, protection & threaded comments (`2/2 conformance tests`, `41/41 oracle vectors`, `0 mismatches`)
 - [x] `settings-engine` — App & workbook options (calc mode, iterative, A1/R1C1, 1900/1904, recovery, themes, keybinds) (`3/3 conformance tests`, `40/40 oracle vectors`, `0 mismatches`)
 - [x] `analytics-solver` — Goal Seek, Data Tables, Scenario Manager, Solver (Simplex/NLP), Analysis ToolPak (`3/3 conformance tests`, `41/41 oracle vectors`, `0 mismatches`)
-- [ ] `auditing-views` — Precedents/dependents, Show Formulas, Evaluate Formula, Watch Window, error flags, views, status aggregates
+- [ ] gap: `solver-phase1-nlp-integer` — Phase-I Simplex for `>=`/`=`/negative-RHS constraints, NLP/GRG nonlinear solver, integer/binary branch-and-bound
+- [x] `auditing-views` — Precedents/dependents, Show Formulas, Evaluate Formula, Watch Window, error flags, views, status aggregates (`3/3 conformance tests`, `37/37 oracle vectors`, `0 mismatches`)
 - [ ] `ui-grid` — Native GPU virtualized grid (60–120 FPS), ribbon UX, Command Palette, formula bar, Flash Fill, checkboxes, shortcuts
 - [ ] `tables-charts` — Tables, AutoFilter, Data Validation, CondFmt (`priority`/`stopIfTrue`/`dxf`), Pivot Tables, Slicers, Sparklines, Charts
 - [ ] `parity-hardening` — Stress/fuzz suite, 100k+ row & 100MB+ `.xlsx` benchmarks, cold-start/RAM/binary size gates, gap sweep
