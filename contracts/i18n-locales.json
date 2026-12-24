@@ -1,0 +1,59 @@
+{
+  "module": "i18n-locales",
+  "version": "1.0",
+  "vectors": [
+    { "id": "loc_ru_sum", "op": "localize_formula", "input": { "formula": "=SUM(A1:A5,1.5)", "locale": "ru" }, "expected_type": "text", "expected_value": "=СУММ(A1:A5;1,5)" },
+    { "id": "can_ru_sum", "op": "canonicalize_formula", "input": { "formula": "=СУММ(A1:A5;1,5)", "locale": "ru" }, "expected_type": "text", "expected_value": "=SUM(A1:A5,1.5)" },
+    { "id": "loc_ru_if", "op": "localize_formula", "input": { "formula": "=IF(A1>1.2,\"SUM(1,2)\",AVERAGE(B1,B2))", "locale": "ru" }, "expected_type": "text", "expected_value": "=ЕСЛИ(A1>1,2;\"SUM(1,2)\";СРЗНАЧ(B1;B2))" },
+    { "id": "can_ru_if", "op": "canonicalize_formula", "input": { "formula": "=ЕСЛИ(A1>1,2;\"SUM(1,2)\";СРЗНАЧ(B1;B2))", "locale": "ru" }, "expected_type": "text", "expected_value": "=IF(A1>1.2,\"SUM(1,2)\",AVERAGE(B1,B2))" },
+    { "id": "loc_ru_vlookup", "op": "localize_formula", "input": { "formula": "=VLOOKUP(A1,B1:C5,2,FALSE)", "locale": "ru" }, "expected_type": "text", "expected_value": "=ВПР(A1;B1:C5;2;FALSE)" },
+    { "id": "can_ru_vlookup", "op": "canonicalize_formula", "input": { "formula": "=ВПР(A1;B1:C5;2;FALSE)", "locale": "ru" }, "expected_type": "text", "expected_value": "=VLOOKUP(A1,B1:C5,2,FALSE)" },
+    { "id": "loc_ru_xlookup", "op": "localize_formula", "input": { "formula": "=XLOOKUP(A1,B1:B5,C1:C5)", "locale": "ru" }, "expected_type": "text", "expected_value": "=ПРОСМОТРX(A1;B1:B5;C1:C5)" },
+    { "id": "can_ru_xlookup", "op": "canonicalize_formula", "input": { "formula": "=ПРОСМОТРX(A1;B1:B5;C1:C5)", "locale": "ru" }, "expected_type": "text", "expected_value": "=XLOOKUP(A1,B1:B5,C1:C5)" },
+    { "id": "loc_ru_count", "op": "localize_formula", "input": { "formula": "=COUNT(A1:A10)", "locale": "ru" }, "expected_type": "text", "expected_value": "=СЧЁТ(A1:A10)" },
+    { "id": "can_ru_count", "op": "canonicalize_formula", "input": { "formula": "=СЧЁТ(A1:A10)", "locale": "ru" }, "expected_type": "text", "expected_value": "=COUNT(A1:A10)" },
+    { "id": "loc_ru_arr", "op": "localize_formula", "input": { "formula": "=SUM({1,2;3,4})", "locale": "ru" }, "expected_type": "text", "expected_value": "=СУММ({1\\2;3\\4})" },
+    { "id": "can_ru_arr", "op": "canonicalize_formula", "input": { "formula": "=СУММ({1\\2;3\\4})", "locale": "ru" }, "expected_type": "text", "expected_value": "=SUM({1,2;3,4})" },
+    { "id": "loc_ru_sheet_quote", "op": "localize_formula", "input": { "formula": "=SUM('SUM,1'!A1,2.5)", "locale": "ru" }, "expected_type": "text", "expected_value": "=СУММ('SUM,1'!A1;2,5)" },
+    { "id": "can_ru_sheet_quote", "op": "canonicalize_formula", "input": { "formula": "=СУММ('SUM,1'!A1;2,5)", "locale": "ru" }, "expected_type": "text", "expected_value": "=SUM('SUM,1'!A1,2.5)" },
+    { "id": "loc_ru_regex", "op": "localize_formula", "input": { "formula": "=REGEXTEST(A1,\"a\")", "locale": "ru" }, "expected_type": "text", "expected_value": "=РЕГТЕСТ(A1;\"a\")" },
+    { "id": "can_ru_regex", "op": "canonicalize_formula", "input": { "formula": "=РЕГТЕСТ(A1;\"a\")", "locale": "ru" }, "expected_type": "text", "expected_value": "=REGEXTEST(A1,\"a\")" },
+
+    { "id": "loc_de_sum", "op": "localize_formula", "input": { "formula": "=SUM(A1:A5,2.5)", "locale": "de" }, "expected_type": "text", "expected_value": "=SUMME(A1:A5;2,5)" },
+    { "id": "can_de_sum", "op": "canonicalize_formula", "input": { "formula": "=SUMME(A1:A5;2,5)", "locale": "de" }, "expected_type": "text", "expected_value": "=SUM(A1:A5,2.5)" },
+    { "id": "loc_de_if", "op": "localize_formula", "input": { "formula": "=IF(A1=1,2,3)", "locale": "de" }, "expected_type": "text", "expected_value": "=WENN(A1=1;2;3)" },
+    { "id": "can_de_if", "op": "canonicalize_formula", "input": { "formula": "=WENN(A1=1;2;3)", "locale": "de" }, "expected_type": "text", "expected_value": "=IF(A1=1,2,3)" },
+    { "id": "loc_de_avg", "op": "localize_formula", "input": { "formula": "=AVERAGE(1,2)", "locale": "de" }, "expected_type": "text", "expected_value": "=MITTELWERT(1;2)" },
+    { "id": "loc_de_vlookup", "op": "localize_formula", "input": { "formula": "=VLOOKUP(A1,B1:C5,2)", "locale": "de" }, "expected_type": "text", "expected_value": "=SVERWEIS(A1;B1:C5;2)" },
+
+    { "id": "loc_fr_sum", "op": "localize_formula", "input": { "formula": "=SUM(1.5,2.5)", "locale": "fr" }, "expected_type": "text", "expected_value": "=SOMME(1,5;2,5)" },
+    { "id": "can_fr_sum", "op": "canonicalize_formula", "input": { "formula": "=SOMME(1,5;2,5)", "locale": "fr" }, "expected_type": "text", "expected_value": "=SUM(1.5,2.5)" },
+    { "id": "loc_fr_if", "op": "localize_formula", "input": { "formula": "=IF(A1,1,2)", "locale": "fr" }, "expected_type": "text", "expected_value": "=SI(A1;1;2)" },
+    { "id": "loc_fr_avg", "op": "localize_formula", "input": { "formula": "=AVERAGE(1,2)", "locale": "fr" }, "expected_type": "text", "expected_value": "=MOYENNE(1;2)" },
+
+    { "id": "loc_es_sum", "op": "localize_formula", "input": { "formula": "=SUM(1.5,2.5)", "locale": "es" }, "expected_type": "text", "expected_value": "=SUMA(1,5;2,5)" },
+    { "id": "can_es_sum", "op": "canonicalize_formula", "input": { "formula": "=SUMA(1,5;2,5)", "locale": "es" }, "expected_type": "text", "expected_value": "=SUM(1.5,2.5)" },
+    { "id": "loc_es_if", "op": "localize_formula", "input": { "formula": "=IF(A1,1,2)", "locale": "es" }, "expected_type": "text", "expected_value": "=SI(A1;1;2)" },
+    { "id": "loc_es_avg", "op": "localize_formula", "input": { "formula": "=AVERAGE(1,2)", "locale": "es" }, "expected_type": "text", "expected_value": "=PROMEDIO(1;2)" },
+
+    { "id": "loc_uk_sum", "op": "localize_formula", "input": { "formula": "=SUM(1.5,2.5)", "locale": "uk" }, "expected_type": "text", "expected_value": "=SUM(1,5;2,5)" },
+    { "id": "loc_en_id", "op": "localize_formula", "input": { "formula": "=SUM(1.5,2.5)", "locale": "en" }, "expected_type": "text", "expected_value": "=SUM(1.5,2.5)" },
+    { "id": "loc_ja_id", "op": "localize_formula", "input": { "formula": "=SUM(1.5,2.5)", "locale": "ja" }, "expected_type": "text", "expected_value": "=SUM(1.5,2.5)" },
+    { "id": "loc_zh_id", "op": "localize_formula", "input": { "formula": "=SUM(1.5,2.5)", "locale": "zh" }, "expected_type": "text", "expected_value": "=SUM(1.5,2.5)" },
+
+    { "id": "dir_en", "op": "locale_direction", "input": { "locale": "en" }, "expected_type": "text", "expected_value": "ltr" },
+    { "id": "dir_ru", "op": "locale_direction", "input": { "locale": "ru" }, "expected_type": "text", "expected_value": "ltr" },
+    { "id": "dir_ar", "op": "locale_direction", "input": { "locale": "ar" }, "expected_type": "text", "expected_value": "rtl" },
+    { "id": "dir_ja", "op": "locale_direction", "input": { "locale": "ja" }, "expected_type": "text", "expected_value": "ltr" },
+
+    { "id": "ui_en_home", "op": "ui_lookup", "input": { "locale": "en", "key": "tab_home" }, "expected_type": "text", "expected_value": "Home" },
+    { "id": "ui_ru_home", "op": "ui_lookup", "input": { "locale": "ru", "key": "tab_home" }, "expected_type": "text", "expected_value": "Главная" },
+    { "id": "ui_uk_home", "op": "ui_lookup", "input": { "locale": "uk", "key": "tab_home" }, "expected_type": "text", "expected_value": "Головна" },
+    { "id": "ui_de_home", "op": "ui_lookup", "input": { "locale": "de", "key": "tab_home" }, "expected_type": "text", "expected_value": "Start" },
+    { "id": "ui_ar_home", "op": "ui_lookup", "input": { "locale": "ar", "key": "tab_home" }, "expected_type": "text", "expected_value": "الرئيسية" },
+
+    { "id": "fmt_en", "op": "format_num_locale", "input": { "value": "1234567.89", "decimals": 2, "locale": "en" }, "expected_type": "text", "expected_value": "1,234,567.89" },
+    { "id": "fmt_ru", "op": "format_num_locale", "input": { "value": "1234567.89", "decimals": 2, "locale": "ru" }, "expected_type": "text", "expected_value": "1 234 567,89" },
+    { "id": "fmt_de", "op": "format_num_locale", "input": { "value": "1234567.89", "decimals": 2, "locale": "de" }, "expected_type": "text", "expected_value": "1.234.567,89" }
+  ]
+}

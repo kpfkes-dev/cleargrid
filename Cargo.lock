@@ -30,6 +30,7 @@ dependencies = [
  "engine-core",
  "formula-parser",
  "functions-core",
+ "i18n-locales",
 ]
 
 [[package]]
