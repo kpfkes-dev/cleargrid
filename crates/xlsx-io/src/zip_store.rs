@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::deflate::deflate_raw;
 use crate::inflate::inflate_raw;
 use crate::security::{check_zip_bomb, validate_zip_path, PackageError, ZipLimits};
 
@@ -86,6 +87,73 @@ pub fn write_zip_store(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, P
     out.extend_from_slice(&cd_size.to_le_bytes());
     out.extend_from_slice(&cd_offset.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes()); // comment len
+
+    Ok(out)
+}
+
+/// Writes a DEFLATE-compressed (method 8) ZIP archive with CRC-32 checksums and central directory.
+pub fn write_zip_deflate(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PackageError> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+
+    for (name, data) in entries {
+        validate_zip_path(name)?;
+        let name_bytes = name.as_bytes();
+        let checksum = crc32(data);
+        let compressed = deflate_raw(data);
+        let comp_size = compressed.len() as u32;
+        let uncomp_size = data.len() as u32;
+        let local_offset = out.len() as u32;
+
+        // Local file header (30 bytes)
+        out.extend_from_slice(&LOCAL_FILE_SIG.to_le_bytes());
+        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&8u16.to_le_bytes()); // method = DEFLATE
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        out.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        out.extend_from_slice(&checksum.to_le_bytes());
+        out.extend_from_slice(&comp_size.to_le_bytes());
+        out.extend_from_slice(&uncomp_size.to_le_bytes());
+        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(&compressed);
+
+        // Central directory header (46 bytes)
+        central.extend_from_slice(&CENTRAL_DIR_SIG.to_le_bytes());
+        central.extend_from_slice(&20u16.to_le_bytes()); // version made by
+        central.extend_from_slice(&20u16.to_le_bytes()); // version needed
+        central.extend_from_slice(&0u16.to_le_bytes()); // flags
+        central.extend_from_slice(&8u16.to_le_bytes()); // method = DEFLATE
+        central.extend_from_slice(&0u16.to_le_bytes()); // mod time
+        central.extend_from_slice(&0u16.to_le_bytes()); // mod date
+        central.extend_from_slice(&checksum.to_le_bytes());
+        central.extend_from_slice(&comp_size.to_le_bytes());
+        central.extend_from_slice(&uncomp_size.to_le_bytes());
+        central.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        central.extend_from_slice(&0u16.to_le_bytes()); // comment len
+        central.extend_from_slice(&0u16.to_le_bytes()); // disk start
+        central.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+        central.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+        central.extend_from_slice(&local_offset.to_le_bytes());
+        central.extend_from_slice(name_bytes);
+    }
+
+    let cd_offset = out.len() as u32;
+    let cd_size = central.len() as u32;
+    out.extend_from_slice(&central);
+
+    let count = entries.len() as u16;
+    out.extend_from_slice(&EOCD_SIG.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
 
     Ok(out)
 }
