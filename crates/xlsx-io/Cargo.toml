@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "xlsx-io"
 version.workspace = true
 edition.workspace = true

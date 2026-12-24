@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `xlsx-io`: lossless, security-hardened ECMA-376 `.xlsx`/`.xltx` package I/O.
 
