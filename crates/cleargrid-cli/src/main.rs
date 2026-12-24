@@ -870,6 +870,14 @@ fn main() {
             let top_n = extract_json_u32(trimmed, "top_n").unwrap_or(10) as usize;
             calc_graph::heatmap_to_json(&session.recalc_heatmap(top_n))
         }
+        "command_list" => agent_bridge::catalog_to_json(),
+        "command_exec" => {
+            let mut session = BridgeSession::new();
+            session.set_mode(PermissionMode::ReadWrite);
+            let cmd = extract_json_string(trimmed, "command").unwrap_or_default();
+            let arg = extract_json_string(trimmed, "arg").unwrap_or_default();
+            agent_bridge::dispatch_command(&mut session, &cmd, &arg).to_json()
+        }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };
     println!("{out}");

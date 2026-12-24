@@ -1,0 +1,358 @@
+#![forbid(unsafe_code)]
+
+//! Unified ribbon widgets (`big_button`, `small_button`, `split_button`, `toggle_button`)
+//! and `RibbonOverflow` layout validator guaranteeing no ribbon tab clips or overflows.
+
+use egui::{Align2, FontId, Rect, Response, Sense, Stroke, Ui, Vec2};
+
+use crate::icons::{self, Icon};
+use crate::theme::Tokens;
+
+pub const BIG_BTN_W: f32 = 58.0;
+pub const BIG_BTN_H: f32 = 60.0;
+pub const SMALL_BTN_H: f32 = 24.0;
+pub const SPLIT_CHEVRON_W: f32 = 16.0;
+#[allow(dead_code)]
+pub const RIBBON_GAP: f32 = 4.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RibbonItemKind {
+    Big,
+    Small,
+    Split,
+    Toggle,
+    Separator,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RibbonItemSpec {
+    pub command_id: &'static str,
+    pub label: &'static str,
+    pub icon: Icon,
+    pub kind: RibbonItemKind,
+    pub width_hint: f32,
+}
+
+impl RibbonItemSpec {
+    pub const fn big(command_id: &'static str, label: &'static str, icon: Icon) -> Self {
+        Self {
+            command_id,
+            label,
+            icon,
+            kind: RibbonItemKind::Big,
+            width_hint: BIG_BTN_W,
+        }
+    }
+
+    pub const fn small(command_id: &'static str, label: &'static str, icon: Icon, w: f32) -> Self {
+        Self {
+            command_id,
+            label,
+            icon,
+            kind: RibbonItemKind::Small,
+            width_hint: w,
+        }
+    }
+
+    pub const fn split(command_id: &'static str, label: &'static str, icon: Icon) -> Self {
+        Self {
+            command_id,
+            label,
+            icon,
+            kind: RibbonItemKind::Split,
+            width_hint: BIG_BTN_W + SPLIT_CHEVRON_W,
+        }
+    }
+
+    pub const fn toggle(command_id: &'static str, label: &'static str, icon: Icon, w: f32) -> Self {
+        Self {
+            command_id,
+            label,
+            icon,
+            kind: RibbonItemKind::Toggle,
+            width_hint: w,
+        }
+    }
+
+    pub const fn sep() -> Self {
+        Self {
+            command_id: "",
+            label: "",
+            icon: Icon::Plus,
+            kind: RibbonItemKind::Separator,
+            width_hint: 9.0,
+        }
+    }
+}
+
+/// Deterministic overflow check for one ribbon tab strip.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct RibbonOverflow {
+    pub tab: &'static str,
+    pub required_width: f32,
+    pub available_width: f32,
+    pub overflows: bool,
+    pub overflow_px: f32,
+}
+
+#[allow(dead_code)]
+impl RibbonOverflow {
+    pub fn check(tab: &'static str, items: &[RibbonItemSpec], available_width: f32) -> Self {
+        let mut req = 12.0; // left+right padding
+        for (idx, it) in items.iter().enumerate() {
+            if idx > 0 {
+                req += RIBBON_GAP;
+            }
+            req += it.width_hint;
+        }
+        let overflow_px = (req - available_width).max(0.0);
+        Self {
+            tab,
+            required_width: req,
+            available_width,
+            overflows: overflow_px > 0.0,
+            overflow_px,
+        }
+    }
+}
+
+/// Tall icon-over-label ribbon button.
+pub fn big_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, active: bool) -> Response {
+    let size = Vec2::new(BIG_BTN_W, BIG_BTN_H);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let bg = if active {
+            tokens.bg_active
+        } else if resp.hovered() {
+            tokens.bg_hover
+        } else {
+            tokens.bg_ribbon
+        };
+        let border = if active {
+            Stroke::new(1.0, tokens.accent)
+        } else if resp.hovered() {
+            Stroke::new(1.0, tokens.border)
+        } else {
+            Stroke::NONE
+        };
+        ui.painter().rect_filled(rect, 4.0, bg);
+        if border != Stroke::NONE {
+            ui.painter().rect_stroke(rect, 4.0, border, egui::StrokeKind::Inside);
+        }
+        let icon_rect = Rect::from_center_size(
+            egui::Pos2::new(rect.center().x, rect.top() + 21.0),
+            Vec2::splat(22.0),
+        );
+        icons::draw(ui.painter(), icon, icon_rect, tokens.icon_primary);
+        ui.painter().text(
+            egui::Pos2::new(rect.center().x, rect.bottom() - 12.0),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(11.0),
+            tokens.text_primary,
+        );
+    }
+    resp
+}
+
+/// Compact horizontal icon+label ribbon button.
+pub fn small_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, width: f32) -> Response {
+    toggle_button(ui, tokens, icon, label, width, false)
+}
+
+/// Toggleable compact horizontal ribbon button.
+pub fn toggle_button(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    icon: Icon,
+    label: &str,
+    width: f32,
+    active: bool,
+) -> Response {
+    let size = Vec2::new(width.max(28.0), SMALL_BTN_H);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if ui.is_rect_visible(rect) {
+        let bg = if active {
+            tokens.bg_active
+        } else if resp.hovered() {
+            tokens.bg_hover
+        } else {
+            tokens.bg_ribbon
+        };
+        let border = if active {
+            Stroke::new(1.0, tokens.accent)
+        } else if resp.hovered() {
+            Stroke::new(1.0, tokens.border)
+        } else {
+            Stroke::NONE
+        };
+        ui.painter().rect_filled(rect, 3.0, bg);
+        if border != Stroke::NONE {
+            ui.painter().rect_stroke(rect, 3.0, border, egui::StrokeKind::Inside);
+        }
+        let icon_rect = Rect::from_center_size(
+            egui::Pos2::new(rect.left() + 13.0, rect.center().y),
+            Vec2::splat(14.0),
+        );
+        icons::draw(ui.painter(), icon, icon_rect, tokens.icon_primary);
+        ui.painter().text(
+            egui::Pos2::new(rect.left() + 25.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(11.5),
+            tokens.text_primary,
+        );
+    }
+    resp
+}
+
+/// Split button returning `(primary_clicked, menu_clicked)`.
+pub fn split_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str) -> (Response, Response) {
+    let total = Vec2::new(BIG_BTN_W + SPLIT_CHEVRON_W, BIG_BTN_H);
+    let (outer, _) = ui.allocate_exact_size(total, Sense::hover());
+    let main_rect = Rect::from_min_size(outer.min, Vec2::new(BIG_BTN_W, BIG_BTN_H));
+    let drop_rect = Rect::from_min_size(
+        egui::Pos2::new(main_rect.right(), outer.top()),
+        Vec2::new(SPLIT_CHEVRON_W, BIG_BTN_H),
+    );
+    let main_resp = ui.interact(main_rect, ui.id().with(("split_main", label)), Sense::click());
+    let drop_resp = ui.interact(drop_rect, ui.id().with(("split_drop", label)), Sense::click());
+
+    if ui.is_rect_visible(outer) {
+        let main_bg = if main_resp.hovered() {
+            tokens.bg_hover
+        } else {
+            tokens.bg_ribbon
+        };
+        let drop_bg = if drop_resp.hovered() {
+            tokens.bg_hover
+        } else {
+            tokens.bg_ribbon
+        };
+        ui.painter().rect_filled(main_rect, 4.0, main_bg);
+        ui.painter().rect_filled(drop_rect, 4.0, drop_bg);
+        if main_resp.hovered() || drop_resp.hovered() {
+            ui.painter()
+                .rect_stroke(outer, 4.0, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+        }
+        let icon_rect = Rect::from_center_size(
+            egui::Pos2::new(main_rect.center().x, main_rect.top() + 21.0),
+            Vec2::splat(22.0),
+        );
+        icons::draw(ui.painter(), icon, icon_rect, tokens.icon_primary);
+        ui.painter().text(
+            egui::Pos2::new(main_rect.center().x, main_rect.bottom() - 12.0),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(11.0),
+            tokens.text_primary,
+        );
+        let chev = Rect::from_center_size(drop_rect.center(), Vec2::splat(10.0));
+        icons::draw(ui.painter(), Icon::ChevronDown, chev, tokens.icon_muted);
+    }
+    (main_resp, drop_resp)
+}
+
+/// Vertical hairline separator between ribbon groups.
+pub fn ribbon_separator(ui: &mut Ui, tokens: &Tokens) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(9.0, BIG_BTN_H - 8.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        ui.painter().line_segment(
+            [
+                egui::Pos2::new(rect.center().x, rect.top() + 4.0),
+                egui::Pos2::new(rect.center().x, rect.bottom() - 4.0),
+            ],
+            Stroke::new(1.0, tokens.border),
+        );
+    }
+}
+
+/// Default ribbon tab definitions used by both UI rendering and overflow tests.
+pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
+    const HOME: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("home.paste", "Paste", Icon::Paste),
+        RibbonItemSpec::small("home.copy", "Copy", Icon::Copy, 66.0),
+        RibbonItemSpec::small("home.cut", "Cut", Icon::Cut, 58.0),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::big("home.undo", "Undo", Icon::Undo),
+        RibbonItemSpec::big("home.redo", "Redo", Icon::Redo),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::toggle("home.bold", "Bold", Icon::Bold, 64.0),
+        RibbonItemSpec::toggle("home.italic", "Italic", Icon::Italic, 66.0),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::split("home.autosum", "AutoSum", Icon::Sum),
+        RibbonItemSpec::big("home.clear", "Clear", Icon::Clear),
+    ];
+    const INSERT: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("insert.table", "Table", Icon::Table),
+        RibbonItemSpec::big("insert.pivot", "Pivot", Icon::Pivot),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::split("insert.chart", "Chart", Icon::Chart),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::big("insert.function", "Function", Icon::Function),
+        RibbonItemSpec::big("insert.comment", "Comment", Icon::Comment),
+    ];
+    const DATA: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("data.sort_asc", "Sort A-Z", Icon::SortAsc),
+        RibbonItemSpec::big("data.sort_desc", "Sort Z-A", Icon::SortDesc),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::toggle("data.filter", "Filter", Icon::Filter, 74.0),
+        RibbonItemSpec::big("data.validation", "Validate", Icon::Validate),
+        RibbonItemSpec::big("data.dedupe", "Dedupe", Icon::Dedupe),
+    ];
+    const FORMULAS: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("formulas.recalc", "Recalc", Icon::Recalc),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::big("formulas.xray", "X-Ray", Icon::XRay),
+        RibbonItemSpec::big("formulas.heatmap", "Heatmap", Icon::Heatmap),
+        RibbonItemSpec::toggle("formulas.show", "Show fx", Icon::Function, 82.0),
+    ];
+    const REVIEW: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("review.pr_diff", "PR Diff", Icon::PrDiff),
+        RibbonItemSpec::small("review.accept", "Accept", Icon::Accept, 76.0),
+        RibbonItemSpec::small("review.reject", "Reject", Icon::Reject, 74.0),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::big("review.risk", "Risk", Icon::Shield),
+        RibbonItemSpec::toggle("review.protect", "Protect", Icon::Shield, 78.0),
+    ];
+    const VIEW: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("view.theme_toggle", "Theme", Icon::SunMoon),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::small("view.zoom_in", "Zoom +", Icon::ZoomIn, 78.0),
+        RibbonItemSpec::small("view.zoom_out", "Zoom -", Icon::ZoomOut, 78.0),
+        RibbonItemSpec::small("view.zoom_reset", "100%", Icon::ZoomIn, 66.0),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::toggle("view.gridlines", "Grid", Icon::Gridlines, 64.0),
+        RibbonItemSpec::toggle("view.headers", "Headers", Icon::Headers, 82.0),
+        RibbonItemSpec::toggle("view.freeze", "Freeze", Icon::Freeze, 76.0),
+    ];
+    vec![
+        ("Home", HOME),
+        ("Insert", INSERT),
+        ("Data", DATA),
+        ("Formulas", FORMULAS),
+        ("Review", REVIEW),
+        ("View", VIEW),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_ribbon_tab_overflows_min_desktop_width() {
+        // Minimum supported desktop viewport width: 960 logical px.
+        let min_width = 960.0;
+        for (tab, items) in ribbon_tabs() {
+            let check = RibbonOverflow::check(tab, items, min_width);
+            assert!(
+                !check.overflows,
+                "ribbon tab '{tab}' overflows {min_width}px: required {:.1}px (+{:.1}px)",
+                check.required_width,
+                check.overflow_px
+            );
+        }
+    }
+}

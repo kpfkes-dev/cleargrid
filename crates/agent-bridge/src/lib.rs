@@ -3,11 +3,16 @@
 //! ClearGrid `agent-bridge`: built-in MCP / JSON-RPC 2.0 server with `read_only` default,
 //! undoable transactional edits, and isolated Agent Sandbox Branches with PR-style diff review.
 
+pub mod commands;
 mod sandbox;
 pub mod udf_sandbox;
 
 use std::collections::BTreeMap;
 
+pub use commands::{
+    all_commands, catalog_to_json, commands_in, dispatch_command, lookup_command,
+    CommandCategory, CommandHandler, CommandSpec, DispatchResult, COMMAND_CATALOG,
+};
 pub use sandbox::{BranchDiff, CellDiff};
 use sandbox::SandboxBranch;
 pub use udf_sandbox::{
@@ -133,6 +138,8 @@ impl BridgeSession {
             "reject_branch",
             "xray_formula",
             "recalc_heatmap",
+            "commands/list",
+            "commands/exec",
         ]
     }
 
@@ -416,7 +423,51 @@ impl BridgeSession {
                     calc_graph::heatmap_to_json(&hm)
                 )
             }
+            "commands/list" => {
+                format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{}}}",
+                    commands::catalog_to_json()
+                )
+            }
+            "commands/exec" => {
+                let cmd_id = extract_str(trimmed, "command").unwrap_or_default();
+                let arg = extract_str(trimmed, "arg").unwrap_or_default();
+                let res = commands::dispatch_command(self, &cmd_id, &arg);
+                format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{}}}",
+                    res.to_json()
+                )
+            }
             _ => jsonrpc_err(id, &BridgeError::MethodNotFound),
+        }
+    }
+}
+
+impl CommandHandler for BridgeSession {
+    fn execute(&mut self, id: &str, arg: &str) -> DispatchResult {
+        match id {
+            "home.undo" => match self.undo() {
+                Ok(changed) => DispatchResult::Ok(format!("undo={changed}")),
+                Err(e) => DispatchResult::Error(e.as_str().to_owned()),
+            },
+            "home.redo" => match self.redo() {
+                Ok(changed) => DispatchResult::Ok(format!("redo={changed}")),
+                Err(e) => DispatchResult::Error(e.as_str().to_owned()),
+            },
+            "formulas.xray" => DispatchResult::Ok(self.xray_formula(arg).to_json()),
+            "formulas.heatmap" => {
+                let top_n = arg.trim().parse::<usize>().unwrap_or(10);
+                DispatchResult::Ok(calc_graph::heatmap_to_json(&self.recalc_heatmap(top_n)))
+            }
+            "review.accept" => match self.accept_branch(arg) {
+                Ok(n) => DispatchResult::Ok(format!("accepted={n}")),
+                Err(e) => DispatchResult::Error(e.as_str().to_owned()),
+            },
+            "review.reject" => match self.reject_branch(arg) {
+                Ok(()) => DispatchResult::Ok(format!("rejected={arg}")),
+                Err(e) => DispatchResult::Error(e.as_str().to_owned()),
+            },
+            other => DispatchResult::Ok(format!("dispatched:{other}")),
         }
     }
 }

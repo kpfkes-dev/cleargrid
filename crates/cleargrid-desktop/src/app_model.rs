@@ -37,6 +37,13 @@ pub enum PanelKind {
     PrDiff,
 }
 
+#[derive(Debug, Clone)]
+pub struct RecentEntry {
+    pub name: String,
+    pub path: PathBuf,
+    pub subtitle: String,
+}
+
 pub struct DesktopModel {
     pub workbook: Workbook,
     pub history: CommandHistory,
@@ -45,7 +52,9 @@ pub struct DesktopModel {
     pub bridge: BridgeSession,
     pub sheet_idx: usize,
     pub sheet_name: String,
+    pub sheet_names: Vec<String>,
     pub active_file: Option<PathBuf>,
+    pub recent_files: Vec<RecentEntry>,
     pub risk_report: RiskReport,
     pub raw_cells: BTreeMap<(u32, u32), String>,
     pub status_msg: String,
@@ -76,8 +85,10 @@ impl DesktopModel {
             },
             bridge: BridgeSession::new(),
             sheet_idx,
-            sheet_name,
+            sheet_name: sheet_name.clone(),
+            sheet_names: vec![sheet_name],
             active_file: None,
+            recent_files: Vec::new(),
             risk_report: audit_workbook_risk(&[]),
             raw_cells: BTreeMap::new(),
             status_msg: "Ready".to_owned(),
@@ -106,6 +117,79 @@ impl DesktopModel {
         }
         model.recalculate_and_audit();
         model
+    }
+
+    pub fn reset_blank(&mut self) {
+        let mut fresh = Self::new();
+        fresh.recent_files = self.recent_files.clone();
+        fresh.status_msg = "New workbook".to_owned();
+        *self = fresh;
+    }
+
+    pub fn add_sheet(&mut self) {
+        let n = self.sheet_names.len() + 1;
+        let name = format!("Sheet{n}");
+        if let Ok(idx) = self.workbook.add_sheet(&name) {
+            let _ = self.calc.add_sheet(&name);
+            self.sheet_names.push(name.clone());
+            self.sheet_idx = idx;
+            self.sheet_name = name;
+            self.status_msg = format!("Added {}", self.sheet_name);
+        }
+    }
+
+    pub fn select_sheet(&mut self, idx: usize) {
+        if let Some(name) = self.sheet_names.get(idx).cloned() {
+            self.sheet_idx = idx;
+            self.sheet_name = name;
+            self.status_msg = format!("Sheet: {}", self.sheet_name);
+        }
+    }
+
+    pub fn selection_stats(&self, r0: u32, c0: u32, r1: u32, c1: u32) -> (usize, usize, f64) {
+        let mut count = 0usize;
+        let mut num_count = 0usize;
+        let mut sum = 0.0f64;
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                if let Some(raw) = self.raw_cells.get(&(r, c)) {
+                    if !raw.is_empty() {
+                        count += 1;
+                        let disp = self.display_of(r, c);
+                        if let Ok(n) = disp.parse::<f64>() {
+                            if n.is_finite() {
+                                sum += n;
+                                num_count += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (count, num_count, sum)
+    }
+
+    pub fn record_recent(&mut self, path: &Path) {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("workbook")
+            .to_owned();
+        let subtitle = path
+            .parent()
+            .and_then(|p| p.to_str())
+            .unwrap_or("")
+            .to_owned();
+        self.recent_files.retain(|e| e.path != path);
+        self.recent_files.insert(
+            0,
+            RecentEntry {
+                name,
+                path: path.to_path_buf(),
+                subtitle,
+            },
+        );
+        self.recent_files.truncate(8);
     }
 
     fn key(&self, r: u32, c: u32) -> CellKey {
@@ -417,6 +501,7 @@ impl DesktopModel {
         };
         self.load_package(pkg);
         self.active_file = Some(path.to_path_buf());
+        self.record_recent(path);
         self.status_msg = format!(
             "Opened {} ({} cells, risk {})",
             path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
@@ -437,6 +522,7 @@ impl DesktopModel {
             .map(|s| s.name.clone())
             .unwrap_or_else(|| "Sheet1".to_owned());
         self.sheet_name = name.clone();
+        self.sheet_names = vec![name.clone()];
         self.sheet_idx = self.workbook.add_sheet(&name).expect("add sheet");
         let _ = self.calc.add_sheet(&name);
 
@@ -478,6 +564,7 @@ impl DesktopModel {
         };
         fs::write(path, bytes).map_err(|e| e.to_string())?;
         self.active_file = Some(path.to_path_buf());
+        self.record_recent(path);
         self.status_msg = format!(
             "Saved {}",
             path.file_name().and_then(|n| n.to_str()).unwrap_or("file")
