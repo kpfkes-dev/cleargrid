@@ -35,6 +35,47 @@ pub enum PanelKind {
     None,
     XRay,
     PrDiff,
+    Risk,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BorderPreset {
+    #[default]
+    None,
+    All,
+    Bottom,
+    ThickBox,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum NumberFmt {
+    #[default]
+    General,
+    Number2,
+    Currency,
+    Percent,
+    Date,
+    Text,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CellStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub fg_rgb: Option<[u8; 3]>,
+    pub bg_rgb: Option<[u8; 3]>,
+    pub border: BorderPreset,
+    pub align: HAlign,
+    pub num_fmt: NumberFmt,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +98,8 @@ pub struct DesktopModel {
     pub recent_files: Vec<RecentEntry>,
     pub risk_report: RiskReport,
     pub raw_cells: BTreeMap<(u32, u32), String>,
+    pub cell_styles: BTreeMap<(u32, u32), CellStyle>,
+    pub clipboard: String,
     pub status_msg: String,
     pub panel_kind: PanelKind,
     pub panel_title: String,
@@ -91,6 +134,8 @@ impl DesktopModel {
             recent_files: Vec::new(),
             risk_report: audit_workbook_risk(&[]),
             raw_cells: BTreeMap::new(),
+            cell_styles: BTreeMap::new(),
+            clipboard: String::new(),
             status_msg: "Ready".to_owned(),
             panel_kind: PanelKind::None,
             panel_title: String::new(),
@@ -144,6 +189,171 @@ impl DesktopModel {
             self.sheet_name = name;
             self.status_msg = format!("Sheet: {}", self.sheet_name);
         }
+    }
+
+    pub fn rename_sheet(&mut self, idx: usize, new_name: &str) {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if let Some(slot) = self.sheet_names.get_mut(idx) {
+            *slot = trimmed.to_owned();
+            if self.sheet_idx == idx {
+                self.sheet_name = trimmed.to_owned();
+            }
+            self.status_msg = format!("Renamed sheet to {trimmed}");
+        }
+    }
+
+    pub fn style_of(&self, r: u32, c: u32) -> CellStyle {
+        self.cell_styles.get(&(r, c)).copied().unwrap_or_default()
+    }
+
+    pub fn set_style(&mut self, r: u32, c: u32, style: CellStyle) {
+        if style == CellStyle::default() {
+            self.cell_styles.remove(&(r, c));
+        } else {
+            self.cell_styles.insert((r, c), style);
+        }
+    }
+
+    pub fn display_styled(&self, r: u32, c: u32) -> String {
+        let base = self.display_of(r, c);
+        if base.is_empty() {
+            return base;
+        }
+        let fmt = self.style_of(r, c).num_fmt;
+        if fmt == NumberFmt::General || fmt == NumberFmt::Text {
+            return base;
+        }
+        let Ok(n) = base.parse::<f64>() else {
+            return base;
+        };
+        match fmt {
+            NumberFmt::Number2 => format!("{n:.2}"),
+            NumberFmt::Currency => format!("${n:.2}"),
+            NumberFmt::Percent => format!("{:.1}%", n * 100.0),
+            NumberFmt::Date => format!("Serial {}", n.round() as i64),
+            NumberFmt::General | NumberFmt::Text => base,
+        }
+    }
+
+    pub fn find_matches(&self, query: &str, match_case: bool) -> Vec<(u32, u32)> {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let q = if match_case {
+            query.to_owned()
+        } else {
+            query.to_lowercase()
+        };
+        let mut out = Vec::new();
+        for (&(r, c), raw) in &self.raw_cells {
+            let hay = if match_case {
+                raw.clone()
+            } else {
+                raw.to_lowercase()
+            };
+            if hay.contains(&q) {
+                out.push((r, c));
+            }
+        }
+        out
+    }
+
+    pub fn replace_cell(&mut self, r: u32, c: u32, query: &str, replacement: &str, match_case: bool) -> bool {
+        let raw = self.raw_of(r, c).to_owned();
+        if query.is_empty() || raw.is_empty() {
+            return false;
+        }
+        let updated = if match_case {
+            if !raw.contains(query) {
+                return false;
+            }
+            raw.replace(query, replacement)
+        } else {
+            let lo_raw = raw.to_lowercase();
+            let lo_q = query.to_lowercase();
+            if let Some(pos) = lo_raw.find(&lo_q) {
+                let mut s = raw.clone();
+                s.replace_range(pos..pos + lo_q.len(), replacement);
+                s
+            } else {
+                return false;
+            }
+        };
+        self.set_cell_raw(r, c, &updated);
+        true
+    }
+
+    pub fn replace_all(&mut self, query: &str, replacement: &str, match_case: bool) -> usize {
+        let hits = self.find_matches(query, match_case);
+        let mut count = 0usize;
+        for (r, c) in hits {
+            if self.replace_cell(r, c, query, replacement, match_case) {
+                count += 1;
+            }
+        }
+        self.status_msg = format!("Replaced {count} cell(s)");
+        count
+    }
+
+    pub fn insert_row(&mut self, at_row: u32) {
+        let prev = std::mem::take(&mut self.raw_cells);
+        for ((r, c), v) in prev {
+            let nr = if r >= at_row { r + 1 } else { r };
+            self.raw_cells.insert((nr, c), v);
+        }
+        let prev_styles = std::mem::take(&mut self.cell_styles);
+        for ((r, c), st) in prev_styles {
+            let nr = if r >= at_row { r + 1 } else { r };
+            self.cell_styles.insert((nr, c), st);
+        }
+        self.status_msg = format!("Inserted row {at_row}");
+    }
+
+    pub fn delete_row(&mut self, at_row: u32) {
+        let prev = std::mem::take(&mut self.raw_cells);
+        for ((r, c), v) in prev {
+            if r == at_row {
+                continue;
+            }
+            let nr = if r > at_row { r - 1 } else { r };
+            self.raw_cells.insert((nr, c), v);
+        }
+        let prev_styles = std::mem::take(&mut self.cell_styles);
+        for ((r, c), st) in prev_styles {
+            if r == at_row {
+                continue;
+            }
+            let nr = if r > at_row { r - 1 } else { r };
+            self.cell_styles.insert((nr, c), st);
+        }
+        self.status_msg = format!("Deleted row {at_row}");
+    }
+
+    pub fn toggle_risk_panel(&mut self) {
+        if self.panel_kind == PanelKind::Risk {
+            self.close_panel();
+            return;
+        }
+        self.recalculate_and_audit();
+        self.panel_kind = PanelKind::Risk;
+        self.panel_title = format!("Workbook Risk Audit (score: {})", self.risk_report.risk_score);
+        let mut lines = vec![format!(
+            "Score: {} | Findings: {} | Cells scanned: {}",
+            self.risk_report.risk_score,
+            self.risk_report.findings.len(),
+            self.raw_cells.len()
+        )];
+        if self.risk_report.findings.is_empty() {
+            lines.push("No risk findings detected.".to_owned());
+        } else {
+            for (idx, f) in self.risk_report.findings.iter().take(12).enumerate() {
+                lines.push(format!("  {}. [{:?}] {}: {}", idx + 1, f.severity, f.location, f.message));
+            }
+        }
+        self.panel_lines = lines;
     }
 
     pub fn selection_stats(&self, r0: u32, c0: u32, r1: u32, c1: u32) -> (usize, usize, f64) {

@@ -191,18 +191,23 @@ pub fn toggle_button(
         if border != Stroke::NONE {
             ui.painter().rect_stroke(rect, 3.0, border, egui::StrokeKind::Inside);
         }
-        let icon_rect = Rect::from_center_size(
-            egui::Pos2::new(rect.left() + 13.0, rect.center().y),
-            Vec2::splat(14.0),
-        );
-        icons::draw(ui.painter(), icon, icon_rect, tokens.icon_primary);
-        ui.painter().text(
-            egui::Pos2::new(rect.left() + 25.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(11.5),
-            tokens.text_primary,
-        );
+        if label.is_empty() {
+            let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0));
+            icons::draw(ui.painter(), icon, icon_rect, tokens.icon_primary);
+        } else {
+            let icon_rect = Rect::from_center_size(
+                egui::Pos2::new(rect.left() + 13.0, rect.center().y),
+                Vec2::splat(14.0),
+            );
+            icons::draw(ui.painter(), icon, icon_rect, tokens.icon_primary);
+            ui.painter().text(
+                egui::Pos2::new(rect.left() + 25.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(11.5),
+                tokens.text_primary,
+            );
+        }
     }
     resp
 }
@@ -270,18 +275,28 @@ pub fn ribbon_separator(ui: &mut Ui, tokens: &Tokens) {
 
 /// Default ribbon tab definitions used by both UI rendering and overflow tests.
 pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
+    const FILE: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("file.new", "New", Icon::NewFile),
+        RibbonItemSpec::big("file.open", "Open", Icon::Open),
+        RibbonItemSpec::big("file.save", "Save", Icon::Save),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::big("file.start", "Start", Icon::Recent),
+    ];
     const HOME: &[RibbonItemSpec] = &[
         RibbonItemSpec::big("home.paste", "Paste", Icon::Paste),
-        RibbonItemSpec::small("home.copy", "Copy", Icon::Copy, 66.0),
-        RibbonItemSpec::small("home.cut", "Cut", Icon::Cut, 58.0),
+        RibbonItemSpec::small("home.copy", "Copy", Icon::Copy, 64.0),
+        RibbonItemSpec::small("home.cut", "Cut", Icon::Cut, 56.0),
         RibbonItemSpec::sep(),
         RibbonItemSpec::big("home.undo", "Undo", Icon::Undo),
         RibbonItemSpec::big("home.redo", "Redo", Icon::Redo),
         RibbonItemSpec::sep(),
-        RibbonItemSpec::toggle("home.bold", "Bold", Icon::Bold, 64.0),
-        RibbonItemSpec::toggle("home.italic", "Italic", Icon::Italic, 66.0),
+        RibbonItemSpec::toggle("home.bold", "", Icon::Bold, 30.0),
+        RibbonItemSpec::toggle("home.italic", "", Icon::Italic, 30.0),
+        RibbonItemSpec::toggle("home.underline", "", Icon::Underline, 30.0),
+        RibbonItemSpec::big("home.format_cells", "Format", Icon::Palette),
         RibbonItemSpec::sep(),
         RibbonItemSpec::split("home.autosum", "AutoSum", Icon::Sum),
+        RibbonItemSpec::big("home.find", "Find", Icon::Search),
         RibbonItemSpec::big("home.clear", "Clear", Icon::Clear),
     ];
     const INSERT: &[RibbonItemSpec] = &[
@@ -293,13 +308,13 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::big("insert.function", "Function", Icon::Function),
         RibbonItemSpec::big("insert.comment", "Comment", Icon::Comment),
     ];
-    const DATA: &[RibbonItemSpec] = &[
-        RibbonItemSpec::big("data.sort_asc", "Sort A-Z", Icon::SortAsc),
-        RibbonItemSpec::big("data.sort_desc", "Sort Z-A", Icon::SortDesc),
+    const PAGE_LAYOUT: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("page.orientation", "Orient", Icon::Orientation),
+        RibbonItemSpec::big("page.size", "Size", Icon::PageSize),
+        RibbonItemSpec::big("page.margins", "Margins", Icon::Margins),
         RibbonItemSpec::sep(),
-        RibbonItemSpec::toggle("data.filter", "Filter", Icon::Filter, 74.0),
-        RibbonItemSpec::big("data.validation", "Validate", Icon::Validate),
-        RibbonItemSpec::big("data.dedupe", "Dedupe", Icon::Dedupe),
+        RibbonItemSpec::toggle("page.print_grid", "Grid", Icon::Gridlines, 64.0),
+        RibbonItemSpec::toggle("page.print_headers", "Headers", Icon::Headers, 82.0),
     ];
     const FORMULAS: &[RibbonItemSpec] = &[
         RibbonItemSpec::big("formulas.recalc", "Recalc", Icon::Recalc),
@@ -307,6 +322,14 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::big("formulas.xray", "X-Ray", Icon::XRay),
         RibbonItemSpec::big("formulas.heatmap", "Heatmap", Icon::Heatmap),
         RibbonItemSpec::toggle("formulas.show", "Show fx", Icon::Function, 82.0),
+    ];
+    const DATA: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("data.sort_asc", "Sort A-Z", Icon::SortAsc),
+        RibbonItemSpec::big("data.sort_desc", "Sort Z-A", Icon::SortDesc),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::toggle("data.filter", "Filter", Icon::Filter, 74.0),
+        RibbonItemSpec::big("data.validation", "Validate", Icon::Validate),
+        RibbonItemSpec::big("data.dedupe", "Dedupe", Icon::Dedupe),
     ];
     const REVIEW: &[RibbonItemSpec] = &[
         RibbonItemSpec::big("review.pr_diff", "PR Diff", Icon::PrDiff),
@@ -328,10 +351,12 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::toggle("view.freeze", "Freeze", Icon::Freeze, 76.0),
     ];
     vec![
+        ("File", FILE),
         ("Home", HOME),
         ("Insert", INSERT),
-        ("Data", DATA),
+        ("Page Layout", PAGE_LAYOUT),
         ("Formulas", FORMULAS),
+        ("Data", DATA),
         ("Review", REVIEW),
         ("View", VIEW),
     ]

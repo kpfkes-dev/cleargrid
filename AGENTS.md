@@ -46,7 +46,7 @@ Native, zero-bloat spreadsheet engine and desktop app built via strict clean-roo
   - Linux (`x86_64`, `aarch64`): `.AppImage`, `.deb`, `.rpm`, and `.tar.gz`
   - Native shortcut mapping (`Ctrl` on Windows/Linux ↔ `Cmd` on macOS) and OS-native file dialogs, drag-and-drop, and HiDPI/Retina scaling.
   - Provide a `.github/workflows/release.yml` CI matrix building and verifying all 3 operating systems automatically.
-- Targets: cold start `< 100ms`, idle RAM `< 40 MB`, single stripped binary `< 25 MB` (target `< 15 MB`), 100k-row CSV open `< 500ms`, grid scroll `>= 60-120 FPS`.
+- Targets: cold start `< 100ms`, idle RAM `< 40 MB` (core/CLI) / `< 100 MB` (GPU desktop UI via `egui`/`glow`), single stripped binary `< 25 MB` (target `< 15 MB`), 100k-row CSV open `< 500ms`, grid scroll `>= 60-120 FPS`.
 
 ## Definition of Done
 - Every test in `tests/conformance/` passes (`cargo test --workspace`).

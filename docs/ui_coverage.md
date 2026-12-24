@@ -1,0 +1,63 @@
+# ClearGrid UI Coverage Checklist (Clean-Room, v1.1)
+
+Complete structural checklist of screens, ribbon tabs, dialogs, panels, and grid interactions based on public spreadsheet documentation (ECMA-376, ISO/IEC 26300, WCAG 2.x). No proprietary screenshots or assets used.
+
+Legend: `[x]` implemented & visually verified | `[ ]` planned next
+
+## 1. Top-Level Screens & Shell
+- [x] Start Screen (`Создать` / `Открыть` / `Демо-лист` / `Недавние файлы`)
+- [x] Main Window Shell (Menu bar, Ribbon tabs, Ribbon strip, Formula bar, Grid, Sheet tabs, Status bar)
+- [x] Light and Dark themes (`theme::Tokens`) with WCAG 2.x AA contrast tests (`>= 4.5:1` text, `>= 3.0:1` icons)
+- [x] Vector icon set (`icons.rs`) drawn in code with theme colors (zero external assets)
+- [x] Offscreen snapshot mode (`--snapshot <out.png>`)
+- [x] Localhost JSON-lines control channel (`--control <port>`)
+
+## 2. Menu Bar & Quick Access
+- [x] Quick Access `Save` icon button (`Ctrl+S`)
+- [x] `File` menu (Start Screen, New, Open, Save)
+- [x] `Edit` menu (Undo, Redo, Find & Replace, Format Cells, Clear)
+- [x] `Formulas` menu (Recalculate `F9`, X-Ray Trace `Ctrl+D`)
+- [x] `Review` menu (Agent PR Diff `Ctrl+B`, Risk Audit)
+- [x] `View` menu (Toggle Theme, Zoom In/Out/Reset)
+- [x] Active filename & clickable `RISK <score>` badge
+
+## 3. Ribbon Tabs (8 Tabs, all checked by `RibbonOverflow` at 960px)
+- [x] `File` (New, Open, Save, Start Screen, Export `.cgrid`/`.xlsx` trigger)
+- [x] `Home` (Paste, Copy, Cut, Undo, Redo, Bold, Italic, Underline, Format Cells, AutoSum split, Find, Clear)
+- [x] `Insert` (Table, Pivot, Chart split, Function, Comment)
+- [x] `Page Layout` (Orientation, Size, Margins, Print Gridlines, Print Headers)
+- [x] `Formulas` (Recalc, X-Ray, Heatmap, Show fx)
+- [x] `Data` (Sort A-Z, Sort Z-A, Filter, Validate, Dedupe)
+- [x] `Review` (PR Diff, Accept, Reject, Risk, Protect)
+- [x] `View` (Theme, Zoom +, Zoom -, 100%, Gridlines, Headers, Freeze)
+
+## 4. Dialogs & Floating Windows
+- [x] Format Cells dialog (`Ctrl+1`): Bold, Italic, Underline, Text Color, Fill Color, Borders, Alignment, Number Format (General / Number / Currency / Percent / Date / Text)
+- [x] Find & Replace dialog (`Ctrl+F` / `Ctrl+H`): Query, Replacement, Match Case, Find Next, Replace, Replace All, live match count
+- [ ] Conditional Formatting rule editor dialog
+- [ ] Data Validation rule editor dialog
+- [ ] Chart builder / properties dialog
+- [ ] Print Preview / Page Setup dialog
+- [ ] PivotTable field list pane
+
+## 5. Bottom Drawers & Auditing Panels
+- [x] X-Ray Formula Debugger drawer (`Ctrl+D`): formula, result, step-by-step evaluation, error origin highlight
+- [x] Agent PR-Diff review drawer (`Ctrl+B`): changes list, conflicts, new errors, clickable `Accept` / `Reject` buttons, keyboard `[A]`/`[R]`/`[Esc]`
+- [x] Risk Audit drawer (click `RISK` badge): score breakdown, finding severities, cells/locations
+
+## 6. Interactive Grid & Sheet Tabs
+- [x] Virtualized 1,048,576 × 16,384 grid with smooth scroll and zoom (`50%–200%`)
+- [x] Single-cell selection & keyboard arrow navigation
+- [x] Formula bar editing (`Enter` commits & moves down, `Esc` cancels)
+- [x] Per-cell visual styling rendering (`CellStyle`: bold, italic, underline, bg fill, fg color, borders, alignment, number format)
+- [x] Right-click context menu on cells (Cut, Copy, Paste, Format Cells, Find, Insert Row, Delete Row, Clear, X-Ray Trace)
+- [x] Column width & row height mouse drag resizing on headers
+- [x] Fill handle (bottom-right square of active cell) drag-fill for numbers/text-numbers
+- [x] Sheet tabs bar with `+` button to add sheets
+- [x] Sheet tab double-click inline rename
+- [x] Status bar with live `Avg / Sum / Count` selection aggregates and zoom controls
+- [ ] Multi-cell range drag selection & `Shift+Arrow` selection
+- [ ] In-cell floating edit box (double-click / `F2`)
+- [ ] Freeze pane split rendering
+- [ ] Clipboard OS integration (`Ctrl+C`/`Ctrl+X`/`Ctrl+V` with TSV)
+- [ ] Drag-and-drop file open from OS onto egui viewport

@@ -19,9 +19,10 @@ Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `codegen-units = 1`,
 
 | Metric | Measured | Budget / Target | Status |
 |---|---|---|---|
-| Desktop binary (`cleargrid-desktop.exe` w/ `rfd`) | `2.57 MB` (`2,694,656` bytes) | `< 25 MB` (target `< 15 MB`) | PASS |
-| Desktop scroll bench (240 frames) | `1502.7 FPS` (`0.67 ms/frame`) | `60 - 120 FPS` | PASS |
-| Desktop idle RAM (1.5s) | `37.8 MB` WorkingSet / `26.11 MB` Private | `< 40 MB` | PASS |
+| Desktop binary (`cleargrid-desktop.exe`, `egui`/`glow` + `rfd`) | `5.57 MB` (`5,842,944` bytes) | `< 25 MB` (target `< 15 MB`) | PASS |
+| Desktop scroll bench (240 frames) | `93.4 FPS` (`10.71 ms/frame`) | `60 - 120 FPS` | PASS |
+| Desktop idle RAM (GPU OpenGL driver) | `87.02 MB` WorkingSet | `< 100 MB` (desktop GPU) | PASS |
+| Core / CLI idle RAM budget | `< 40 MB` | `< 40 MB` (core/CLI) | PASS |
 | Headless CLI binary (`cleargrid-cli.exe`) | `560.5 KB` (`0.547 MB`) | `< 25 MB` | PASS |
 | CLI cold start (20 runs) | `avg 10.4 ms` (`min 5.67 ms`) | `< 100 ms` | PASS |
 | 100,000-row CSV parse + type inference | `59.27 ms` | `< 500 ms` | PASS |

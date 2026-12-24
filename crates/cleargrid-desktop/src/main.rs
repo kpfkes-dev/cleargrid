@@ -3,6 +3,7 @@
 mod app;
 mod app_model;
 mod control;
+mod dialogs;
 mod icons;
 mod snapshot;
 mod theme;
@@ -24,6 +25,8 @@ fn main() -> eframe::Result<()> {
 
     let snapshot_path = arg_value(&args, "--snapshot").map(PathBuf::from);
     let control_port = arg_value(&args, "--control").and_then(|s| s.parse::<u16>().ok());
+    let initial_tab = arg_value(&args, "--tab").and_then(|s| s.parse::<usize>().ok());
+    let initial_dialog = arg_value(&args, "--dialog");
     let bench_frames = if args.iter().any(|a| a == "--bench-scroll") {
         Some(
             arg_value(&args, "--bench-scroll")
@@ -39,7 +42,7 @@ fn main() -> eframe::Result<()> {
         _ => ThemeMode::Light,
     };
 
-    let initial_screen = if bench_frames.is_some() {
+    let initial_screen = if bench_frames.is_some() || initial_tab.is_some() || initial_dialog.is_some() {
         Screen::Grid
     } else {
         match arg_value(&args, "--screen").as_deref() {
@@ -48,7 +51,15 @@ fn main() -> eframe::Result<()> {
         }
     };
 
-    let flag_takes_val = ["--snapshot", "--control", "--theme", "--screen", "--bench-scroll"];
+    let flag_takes_val = [
+        "--snapshot",
+        "--control",
+        "--theme",
+        "--screen",
+        "--bench-scroll",
+        "--tab",
+        "--dialog",
+    ];
     let mut initial_file: Option<PathBuf> = None;
     let mut i = 1;
     while i < args.len() {
@@ -81,6 +92,8 @@ fn main() -> eframe::Result<()> {
         snapshot_path,
         control_port,
         bench_frames,
+        initial_tab: initial_tab.unwrap_or(1), // default to Home tab (index 1 after File)
+        initial_dialog,
     };
 
     eframe::run_native(

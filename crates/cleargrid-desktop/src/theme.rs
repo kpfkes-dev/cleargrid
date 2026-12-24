@@ -129,7 +129,6 @@ impl Tokens {
         visuals.panel_fill = self.bg_panel;
         visuals.faint_bg_color = self.bg_ribbon;
         visuals.extreme_bg_color = self.bg_input;
-        visuals.override_text_color = Some(self.text_primary);
         visuals.selection.bg_fill = self.accent;
         visuals.selection.stroke = egui::Stroke::new(1.0, self.text_on_accent);
         visuals.widgets.noninteractive.bg_fill = self.bg_panel;
@@ -137,6 +136,7 @@ impl Tokens {
         visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, self.border);
         visuals.widgets.inactive.bg_fill = self.bg_ribbon;
         visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, self.border);
         visuals.widgets.hovered.bg_fill = self.bg_hover;
         visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
         visuals.widgets.active.bg_fill = self.bg_active;
