@@ -1,0 +1,51 @@
+{
+  "module": "analytics-solver",
+  "vectors": [
+    { "id": "gs_sqrt2", "op": "goal_seek", "fn": "x2_minus_2", "target": "0", "x0": "1.0", "formula": "x^2-2=0", "expected_type": "number", "expected_value": 1.4142135623730951, "epsilon": 1e-6 },
+    { "id": "gs_cbrt8", "op": "goal_seek", "fn": "x3_minus_8", "target": "0", "x0": "1.5", "formula": "x^3-8=0", "expected_type": "number", "expected_value": 2.0, "epsilon": 1e-6 },
+    { "id": "gs_lin1", "op": "goal_seek", "fn": "3x_plus_5", "target": "20", "x0": "0.0", "formula": "3x+5=20", "expected_type": "number", "expected_value": 5.0, "epsilon": 1e-6 },
+    { "id": "gs_lin2", "op": "goal_seek", "fn": "3x_plus_5", "target": "-4", "x0": "1.0", "formula": "3x+5=-4", "expected_type": "number", "expected_value": -3.0, "epsilon": 1e-6 },
+    { "id": "gs_zero", "op": "goal_seek", "fn": "2x", "target": "0", "x0": "0.0", "formula": "2x=0", "expected_type": "number", "expected_value": 0.0, "epsilon": 1e-6 },
+    { "id": "gs_noroot", "op": "goal_seek", "fn": "x2_plus_1", "target": "0", "x0": "1.0", "formula": "x^2+1=0", "expected_type": "error", "expected_value": "#NUM!" },
+    { "id": "gs_const", "op": "goal_seek", "fn": "const_5", "target": "10", "x0": "1.0", "formula": "5=10", "expected_type": "error", "expected_value": "#NUM!" },
+    { "id": "gs_neg_x", "op": "goal_seek", "fn": "x2_minus_2", "target": "7", "x0": "2.0", "formula": "x^2-2=7", "expected_type": "number", "expected_value": 3.0, "epsilon": 1e-6 },
+
+    { "id": "lp_max1", "op": "lp_max_obj", "case": "c3_2", "formula": "max 3x+2y s.t. x+y<=4,x<=2,y<=3", "expected_type": "number", "expected_value": 10.0, "epsilon": 1e-6 },
+    { "id": "lp_max2", "op": "lp_max_obj", "case": "c5_4", "formula": "max 5x+4y s.t. 6x+4y<=24,x+2y<=6", "expected_type": "number", "expected_value": 21.0, "epsilon": 1e-6 },
+    { "id": "lp_max3", "op": "lp_max_obj", "case": "box1", "formula": "max x+y s.t. x<=1,y<=1", "expected_type": "number", "expected_value": 2.0, "epsilon": 1e-6 },
+    { "id": "lp_min_zero", "op": "lp_max_obj", "case": "min_neg", "formula": "max -2x-3y s.t. x+y<=4", "expected_type": "number", "expected_value": 0.0, "epsilon": 1e-6 },
+    { "id": "lp_unbounded", "op": "lp_max_obj", "case": "unbounded", "formula": "max x (no constraints)", "expected_type": "error", "expected_value": "UNBOUNDED" },
+    { "id": "lp_infeasible", "op": "lp_max_obj", "case": "infeasible", "formula": "max x s.t. 0x<=-1", "expected_type": "error", "expected_value": "INFEASIBLE" },
+    { "id": "lp_max1_x0", "op": "lp_max_x0", "case": "c3_2", "formula": "x0 for c3_2", "expected_type": "number", "expected_value": 2.0, "epsilon": 1e-6 },
+    { "id": "lp_max2_x0", "op": "lp_max_x0", "case": "c5_4", "formula": "x0 for c5_4", "expected_type": "number", "expected_value": 3.0, "epsilon": 1e-6 },
+    { "id": "lp_max2_x1", "op": "lp_max_x1", "case": "c5_4", "formula": "x1 for c5_4", "expected_type": "number", "expected_value": 1.5, "epsilon": 1e-6 },
+
+    { "id": "ds_count", "op": "desc_stat", "metric": "count", "data": "2,4,4,4,5,5,7,9", "formula": "count", "expected_type": "number", "expected_value": 8.0 },
+    { "id": "ds_sum", "op": "desc_stat", "metric": "sum", "data": "2,4,4,4,5,5,7,9", "formula": "sum", "expected_type": "number", "expected_value": 40.0 },
+    { "id": "ds_mean", "op": "desc_stat", "metric": "mean", "data": "2,4,4,4,5,5,7,9", "formula": "mean", "expected_type": "number", "expected_value": 5.0 },
+    { "id": "ds_median", "op": "desc_stat", "metric": "median", "data": "2,4,4,4,5,5,7,9", "formula": "median", "expected_type": "number", "expected_value": 4.5 },
+    { "id": "ds_min", "op": "desc_stat", "metric": "min", "data": "2,4,4,4,5,5,7,9", "formula": "min", "expected_type": "number", "expected_value": 2.0 },
+    { "id": "ds_max", "op": "desc_stat", "metric": "max", "data": "2,4,4,4,5,5,7,9", "formula": "max", "expected_type": "number", "expected_value": 9.0 },
+    { "id": "ds_range", "op": "desc_stat", "metric": "range", "data": "2,4,4,4,5,5,7,9", "formula": "range", "expected_type": "number", "expected_value": 7.0 },
+    { "id": "ds_var", "op": "desc_stat", "metric": "var", "data": "2,4,4,4,5,5,7,9", "formula": "sample_var", "expected_type": "number", "expected_value": 4.571428571428571 },
+    { "id": "ds_std", "op": "desc_stat", "metric": "std", "data": "2,4,4,4,5,5,7,9", "formula": "sample_std", "expected_type": "number", "expected_value": 2.138089935299395 },
+    { "id": "ds_var_one", "op": "desc_stat", "metric": "var", "data": "5", "formula": "sample_var([5])", "expected_type": "error", "expected_value": "#DIV/0!" },
+
+    { "id": "cor_pos", "op": "pearson", "x": "1,2,3,4", "y": "2,4,6,8", "formula": "corr(pos)", "expected_type": "number", "expected_value": 1.0 },
+    { "id": "cor_neg", "op": "pearson", "x": "1,2,3,4", "y": "8,6,4,2", "formula": "corr(neg)", "expected_type": "number", "expected_value": -1.0 },
+    { "id": "cor_const", "op": "pearson", "x": "1,2,3,4", "y": "5,5,5,5", "formula": "corr(const)", "expected_type": "error", "expected_value": "#DIV/0!" },
+    { "id": "cor_mismatch", "op": "pearson", "x": "1,2,3", "y": "1,2", "formula": "corr(mismatch)", "expected_type": "error", "expected_value": "#VALUE!" },
+
+    { "id": "ols_slope1", "op": "ols", "metric": "slope", "x": "1,2,3,4", "y": "3,5,7,9", "formula": "ols.slope", "expected_type": "number", "expected_value": 2.0 },
+    { "id": "ols_int1", "op": "ols", "metric": "intercept", "x": "1,2,3,4", "y": "3,5,7,9", "formula": "ols.intercept", "expected_type": "number", "expected_value": 1.0 },
+    { "id": "ols_r2_1", "op": "ols", "metric": "r2", "x": "1,2,3,4", "y": "3,5,7,9", "formula": "ols.r2", "expected_type": "number", "expected_value": 1.0 },
+    { "id": "ols_slope2", "op": "ols", "metric": "slope", "x": "1,2,3", "y": "2,4,5", "formula": "ols.slope", "expected_type": "number", "expected_value": 1.5 },
+    { "id": "ols_int2", "op": "ols", "metric": "intercept", "x": "1,2,3", "y": "2,4,5", "formula": "ols.intercept", "expected_type": "number", "expected_value": 0.6666666666666666 },
+    { "id": "ols_r2_2", "op": "ols", "metric": "r2", "x": "1,2,3", "y": "2,4,5", "formula": "ols.r2", "expected_type": "number", "expected_value": 0.9642857142857143 },
+
+    { "id": "hist_1", "op": "histogram", "data": "5,10,15,20,25,30,35", "bins": "10,20,30", "formula": "histogram", "expected_type": "text", "expected_value": "2,2,2,1" },
+    { "id": "ma_3", "op": "moving_avg", "data": "10,20,30,40,50", "period": "3", "formula": "ma(3)", "expected_type": "text", "expected_value": "20,30,40" },
+    { "id": "es_05", "op": "exp_smooth", "data": "10,20,30", "alpha": "0.5", "formula": "es(0.5)", "expected_type": "text", "expected_value": "10,15,22.5" },
+    { "id": "fratio", "op": "variance_ratio", "x": "1,3,5", "y": "2,3,4", "formula": "var(x)/var(y)", "expected_type": "number", "expected_value": 4.0 }
+  ]
+}

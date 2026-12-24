@@ -14,6 +14,7 @@ xlsx-io = { path = "../xlsx-io" }
 legacy-formats = { path = "../legacy-formats" }
 formatting-print-review = { path = "../formatting-print-review" }
 settings-engine = { path = "../settings-engine" }
+analytics-solver = { path = "../analytics-solver" }
 
 [lints]
 workspace = true
