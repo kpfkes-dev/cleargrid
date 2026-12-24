@@ -1,0 +1,30 @@
+{
+  "locale": "de",
+  "direction": "ltr",
+  "separators": {
+    "decimal": ",",
+    "thousands": ".",
+    "argument": ";",
+    "array_column": "\\",
+    "array_row": ";"
+  },
+  "ui": {
+    "app_name": "ClearGrid",
+    "tab_home": "Start",
+    "tab_insert": "Einfügen",
+    "tab_formulas": "Formeln",
+    "tab_data": "Daten",
+    "tab_review": "Prüfen",
+    "tab_view": "Ansicht",
+    "command_palette": "Befehlspalette",
+    "ready": "Bereit"
+  },
+  "functions": {
+    "SUM": "SUMME",
+    "AVERAGE": "MITTELWERT",
+    "COUNT": "ANZAHL",
+    "IF": "WENN",
+    "VLOOKUP": "SVERWEIS",
+    "XLOOKUP": "XVERWEIS"
+  }
+}

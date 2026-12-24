@@ -1,0 +1,30 @@
+{
+  "locale": "ar",
+  "direction": "rtl",
+  "separators": {
+    "decimal": ".",
+    "thousands": ",",
+    "argument": ",",
+    "array_column": ",",
+    "array_row": ";"
+  },
+  "ui": {
+    "app_name": "ClearGrid",
+    "tab_home": "الرئيسية",
+    "tab_insert": "إدراج",
+    "tab_formulas": "الصيغ",
+    "tab_data": "البيانات",
+    "tab_review": "مراجعة",
+    "tab_view": "عرض",
+    "command_palette": "لوحة الأوامر",
+    "ready": "جاهز"
+  },
+  "functions": {
+    "SUM": "SUM",
+    "AVERAGE": "AVERAGE",
+    "COUNT": "COUNT",
+    "IF": "IF",
+    "VLOOKUP": "VLOOKUP",
+    "XLOOKUP": "XLOOKUP"
+  }
+}

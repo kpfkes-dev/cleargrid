@@ -1,0 +1,30 @@
+{
+  "locale": "uk",
+  "direction": "ltr",
+  "separators": {
+    "decimal": ",",
+    "thousands": " ",
+    "argument": ";",
+    "array_column": "\\",
+    "array_row": ";"
+  },
+  "ui": {
+    "app_name": "ClearGrid",
+    "tab_home": "Головна",
+    "tab_insert": "Вставка",
+    "tab_formulas": "Формули",
+    "tab_data": "Дані",
+    "tab_review": "Рецензування",
+    "tab_view": "Вигляд",
+    "command_palette": "Палітра команд",
+    "ready": "Готово"
+  },
+  "functions": {
+    "SUM": "SUM",
+    "AVERAGE": "AVERAGE",
+    "COUNT": "COUNT",
+    "IF": "IF",
+    "VLOOKUP": "VLOOKUP",
+    "XLOOKUP": "XLOOKUP"
+  }
+}
