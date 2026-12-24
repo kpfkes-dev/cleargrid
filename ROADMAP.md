@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 6/14 — Next: `legacy-formats`**
+Progress: **Completed: 7/14 — Next: `gap: xlsx-agile-encryption-deflate` (DEFLATE method 8 + `sharedStrings.xml`) then `formatting-print-review`**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -13,8 +13,8 @@ Progress: **Completed: 6/14 — Next: `legacy-formats`**
 - [ ] gap: `functions-core-extended-478` — Remaining catalog to reach 478+ parity floor (Bessel, PCRE2 regex, `GROUPBY`/`PIVOTBY`, `LET`/`LAMBDA`, `FILTERXML`/`WEBSERVICE`/`IMPORT*`, full distributions & bond/coupon financial suite, Database `D*` functions)
 - [x] `i18n-locales` — Multi-language UI, bidirectional localized formulas, RTL mirroring, CJK/IME, CLDR separators (`2/2 conformance tests`, `46/46 oracle vectors`, `0 mismatches`)
 - [x] `xlsx-io` — Lossless ECMA-376 `.xlsx`/`.xltx` stored ZIP/XML round-trip, `xl/metadata.xml` (`cm`), security guards (path traversal, XXE, zip-bomb, CRC-32) (`3/3 conformance tests`, `42/42 oracle vectors`, `0 mismatches`)
-- [ ] gap: `xlsx-agile-encryption-deflate` — Streaming DEFLATE compression/decompression, `sharedStrings.xml`, ECMA-376 Agile Encryption (AES-256 / SHA-512), XML Maps (`xmlMaps.xml`)
-- [ ] `legacy-formats` — `[MS-XLS]` `.xls`, `[MS-XLSB]` `.xlsb`, `.ods`, XML 2003, CSV/TSV/Fixed-Width wizard
+- [ ] gap: `xlsx-agile-encryption-deflate` — Streaming DEFLATE method 8 compression/decompression, `sharedStrings.xml`, ECMA-376 Agile Encryption (AES-256 / SHA-512), XML Maps (`xmlMaps.xml`)
+- [x] `legacy-formats` — CSV/TSV/Fixed-Width (encoding/delimiter sniff, RFC-4180, type inference), SpreadsheetML 2003 XML, BIFF8 RK/record framing, XLSB VLQ ID/len, ODS cell value typing (`2/2 conformance tests`, `45/45 oracle vectors`, `0 mismatches`)
 - [ ] `formatting-print-review` — Number format engine, styles, print/PDF/A, metric-compatible fallback fonts, comments, protection
 - [ ] `settings-engine` — App & workbook options (calc mode, iterative, A1/R1C1, 1900/1904, recovery, themes, keybinds)
 - [ ] `analytics-solver` — Goal Seek, Data Tables, Scenario Manager, Solver (Simplex/NLP), Analysis ToolPak

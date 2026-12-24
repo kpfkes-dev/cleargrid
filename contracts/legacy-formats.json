@@ -1,0 +1,57 @@
+{
+  "module": "legacy-formats",
+  "version": "1.0",
+  "vectors": [
+    { "id": "enc_utf8_bom", "op": "detect_encoding", "input": { "hex": "EFBBBF6162" }, "expected_type": "text", "expected_value": "utf8-bom" },
+    { "id": "enc_utf16_le", "op": "detect_encoding", "input": { "hex": "FFFE6100" }, "expected_type": "text", "expected_value": "utf16-le" },
+    { "id": "enc_utf16_be", "op": "detect_encoding", "input": { "hex": "FEFF0061" }, "expected_type": "text", "expected_value": "utf16-be" },
+    { "id": "enc_utf8_plain", "op": "detect_encoding", "input": { "hex": "68656C6C6F" }, "expected_type": "text", "expected_value": "utf8" },
+    { "id": "enc_cp1251", "op": "detect_encoding", "input": { "hex": "C0C1C2" }, "expected_type": "text", "expected_value": "legacy-8bit" },
+
+    { "id": "delim_comma", "op": "detect_delimiter", "input": { "text": "a,b,c\n1,2,3" }, "expected_type": "text", "expected_value": "," },
+    { "id": "delim_semi", "op": "detect_delimiter", "input": { "text": "a;b;c\n1;2;3" }, "expected_type": "text", "expected_value": ";" },
+    { "id": "delim_tab", "op": "detect_delimiter", "input": { "text": "a\tb\tc\n1\t2\t3" }, "expected_type": "text", "expected_value": "\t" },
+    { "id": "delim_pipe", "op": "detect_delimiter", "input": { "text": "a|b|c\n1|2|3" }, "expected_type": "text", "expected_value": "|" },
+    { "id": "delim_quoted_ignore", "op": "detect_delimiter", "input": { "text": "\"a,b\";c\n\"1,2\";3" }, "expected_type": "text", "expected_value": ";" },
+
+    { "id": "csv_count_basic", "op": "csv_field_count", "input": { "line": "a,b,c", "delim": "," }, "expected_type": "number", "expected_value": 3.0 },
+    { "id": "csv_count_quoted", "op": "csv_field_count", "input": { "line": "\"a,b\",c,\"d\"\"e\"", "delim": "," }, "expected_type": "number", "expected_value": 3.0 },
+    { "id": "csv_count_trailing", "op": "csv_field_count", "input": { "line": "a,b,", "delim": "," }, "expected_type": "number", "expected_value": 3.0 },
+    { "id": "csv_count_empty", "op": "csv_field_count", "input": { "line": "", "delim": "," }, "expected_type": "number", "expected_value": 0.0 },
+    { "id": "csv_count_semi", "op": "csv_field_count", "input": { "line": "1;2;3;4", "delim": ";" }, "expected_type": "number", "expected_value": 4.0 },
+
+    { "id": "inf_num_int", "op": "infer_csv_type", "input": { "text": "42" }, "expected_type": "text", "expected_value": "number:42" },
+    { "id": "inf_num_float", "op": "infer_csv_type", "input": { "text": "3.14" }, "expected_type": "text", "expected_value": "number:3.14" },
+    { "id": "inf_num_negzero", "op": "infer_csv_type", "input": { "text": "-0.0" }, "expected_type": "text", "expected_value": "number:0" },
+    { "id": "inf_bool_true", "op": "infer_csv_type", "input": { "text": "true" }, "expected_type": "text", "expected_value": "bool:true" },
+    { "id": "inf_bool_false", "op": "infer_csv_type", "input": { "text": "FALSE" }, "expected_type": "text", "expected_value": "bool:false" },
+    { "id": "inf_empty", "op": "infer_csv_type", "input": { "text": "" }, "expected_type": "text", "expected_value": "empty" },
+    { "id": "inf_text", "op": "infer_csv_type", "input": { "text": "hello" }, "expected_type": "text", "expected_value": "text:hello" },
+    { "id": "inf_nan_text", "op": "infer_csv_type", "input": { "text": "NaN" }, "expected_type": "text", "expected_value": "text:NaN" },
+    { "id": "inf_inf_text", "op": "infer_csv_type", "input": { "text": "inf" }, "expected_type": "text", "expected_value": "text:inf" },
+    { "id": "inf_trim_num", "op": "infer_csv_type", "input": { "text": "  99  " }, "expected_type": "text", "expected_value": "number:99" },
+
+    { "id": "rk_int_1", "op": "decode_rk", "input": { "raw": 6 }, "expected_type": "number", "expected_value": 1.0 },
+    { "id": "rk_int_42", "op": "decode_rk", "input": { "raw": 170 }, "expected_type": "number", "expected_value": 42.0 },
+    { "id": "rk_int_x100", "op": "decode_rk", "input": { "raw": 503 }, "expected_type": "number", "expected_value": 1.25 },
+    { "id": "rk_int_neg1", "op": "decode_rk", "input": { "raw": 4294967294 }, "expected_type": "number", "expected_value": -1.0 },
+    { "id": "rk_int_zero", "op": "decode_rk", "input": { "raw": 2 }, "expected_type": "number", "expected_value": 0.0 },
+    { "id": "rk_ieee_1", "op": "decode_rk", "input": { "raw": 1072693248 }, "expected_type": "number", "expected_value": 1.0 },
+    { "id": "rk_ieee_2", "op": "decode_rk", "input": { "raw": 1073741824 }, "expected_type": "number", "expected_value": 2.0 },
+    { "id": "rk_ieee_x100", "op": "decode_rk", "input": { "raw": 1072693249 }, "expected_type": "number", "expected_value": 0.01 },
+    { "id": "rk_ieee_zero", "op": "decode_rk", "input": { "raw": 0 }, "expected_type": "number", "expected_value": 0.0 },
+    { "id": "rk_int_1000", "op": "decode_rk", "input": { "raw": 4002 }, "expected_type": "number", "expected_value": 1000.0 },
+
+    { "id": "xlsb_rec_1b", "op": "decode_xlsb_id", "input": { "hex": "05" }, "expected_type": "number", "expected_value": 5.0 },
+    { "id": "xlsb_rec_2b", "op": "decode_xlsb_id", "input": { "hex": "8101" }, "expected_type": "number", "expected_value": 129.0 },
+    { "id": "xlsb_vlq_1", "op": "decode_xlsb_len", "input": { "hex": "7F" }, "expected_type": "number", "expected_value": 127.0 },
+    { "id": "xlsb_vlq_128", "op": "decode_xlsb_len", "input": { "hex": "8001" }, "expected_type": "number", "expected_value": 128.0 },
+    { "id": "xlsb_vlq_300", "op": "decode_xlsb_len", "input": { "hex": "AC02" }, "expected_type": "number", "expected_value": 300.0 },
+
+    { "id": "ods_float", "op": "ods_parse_value", "input": { "value_type": "float", "raw": "12.5" }, "expected_type": "number", "expected_value": 12.5 },
+    { "id": "ods_currency", "op": "ods_parse_value", "input": { "value_type": "currency", "raw": "99.95" }, "expected_type": "number", "expected_value": 99.95 },
+    { "id": "ods_pct", "op": "ods_parse_value", "input": { "value_type": "percentage", "raw": "0.25" }, "expected_type": "number", "expected_value": 0.25 },
+    { "id": "ods_bool_t", "op": "ods_parse_value", "input": { "value_type": "boolean", "raw": "true" }, "expected_type": "bool", "expected_value": true },
+    { "id": "ods_str", "op": "ods_parse_value", "input": { "value_type": "string", "raw": "ClearGrid" }, "expected_type": "text", "expected_value": "ClearGrid" }
+  ]
+}

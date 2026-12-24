@@ -12,6 +12,10 @@ use functions_core::eval_with_core_functions;
 use i18n_locales::{
     canonicalize_formula, format_number_locale, is_rtl, localize_formula, ui_lookup,
 };
+use legacy_formats::{
+    decode_rk, decode_xlsb_id, decode_xlsb_len, detect_delimiter, detect_encoding,
+    infer_csv_value, parse_csv_line, parse_ods_value,
+};
 use xlsx_io::{
     check_zip_bomb, content_type_for_ext, crc32, format_cell_xml, validate_xml_safety,
     validate_zip_path, xml_escape, xml_unescape, ZipLimits,
@@ -206,6 +210,74 @@ fn main() {
             };
             json_text(&format_cell_xml(&r, &cv, formula.as_deref()))
         }
+        "detect_encoding" => {
+            let hex = extract_json_string(trimmed, "hex").unwrap_or_default();
+            let bytes = decode_hex(&hex);
+            json_text(detect_encoding(&bytes).as_str())
+        }
+        "detect_delimiter" => {
+            let t = extract_json_string(trimmed, "text").unwrap_or_default();
+            json_text(&detect_delimiter(&t).to_string())
+        }
+        "csv_field_count" => {
+            let line = extract_json_string(trimmed, "line").unwrap_or_default();
+            let delim = extract_json_string(trimmed, "delim")
+                .and_then(|s| s.chars().next())
+                .unwrap_or(',');
+            json_number(parse_csv_line(&line, delim).len() as f64)
+        }
+        "infer_csv_type" => {
+            let t = extract_json_string(trimmed, "text").unwrap_or_default();
+            let out = match infer_csv_value(&t) {
+                CellValue::Empty => "empty".to_owned(),
+                CellValue::Bool(b) => format!("bool:{b}"),
+                CellValue::Number(n) => {
+                    if n.fract() == 0.0 && n.abs() < 1e15 {
+                        format!("number:{}", n as i64)
+                    } else {
+                        format!("number:{n}")
+                    }
+                }
+                CellValue::Text(s) => format!("text:{s}"),
+                CellValue::Error(e) => format!("error:{}", e.as_str()),
+                _ => "other".to_owned(),
+            };
+            json_text(&out)
+        }
+        "decode_rk" => {
+            let raw = extract_json_u32(trimmed, "raw").unwrap_or(0);
+            match decode_rk(raw) {
+                CellValue::Number(n) => json_number(n),
+                CellValue::Error(e) => json_error(e.as_str()),
+                _ => json_error("#NUM!"),
+            }
+        }
+        "decode_xlsb_id" => {
+            let hex = extract_json_string(trimmed, "hex").unwrap_or_default();
+            let bytes = decode_hex(&hex);
+            match decode_xlsb_id(&bytes) {
+                Some((id, _)) => json_number(f64::from(id)),
+                None => json_error("TRUNCATED"),
+            }
+        }
+        "decode_xlsb_len" => {
+            let hex = extract_json_string(trimmed, "hex").unwrap_or_default();
+            let bytes = decode_hex(&hex);
+            match decode_xlsb_len(&bytes) {
+                Some((len, _)) => json_number(f64::from(len)),
+                None => json_error("TRUNCATED"),
+            }
+        }
+        "ods_parse_value" => {
+            let vt = extract_json_string(trimmed, "value_type").unwrap_or_default();
+            let raw = extract_json_string(trimmed, "raw").unwrap_or_default();
+            match parse_ods_value(&vt, &raw) {
+                CellValue::Number(n) => json_number(n),
+                CellValue::Bool(b) => format!("{{\"type\":\"bool\",\"value\":{b}}}"),
+                CellValue::Text(s) => json_text(&s),
+                _ => json_text(""),
+            }
+        }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };
     println!("{out}");
@@ -318,4 +390,19 @@ fn extract_json_u32(json: &str, key: &str) -> Option<u32> {
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len());
     rest[..end].parse::<u32>().ok()
+}
+
+fn decode_hex(hex: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let bytes = hex.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if let Ok(s) = std::str::from_utf8(&bytes[i..i + 2]) {
+            if let Ok(v) = u8::from_str_radix(s, 16) {
+                out.push(v);
+            }
+        }
+        i += 2;
+    }
+    out
 }
