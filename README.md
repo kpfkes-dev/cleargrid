@@ -21,7 +21,7 @@ Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `strip = true`, head
 - **Cold start (20 runs via PowerShell):** `min 5.67 ms`, `avg 10.4 ms`, `max 91.8 ms` — budget `< 100 ms`
 - **100,000-row CSV parse + type inference (500,000 fields):** `59.27 ms` — budget `< 500 ms`
 - **1,000 viewport queries over 1,048,576 rows (500 sparse overrides):** `2.25 ms`
-- **Oracle parity:** `570/570` vectors across 13 contract modules (`0` mismatches)
+- **Oracle parity:** `583/583` vectors across 14 contract modules (`0` mismatches)
 - **Native GPU window (`wgpu`/`winit`) & idle RAM / 100 MB `.xlsx`:** pending `ui-grid-gpu-window` and `xlsx-agile-encryption-xmlmaps` gaps
 
 ---

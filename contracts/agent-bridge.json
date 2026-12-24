@@ -1,0 +1,18 @@
+{
+  "module": "agent-bridge",
+  "vectors": [
+    { "id": "mode_default", "op": "bridge_rpc", "mode": "ro", "method": "get_mode", "ref": "", "value": "", "formula": "default_mode", "expected_type": "text", "expected_value": "read_only" },
+    { "id": "ro_blocks_set", "op": "bridge_rpc", "mode": "ro", "method": "set_cell", "ref": "A1", "value": "42", "formula": "ro set_cell", "expected_type": "error", "expected_value": "READ_ONLY_MODE" },
+    { "id": "ro_blocks_clear", "op": "bridge_rpc", "mode": "ro", "method": "clear_cell", "ref": "A1", "value": "", "formula": "ro clear_cell", "expected_type": "error", "expected_value": "READ_ONLY_MODE" },
+    { "id": "ro_blocks_undo", "op": "bridge_rpc", "mode": "ro", "method": "undo", "ref": "", "value": "", "formula": "ro undo", "expected_type": "error", "expected_value": "READ_ONLY_MODE" },
+    { "id": "ro_blocks_redo", "op": "bridge_rpc", "mode": "ro", "method": "redo", "ref": "", "value": "", "formula": "ro redo", "expected_type": "error", "expected_value": "READ_ONLY_MODE" },
+    { "id": "ro_allows_get", "op": "bridge_rpc", "mode": "ro", "method": "get_cell", "ref": "A1", "value": "", "formula": "ro get_cell", "expected_type": "text", "expected_value": "" },
+    { "id": "rw_mode", "op": "bridge_rpc", "mode": "rw", "method": "get_mode", "ref": "", "value": "", "formula": "rw mode", "expected_type": "text", "expected_value": "read_write" },
+    { "id": "rw_set_ok", "op": "bridge_rpc", "mode": "rw", "method": "set_cell", "ref": "A1", "value": "100", "formula": "rw set_cell", "expected_type": "text", "expected_value": "OK" },
+    { "id": "rw_bad_ref", "op": "bridge_rpc", "mode": "rw", "method": "set_cell", "ref": "", "value": "100", "formula": "rw empty ref", "expected_type": "error", "expected_value": "INVALID_PARAMS" },
+    { "id": "unknown_method", "op": "bridge_rpc", "mode": "ro", "method": "drop_db", "ref": "", "value": "", "formula": "unknown", "expected_type": "error", "expected_value": "METHOD_NOT_FOUND" },
+    { "id": "init_proto", "op": "bridge_rpc", "mode": "ro", "method": "initialize", "ref": "", "value": "", "formula": "initialize", "expected_type": "text", "expected_value": "2024-11-05" },
+    { "id": "tools_count", "op": "bridge_tools_count", "formula": "tools/list count", "expected_type": "number", "expected_value": 7.0 },
+    { "id": "tx_undo_redo", "op": "bridge_tx_demo", "formula": "set->set->undo->redo", "expected_type": "text", "expected_value": "10|20|10|20" }
+  ]
+}

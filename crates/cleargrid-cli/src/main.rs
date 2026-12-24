@@ -2,6 +2,7 @@
 
 use std::io::{self, Read};
 
+use agent_bridge::{BridgeSession, PermissionMode, MCP_PROTOCOL_VERSION};
 use analytics_solver::{
     descriptive_stats, exponential_smoothing, goal_seek, histogram, linear_regression,
     moving_average, pearson_correlation, solve_lp_simplex, variance_ratio,
@@ -816,6 +817,52 @@ fn main() {
                 Some((a, b)) => json_text(&format_f64_csv(&[a, b])),
                 None => json_text(""),
             }
+        }
+        "bridge_rpc" => {
+            let mode_s = extract_json_string(trimmed, "mode").unwrap_or_default();
+            let method = extract_json_string(trimmed, "method").unwrap_or_default();
+            let cell_ref = extract_json_string(trimmed, "ref").unwrap_or_default();
+            let value = extract_json_string(trimmed, "value").unwrap_or_default();
+            let mut session = BridgeSession::new();
+            if mode_s == "rw" {
+                session.set_mode(PermissionMode::ReadWrite);
+            }
+            match method.as_str() {
+                "initialize" => json_text(MCP_PROTOCOL_VERSION),
+                "get_mode" => json_text(session.mode().as_str()),
+                "get_cell" => json_text(session.get_cell(&cell_ref)),
+                "set_cell" => match session.set_cell(&cell_ref, &value) {
+                    Ok(()) => json_text("OK"),
+                    Err(e) => json_error(e.as_str()),
+                },
+                "clear_cell" => match session.clear_cell(&cell_ref) {
+                    Ok(()) => json_text("OK"),
+                    Err(e) => json_error(e.as_str()),
+                },
+                "undo" => match session.undo() {
+                    Ok(b) => format!("{{\"type\":\"bool\",\"value\":{b}}}"),
+                    Err(e) => json_error(e.as_str()),
+                },
+                "redo" => match session.redo() {
+                    Ok(b) => format!("{{\"type\":\"bool\",\"value\":{b}}}"),
+                    Err(e) => json_error(e.as_str()),
+                },
+                _ => json_error("METHOD_NOT_FOUND"),
+            }
+        }
+        "bridge_tools_count" => json_number(BridgeSession::new().tools_list().len() as f64),
+        "bridge_tx_demo" => {
+            let mut session = BridgeSession::new();
+            session.set_mode(PermissionMode::ReadWrite);
+            let _ = session.set_cell("A1", "10");
+            let s1 = session.get_cell("A1").to_owned();
+            let _ = session.set_cell("A1", "20");
+            let s2 = session.get_cell("A1").to_owned();
+            let _ = session.undo();
+            let s3 = session.get_cell("A1").to_owned();
+            let _ = session.redo();
+            let s4 = session.get_cell("A1").to_owned();
+            json_text(&format!("{s1}|{s2}|{s3}|{s4}"))
         }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };

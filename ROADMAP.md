@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 14/14 (Base) — Next: `agent-bridge` & open gaps (`functions-core-extended-478`, `xlsx-agile-encryption-xmlmaps`, `solver-phase1-nlp-integer`, `evaluate-formula-stepper`, `ui-grid-gpu-window`)**
+Progress: **Completed: 14/14 Base + `agent-bridge` — Remaining gaps: `functions-core-extended-478`, `xlsx-agile-encryption-xmlmaps`, `solver-phase1-nlp-integer`, `evaluate-formula-stepper`, `ui-grid-gpu-window`**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -27,7 +27,7 @@ Progress: **Completed: 14/14 (Base) — Next: `agent-bridge` & open gaps (`funct
 - [x] `parity-hardening` — Stress/fuzz suite, 100k+ row & 100MB+ `.xlsx` benchmarks, cold-start/RAM/binary size gates, gap sweep (`3/3 hardening tests`, `570/570 oracle vectors across 13 modules`, `0 mismatches`, `0 stubs`, `560.5 KB` stripped binary, `10.4 ms` avg cold start, `59.27 ms` 100k CSV)
 
 ## Additional Modules (Integrated in Phase 1 Track)
-- [ ] `agent-bridge` — Built-in MCP server + JSON-RPC API (`read_only` default, undoable transactional edits)
+- [x] `agent-bridge` — Built-in MCP server + JSON-RPC API (`read_only` default, undoable transactional edits) (`3/3 conformance tests`, `13/13 oracle vectors`, `0 mismatches`)
 
 ## Phase 2 — Beyond Parity (Locked until Phase 1 = 100%)
 - [ ] Agent Sandbox Branches & PR-style diff review (`Accept / Reject`)

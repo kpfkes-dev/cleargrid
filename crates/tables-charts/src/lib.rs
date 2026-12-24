@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `tables-charts`: structured tables, AutoFilter, Data Validation, CondFmt, Pivot Tables, Slicers, Sparklines, Chart Axes.
 

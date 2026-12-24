@@ -18,6 +18,7 @@ analytics-solver = { path = "../analytics-solver" }
 auditing-views = { path = "../auditing-views" }
 ui-grid = { path = "../ui-grid" }
 tables-charts = { path = "../tables-charts" }
+agent-bridge = { path = "../agent-bridge" }
 
 [lints]
 workspace = true

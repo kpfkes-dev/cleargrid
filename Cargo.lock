@@ -26,6 +26,7 @@ dependencies = [
 name = "cleargrid-cli"
 version = "0.1.0"
 dependencies = [
+ "agent-bridge",
  "analytics-solver",
  "auditing-views",
  "calc-graph",
