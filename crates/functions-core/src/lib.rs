@@ -3,6 +3,7 @@
 //! ClearGrid `functions-core`: built-in ECMA-376 worksheet function registry.
 
 pub mod date_fin_eng;
+pub mod extended;
 pub mod helpers;
 pub mod logic_text_info;
 pub mod lookup_array;
@@ -23,6 +24,7 @@ impl FunctionHandler for CoreFunctions {
             .or_else(|| logic_text_info::dispatch(&upper, args))
             .or_else(|| date_fin_eng::dispatch(&upper, args))
             .or_else(|| lookup_array::dispatch(&upper, args))
+            .or_else(|| extended::dispatch(&upper, args))
     }
 }
 
