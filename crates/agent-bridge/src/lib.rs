@@ -4,11 +4,16 @@
 //! undoable transactional edits, and isolated Agent Sandbox Branches with PR-style diff review.
 
 mod sandbox;
+pub mod udf_sandbox;
 
 use std::collections::BTreeMap;
 
 pub use sandbox::{BranchDiff, CellDiff};
 use sandbox::SandboxBranch;
+pub use udf_sandbox::{
+    validate_wasm_module, SandboxPolicy, UdfError, UdfRegistry, WasmModuleInfo, WASM_MAGIC,
+    WASM_VERSION_1,
+};
 
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 pub const MAX_PAYLOAD_BYTES: usize = 1_048_576;

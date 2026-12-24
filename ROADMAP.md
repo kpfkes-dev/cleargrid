@@ -38,7 +38,7 @@ Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + ALL P
 - [x] Native `SQL` sheet over million-row CSV / Parquet — `crates/legacy-formats/src/sql_sheet.rs` (streaming `SqlTable::from_csv_file`, `execute_sql`: `SELECT`/`WHERE`/`AND`/`OR`/`LIKE`/`GROUP BY`/`ORDER BY`/`LIMIT`/`OFFSET`, `COUNT`/`SUM`/`AVG`/`MIN`/`MAX`, `PAR1` Parquet magic detection failing cleanly with `ParquetRequiresPlugin`; `2/2` conformance tests)
 - [x] Instant Workbook Risk X-Ray (1-second audit on open) — `crates/auditing-views/src/risk_xray.rs` (`audit_workbook_risk`, scored `RiskReport` with errors, iterative DFS circular refs, volatile functions, external/network links, hardcoded constants, hidden sheets, JSON output; `2/2` conformance tests)
 - [x] Git-diffable `.cgrid` format — `crates/xlsx-io/src/cgrid.rs` (canonical sorted LF-only `.cgrid` v1 format, `export_cgrid`/`import_cgrid` byte-identical round-trip, `diff_cgrid`; `2/2` conformance tests)
-- [ ] Sandboxed WASM / local Python custom functions
+- [x] Sandboxed WASM / local Python custom functions — `crates/agent-bridge/src/udf_sandbox.rs` (`UdfRegistry` implementing `FunctionHandler`, native Rust UDFs, WASM magic/LEB128/import capability validator blocking WASI, fail-closed isolated `python -I` UDF runner; `3/3` conformance tests)
 
 ## Phase 3 — Separate Engines (Post-Phase 1)
 - [ ] `cleargrid-vba` — `[MS-VBAL]` / `[MS-OVBA]` sandboxed macro VM + Office Scripts host API
