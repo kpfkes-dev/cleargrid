@@ -1,0 +1,210 @@
+#![forbid(unsafe_code)]
+
+use engine_core::{normalize_number, CellError, CellValue};
+
+pub fn first_error(args: &[CellValue]) -> Option<CellError> {
+    for a in args {
+        match a {
+            CellValue::Error(e) => return Some(*e),
+            CellValue::Array { values, .. } => {
+                if let Some(e) = first_error(values) {
+                    return Some(e);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub fn as_number(v: &CellValue) -> Result<f64, CellError> {
+    match v {
+        CellValue::Empty => Ok(0.0),
+        CellValue::Number(n) => normalize_number(*n),
+        CellValue::Bool(true) => Ok(1.0),
+        CellValue::Bool(false) => Ok(0.0),
+        CellValue::Text(s) => s
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| CellError::Value)
+            .and_then(normalize_number),
+        CellValue::Error(e) => Err(*e),
+        CellValue::Array { values, .. } => values.first().map_or(Ok(0.0), as_number),
+        CellValue::Image(_) => Err(CellError::Value),
+    }
+}
+
+pub fn as_bool(v: &CellValue) -> Result<bool, CellError> {
+    match v {
+        CellValue::Empty => Ok(false),
+        CellValue::Bool(b) => Ok(*b),
+        CellValue::Number(n) => Ok(*n != 0.0),
+        CellValue::Text(s) => {
+            if s.eq_ignore_ascii_case("TRUE") {
+                Ok(true)
+            } else if s.eq_ignore_ascii_case("FALSE") {
+                Ok(false)
+            } else {
+                Err(CellError::Value)
+            }
+        }
+        CellValue::Error(e) => Err(*e),
+        CellValue::Array { values, .. } => values.first().map_or(Ok(false), as_bool),
+        CellValue::Image(_) => Err(CellError::Value),
+    }
+}
+
+pub fn as_text(v: &CellValue) -> Result<String, CellError> {
+    match v {
+        CellValue::Empty => Ok(String::new()),
+        CellValue::Text(s) => Ok(s.clone()),
+        CellValue::Bool(true) => Ok("TRUE".to_owned()),
+        CellValue::Bool(false) => Ok("FALSE".to_owned()),
+        CellValue::Number(n) => {
+            if *n == 0.0 {
+                Ok("0".to_owned())
+            } else if n.fract() == 0.0 && n.abs() < 1e15 {
+                Ok(format!("{}", *n as i64))
+            } else {
+                Ok(format!("{n}"))
+            }
+        }
+        CellValue::Error(e) => Err(*e),
+        CellValue::Array { values, .. } => values.first().map_or(Ok(String::new()), as_text),
+        CellValue::Image(img) => Ok(img.alt_text.clone()),
+    }
+}
+
+pub fn collect_numbers(args: &[CellValue], include_bool_in_direct: bool) -> Result<Vec<f64>, CellError> {
+    let mut out = Vec::new();
+    for a in args {
+        match a {
+            CellValue::Error(e) => return Err(*e),
+            CellValue::Number(n) => out.push(normalize_number(*n)?),
+            CellValue::Bool(b) if include_bool_in_direct => out.push(if *b { 1.0 } else { 0.0 }),
+            CellValue::Array { values, .. } => {
+                for item in values {
+                    match item {
+                        CellValue::Error(e) => return Err(*e),
+                        CellValue::Number(n) => out.push(normalize_number(*n)?),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
+pub fn flatten_values(args: &[CellValue]) -> Vec<CellValue> {
+    let mut out = Vec::new();
+    for a in args {
+        match a {
+            CellValue::Array { values, .. } => {
+                out.extend(flatten_values(values));
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    out
+}
+
+/// ASCII case-insensitive wildcard match (`*`, `?`, `~` escape).
+pub fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let mut pi = 0usize;
+    let mut ti = 0usize;
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+
+    while ti < t.len() {
+        if pi < p.len() {
+            let pc = p[pi];
+            if pc == '*' {
+                star_pi = Some(pi);
+                star_ti = ti;
+                pi += 1;
+                continue;
+            }
+            if pc == '?' {
+                pi += 1;
+                ti += 1;
+                continue;
+            }
+            let match_ch = if pc == '~' && pi + 1 < p.len() {
+                pi += 1;
+                p[pi]
+            } else {
+                pc
+            };
+            if match_ch.eq_ignore_ascii_case(&t[ti]) {
+                pi += 1;
+                ti += 1;
+                continue;
+            }
+        }
+        if let Some(sp) = star_pi {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+pub fn matches_criteria(val: &CellValue, criteria: &CellValue) -> bool {
+    if let CellValue::Number(cn) = criteria {
+        return matches!(val, CellValue::Number(vn) if (*vn - *cn).abs() <= 1e-12);
+    }
+    let crit_str = match as_text(criteria) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let (op, rhs) = if let Some(r) = crit_str.strip_prefix(">=") {
+        (">=", r)
+    } else if let Some(r) = crit_str.strip_prefix("<=") {
+        ("<=", r)
+    } else if let Some(r) = crit_str.strip_prefix("<>") {
+        ("<>", r)
+    } else if let Some(r) = crit_str.strip_prefix('>') {
+        (">", r)
+    } else if let Some(r) = crit_str.strip_prefix('<') {
+        ("<", r)
+    } else if let Some(r) = crit_str.strip_prefix('=') {
+        ("=", r)
+    } else {
+        ("eq_wild", crit_str.as_str())
+    };
+
+    if let Ok(rhs_num) = rhs.trim().parse::<f64>() {
+        if let CellValue::Number(vn) = val {
+            return match op {
+                ">=" => *vn >= rhs_num,
+                "<=" => *vn <= rhs_num,
+                ">" => *vn > rhs_num,
+                "<" => *vn < rhs_num,
+                "<>" => (*vn - rhs_num).abs() > 1e-12,
+                "=" | "eq_wild" => (*vn - rhs_num).abs() <= 1e-12,
+                _ => false,
+            };
+        }
+    }
+
+    let val_str = as_text(val).unwrap_or_default();
+    match op {
+        "eq_wild" | "=" => wildcard_match(rhs, &val_str),
+        "<>" => !wildcard_match(rhs, &val_str),
+        ">" => val_str.to_ascii_lowercase() > rhs.to_ascii_lowercase(),
+        ">=" => val_str.to_ascii_lowercase() >= rhs.to_ascii_lowercase(),
+        "<" => val_str.to_ascii_lowercase() < rhs.to_ascii_lowercase(),
+        "<=" => val_str.to_ascii_lowercase() <= rhs.to_ascii_lowercase(),
+        _ => false,
+    }
+}

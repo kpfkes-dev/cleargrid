@@ -29,6 +29,7 @@ dependencies = [
  "calc-graph",
  "engine-core",
  "formula-parser",
+ "functions-core",
 ]
 
 [[package]]
@@ -49,6 +50,11 @@ dependencies = [
 [[package]]
 name = "functions-core"
 version = "0.1.0"
+dependencies = [
+ "calc-graph",
+ "engine-core",
+ "formula-parser",
+]
 
 [[package]]
 name = "i18n-locales"
