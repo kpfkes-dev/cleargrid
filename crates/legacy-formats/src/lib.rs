@@ -4,6 +4,7 @@
 
 pub mod binary;
 pub mod csv;
+pub mod sql_sheet;
 pub mod xml2003;
 
 pub use binary::{decode_biff8_record, decode_rk, decode_xlsb_id, decode_xlsb_len, parse_ods_value};
@@ -11,4 +12,5 @@ pub use csv::{
     detect_delimiter, detect_encoding, infer_csv_value, parse_csv, parse_csv_line,
     parse_fixed_width, DetectedEncoding,
 };
+pub use sql_sheet::{execute_sql, is_parquet_magic, SqlError, SqlResult, SqlTable};
 pub use xml2003::{parse_spreadsheetml_2003, Xml2003Sheet};
