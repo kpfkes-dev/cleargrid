@@ -24,10 +24,11 @@ jobs:
             target: aarch64-apple-darwin
             cli_bin: cleargrid-cli
             desktop_bin: cleargrid-desktop
-          - os: macos-13
+          - os: macos-latest
             target: x86_64-apple-darwin
             cli_bin: cleargrid-cli
             desktop_bin: cleargrid-desktop
+            cross_compile: true
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -43,6 +44,7 @@ jobs:
       - name: Check workspace
         run: cargo check --workspace --locked
       - name: Test workspace
+        if: ${{ !matrix.cross_compile }}
         run: cargo test --workspace --locked
       - name: Build release binaries
         run: cargo build --release --target ${{ matrix.target }} -p cleargrid-cli -p cleargrid-desktop
