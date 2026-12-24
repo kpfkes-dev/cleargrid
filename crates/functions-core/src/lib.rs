@@ -5,6 +5,7 @@
 pub mod date_fin_eng;
 pub mod extended;
 pub mod extended_pack2;
+pub mod extended_pack3;
 pub mod helpers;
 pub mod logic_text_info;
 pub mod lookup_array;
@@ -27,6 +28,7 @@ impl FunctionHandler for CoreFunctions {
             .or_else(|| lookup_array::dispatch(&upper, args))
             .or_else(|| extended::dispatch(&upper, args))
             .or_else(|| extended_pack2::dispatch(&upper, args))
+            .or_else(|| extended_pack3::dispatch(&upper, args))
     }
 }
 
@@ -49,8 +51,11 @@ impl EvalContext for CoreEvalCtx {
     }
 }
 
-/// Evaluates a standalone formula with all built-in `CoreFunctions` enabled.
+/// Evaluates a standalone formula with all built-in `CoreFunctions` (plus `LET`/`LAMBDA`) enabled.
 pub fn eval_with_core_functions(formula: &str) -> CellValue {
+    if let Some(v) = extended_pack3::try_eval_let_lambda(formula, &eval_with_core_functions) {
+        return v;
+    }
     let ctx = CoreEvalCtx {
         handler: CoreFunctions,
     };
