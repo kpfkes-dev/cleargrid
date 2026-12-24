@@ -2,6 +2,11 @@
 
 //! ClearGrid `analytics-solver`: Goal Seek, Data Tables, Scenarios, Simplex LP Solver, Analysis ToolPak.
 
+pub mod advanced;
+pub use advanced::{
+    minimize_nlp_box, solve_lp_general, solve_milp, Constraint, ConstraintOp, VarType,
+};
+
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
