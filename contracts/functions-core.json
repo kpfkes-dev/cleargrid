@@ -118,8 +118,17 @@
     { "id": "xml_filterxml", "op": "eval_fn", "input": { "formula": "=FILTERXML(\"<r><i>42</i></r>\",\"//i\")" }, "expected_type": "text", "expected_value": "42" },
     { "id": "let_nested", "op": "eval_fn", "input": { "formula": "=LET(a,2,b,LET(c,3,c+1),a*b)" }, "expected_type": "number", "expected_value": 8.0 },
     { "id": "lambda_expr", "op": "eval_fn", "input": { "formula": "=10+LAMBDA(x,x*2)(4)" }, "expected_type": "number", "expected_value": 18.0 },
-    { "id": "groupby_eta", "op": "eval_fn", "input": { "formula": "=INDEX(GROUPBY({\"A\";\"B\";\"A\"},{10;5;20},SUM),1,2)" }, "expected_type": "number", "expected_value": 30.0 },
-    { "id": "groupby_lambda", "op": "eval_fn", "input": { "formula": "=INDEX(GROUPBY({\"A\";\"B\";\"A\"},{10;5;20},LAMBDA(x,AVERAGE(x))),1,2)" }, "expected_type": "number", "expected_value": 15.0 },
-    { "id": "pivotby_sum", "op": "eval_fn", "input": { "formula": "=INDEX(PIVOTBY({\"A\";\"B\";\"A\"},{\"X\";\"X\";\"Y\"},{10;5;20},SUM),2,3)" }, "expected_type": "number", "expected_value": 20.0 }
+    { "id": "groupby_eta", "op": "eval_fn", "input": { "formula": "=GROUPBY({\"A\";\"B\";\"A\"},{10;5;20},SUM)" }, "expected_type": "array", "expected_value": [["A", 30.0], ["B", 5.0]] },
+    { "id": "groupby_lambda", "op": "eval_fn", "input": { "formula": "=GROUPBY({\"A\";\"B\";\"A\"},{10;5;20},LAMBDA(x,AVERAGE(x)))" }, "expected_type": "array", "expected_value": [["A", 15.0], ["B", 5.0]] },
+    { "id": "pivotby_sum", "op": "eval_fn", "input": { "formula": "=PIVOTBY({\"A\";\"B\";\"A\"},{\"X\";\"X\";\"Y\"},{10;5;20},SUM)" }, "expected_type": "array", "expected_value": [["", "X", "Y"], ["A", 10.0, 20.0], ["B", 5.0, 0.0]] },
+    { "id": "mat_mmult_arr", "op": "eval_fn", "input": { "formula": "=MMULT({1,2;3,4},{2,0;1,2})" }, "expected_type": "array", "expected_value": [[4.0, 4.0], [10.0, 8.0]] },
+    { "id": "mat_minverse_arr", "op": "eval_fn", "input": { "formula": "=MINVERSE({1,2;3,4})" }, "expected_type": "array", "expected_value": [[-2.0, 1.0], [1.5, -0.5]], "epsilon": 1e-12 },
+    { "id": "stat_linest_arr", "op": "eval_fn", "input": { "formula": "=LINEST({3,5,7},{1,2,3})" }, "expected_type": "array", "expected_value": [[2.0, 1.0]], "epsilon": 1e-9 },
+    { "id": "hof_map", "op": "eval_fn", "input": { "formula": "=MAP({1,2,3},LAMBDA(x,x*2))" }, "expected_type": "array", "expected_value": [[2.0, 4.0, 6.0]] },
+    { "id": "hof_reduce", "op": "eval_fn", "input": { "formula": "=REDUCE(0,{1,2,3,4},LAMBDA(a,b,a+b))" }, "expected_type": "number", "expected_value": 10.0 },
+    { "id": "hof_scan", "op": "eval_fn", "input": { "formula": "=SCAN(0,{1,2,3},LAMBDA(a,b,a+b))" }, "expected_type": "array", "expected_value": [[1.0, 3.0, 6.0]] },
+    { "id": "hof_byrow", "op": "eval_fn", "input": { "formula": "=BYROW({1,2;3,4},LAMBDA(r,SUM(r)))" }, "expected_type": "array", "expected_value": [[3.0], [7.0]] },
+    { "id": "hof_bycol", "op": "eval_fn", "input": { "formula": "=BYCOL({1,2;3,4},LAMBDA(c,SUM(c)))" }, "expected_type": "array", "expected_value": [[4.0, 6.0]] },
+    { "id": "hof_makearray", "op": "eval_fn", "input": { "formula": "=MAKEARRAY(2,2,LAMBDA(r,c,r*10+c))" }, "expected_type": "array", "expected_value": [[11.0, 12.0], [21.0, 22.0]] }
   ]
 }

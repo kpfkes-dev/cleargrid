@@ -37,6 +37,23 @@ def values_match(expected: Any, actual: Any, exp_type: str, epsilon: float) -> t
         delta = abs(ev - av)
         ok = delta <= epsilon * denom
         return ok, f"{delta:.3e}"
+    if exp_type == "array":
+        if not isinstance(expected, list) or not isinstance(actual, list) or len(expected) != len(actual):
+            return False, "shape"
+        max_delta = 0.0
+        for erow, arow in zip(expected, actual):
+            if not isinstance(erow, list) or not isinstance(arow, list) or len(erow) != len(arow):
+                return False, "row_shape"
+            for ev, av in zip(erow, arow):
+                if isinstance(ev, (int, float)) and not isinstance(ev, bool) and isinstance(av, (int, float)) and not isinstance(av, bool):
+                    denom = max(1.0, abs(float(ev)))
+                    delta = abs(float(ev) - float(av))
+                    max_delta = max(max_delta, delta)
+                    if delta > epsilon * denom:
+                        return False, f"{delta:.3e}"
+                elif ev != av:
+                    return False, f"{ev!r}!={av!r}"
+        return True, f"{max_delta:.3e}"
     ok = expected == actual
     return ok, "" if ok else "mismatch"
 

@@ -151,7 +151,10 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             let par = args.get(3).and_then(|v| as_number(v).ok()).unwrap_or(1000.0);
             let basis = args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
             if settle <= issue || rate <= 0.0 || par <= 0.0 { return Some(CellValue::Error(CellError::Num)); }
-            CellValue::number(par * rate * year_frac(issue, settle, basis))
+            match year_frac(issue, settle, basis) {
+                Ok(yf) => CellValue::number(par * rate * yf),
+                Err(e) => CellValue::Error(e),
+            }
         }
         "DISC" => {
             if args.len() < 4 { return Some(CellValue::Error(CellError::Value)); }
@@ -160,7 +163,7 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
                 _ => return Some(CellValue::Error(CellError::Value)),
             };
             let basis = args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
-            let yf = year_frac(s, m, basis);
+            let yf = match year_frac(s, m, basis) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             if yf <= 0.0 || pr <= 0.0 || red <= 0.0 { return Some(CellValue::Error(CellError::Num)); }
             CellValue::number((red - pr) / red / yf)
         }
@@ -171,7 +174,7 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
                 _ => return Some(CellValue::Error(CellError::Value)),
             };
             let basis = args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
-            let yf = year_frac(s, m, basis);
+            let yf = match year_frac(s, m, basis) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             if yf <= 0.0 || inv <= 0.0 || red <= 0.0 { return Some(CellValue::Error(CellError::Num)); }
             CellValue::number((red - inv) / inv / yf)
         }
@@ -182,7 +185,8 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
                 _ => return Some(CellValue::Error(CellError::Value)),
             };
             let basis = args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
-            let d = 1.0 - disc * year_frac(s, m, basis);
+            let yf = match year_frac(s, m, basis) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
+            let d = 1.0 - disc * yf;
             if d <= 0.0 || inv <= 0.0 { return Some(CellValue::Error(CellError::Num)); }
             CellValue::number(inv / d)
         }
@@ -194,7 +198,10 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             };
             let basis = args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
             if m <= s || disc <= 0.0 || red <= 0.0 { return Some(CellValue::Error(CellError::Num)); }
-            CellValue::number(red * (1.0 - disc * year_frac(s, m, basis)))
+            match year_frac(s, m, basis) {
+                Ok(yf) => CellValue::number(red * (1.0 - disc * yf)),
+                Err(e) => CellValue::Error(e),
+            }
         }
         "YIELDDISC" => {
             if args.len() < 4 { return Some(CellValue::Error(CellError::Value)); }
@@ -203,7 +210,7 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
                 _ => return Some(CellValue::Error(CellError::Value)),
             };
             let basis = args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
-            let yf = year_frac(s, m, basis);
+            let yf = match year_frac(s, m, basis) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             if yf <= 0.0 || pr <= 0.0 || red <= 0.0 { return Some(CellValue::Error(CellError::Num)); }
             CellValue::number(((red - pr) / pr) / yf)
         }
@@ -211,9 +218,9 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             if args.len() < 5 { return Some(CellValue::Error(CellError::Value)); }
             let (s, m, i, rate, yld) = match num5(args) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             let basis = args.get(5).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
-            let dim = year_frac(i, m, basis);
-            let dsm = year_frac(s, m, basis);
-            let a = year_frac(i, s, basis);
+            let dim = match year_frac(i, m, basis) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
+            let dsm = match year_frac(s, m, basis) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
+            let a = match year_frac(i, s, basis) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             let denom = 1.0 + dsm * yld;
             if denom <= 0.0 { return Some(CellValue::Error(CellError::Num)); }
             CellValue::number((100.0 + dim * rate * 100.0) / denom - a * rate * 100.0)
@@ -222,9 +229,9 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             if args.len() < 5 { return Some(CellValue::Error(CellError::Value)); }
             let (s, m, i, rate, pr) = match num5(args) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             let basis = args.get(5).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
-            let dim = year_frac(i, m, basis);
-            let dsm = year_frac(s, m, basis);
-            let a = year_frac(i, s, basis);
+            let dim = match year_frac(i, m, basis) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
+            let dsm = match year_frac(s, m, basis) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
+            let a = match year_frac(i, s, basis) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             let denom = (pr / 100.0 + a * rate) * dsm;
             if denom <= 0.0 { return Some(CellValue::Error(CellError::Num)); }
             CellValue::number(((1.0 + dim * rate) - (pr / 100.0 + a * rate)) / denom)
@@ -267,7 +274,10 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             let s = match as_number(&args[0]) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             let e = match as_number(&args[1]) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             let basis = args.get(2).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
-            CellValue::number(year_frac(s, e, basis).abs())
+            match year_frac(s, e, basis) {
+                Ok(yf) => CellValue::number(yf.abs()),
+                Err(err) => CellValue::Error(err),
+            }
         }
         "DAYS360" => {
             if args.len() < 2 { return Some(CellValue::Error(CellError::Value)); }
@@ -345,22 +355,64 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             if h < 0.0 || m < 0.0 || sec < 0.0 { return Some(CellValue::Error(CellError::Value)); }
             CellValue::number((h * 3600.0 + m * 60.0 + sec) / 86_400.0)
         }
-        "NOW" => CellValue::number(46_380.5),
-        "TODAY" => CellValue::number(46_380.0),
-        "RAND" => CellValue::number(0.5),
+        "NOW" => {
+            if crate::helpers::is_deterministic_mode() {
+                CellValue::number(46_380.5)
+            } else {
+                CellValue::number(current_excel_serial(true))
+            }
+        }
+        "TODAY" => {
+            if crate::helpers::is_deterministic_mode() {
+                CellValue::number(46_380.0)
+            } else {
+                CellValue::number(current_excel_serial(false))
+            }
+        }
+        "RAND" => {
+            if crate::helpers::is_deterministic_mode() {
+                CellValue::number(0.5)
+            } else {
+                CellValue::number(next_rand_f64())
+            }
+        }
         "RANDBETWEEN" => {
             if args.len() < 2 { return Some(CellValue::Error(CellError::Value)); }
             let lo = match as_number(&args[0]) { Ok(v) => v.ceil(), Err(e) => return Some(CellValue::Error(e)) };
             let hi = match as_number(&args[1]) { Ok(v) => v.floor(), Err(e) => return Some(CellValue::Error(e)) };
-            if lo > hi { CellValue::Error(CellError::Num) } else { CellValue::number(((lo + hi) * 0.5).floor()) }
+            if lo > hi {
+                CellValue::Error(CellError::Num)
+            } else if crate::helpers::is_deterministic_mode() {
+                CellValue::number(((lo + hi) * 0.5).floor())
+            } else {
+                let u = next_rand_f64();
+                CellValue::number((lo + (u * (hi - lo + 1.0)).floor()).min(hi))
+            }
         }
         "RANDARRAY" => {
             let r = args.first().and_then(|v| as_number(v).ok()).unwrap_or(1.0).max(1.0) as usize;
             let c = args.get(1).and_then(|v| as_number(v).ok()).unwrap_or(1.0).max(1.0) as usize;
             let min = args.get(2).and_then(|v| as_number(v).ok()).unwrap_or(0.0);
             let max = args.get(3).and_then(|v| as_number(v).ok()).unwrap_or(1.0);
-            let mid = (min + max) * 0.5;
-            CellValue::Array { rows: r, cols: c, values: vec![CellValue::number(mid); r * c] }
+            let whole = args.get(4).and_then(|v| as_bool(v).ok()).unwrap_or(false);
+            if min > max {
+                CellValue::Error(CellError::Value)
+            } else if crate::helpers::is_deterministic_mode() {
+                let mid = if whole { ((min + max) * 0.5).floor() } else { (min + max) * 0.5 };
+                CellValue::Array { rows: r, cols: c, values: vec![CellValue::number(mid); r * c] }
+            } else {
+                let mut values = Vec::with_capacity(r * c);
+                for _ in 0..(r * c) {
+                    let u = next_rand_f64();
+                    let v = if whole {
+                        (min + (u * (max - min + 1.0)).floor()).min(max)
+                    } else {
+                        min + u * (max - min)
+                    };
+                    values.push(CellValue::number(v));
+                }
+                CellValue::Array { rows: r, cols: c, values }
+            }
         }
 
         // --- Text / Info / Compatibility ---
@@ -739,14 +791,17 @@ fn eval_minverse(args: &[CellValue]) -> CellValue {
     CellValue::Array { rows: n, cols: n, values: out }
 }
 
-fn year_frac(start: f64, end: f64, basis: i32) -> f64 {
+fn year_frac(start: f64, end: f64, basis: i32) -> Result<f64, CellError> {
+    if !(0..=4).contains(&basis) {
+        return Err(CellError::Num);
+    }
     let d = end - start;
     match basis {
-        1 => d / 365.25,
-        2 => d / 360.0,
-        3 => d / 365.0,
-        4 => days360(start, end, true) / 360.0,
-        _ => days360(start, end, false) / 360.0,
+        1 => Ok(d / 365.25),
+        2 => Ok(d / 360.0),
+        3 => Ok(d / 365.0),
+        4 => Ok(days360_exact(start, end, true)? / 360.0),
+        _ => Ok(days360_exact(start, end, false)? / 360.0),
     }
 }
 
@@ -777,8 +832,39 @@ fn days360_exact(start: f64, end: f64, euro: bool) -> Result<f64, CellError> {
     Ok(res as f64)
 }
 
-fn days360(start: f64, end: f64, euro: bool) -> f64 {
-    days360_exact(start, end, euro).unwrap_or(0.0)
+fn current_excel_serial(include_time: bool) -> f64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let dur = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = dur.as_secs_f64();
+    // 1970-01-01 = Excel serial 25569 (1900 date system with slot 60)
+    let serial = 25_569.0 + secs / 86_400.0;
+    if include_time { serial } else { serial.floor() }
+}
+
+fn next_rand_f64() -> f64 {
+    use std::cell::Cell;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    thread_local! {
+        static RNG_STATE: Cell<u64> = Cell::new(0);
+    }
+    RNG_STATE.with(|cell| {
+        let mut s = cell.get();
+        if s == 0 {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(0x9E37_79B9_7F4A_7C15);
+            s = nanos ^ ((&s as *const u64) as usize as u64).rotate_left(17) ^ 0xA076_1D64_78BD_642F;
+            if s == 0 { s = 0x517C_C1B7_2722_0A95; }
+        }
+        // SplitMix64 / xorshift64*
+        s ^= s >> 12;
+        s ^= s << 25;
+        s ^= s >> 27;
+        cell.set(s);
+        let out = s.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        ((out >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
+    })
 }
 
 fn parse_iso_date_serial(s: &str) -> Option<f64> {
@@ -802,7 +888,10 @@ fn eval_accrint(args: &[CellValue]) -> CellValue {
     let par = match as_number(&args[4]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     let basis = args.get(6).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
     if settle <= issue || rate <= 0.0 || par <= 0.0 { return CellValue::Error(CellError::Num); }
-    CellValue::number(par * rate * year_frac(issue, settle, basis))
+    match year_frac(issue, settle, basis) {
+        Ok(yf) => CellValue::number(par * rate * yf),
+        Err(e) => CellValue::Error(e),
+    }
 }
 
 fn bond_price_calc(years: f64, rate: f64, yld: f64, red: f64, freq: f64) -> f64 {
@@ -820,7 +909,10 @@ fn eval_bond_price(args: &[CellValue]) -> CellValue {
     let freq = match as_number(&args[5]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     let basis = args.get(6).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
     if m <= s || freq <= 0.0 { return CellValue::Error(CellError::Num); }
-    CellValue::number(bond_price_calc(year_frac(s, m, basis), rate, yld, red, freq))
+    match year_frac(s, m, basis) {
+        Ok(yf) => CellValue::number(bond_price_calc(yf, rate, yld, red, freq)),
+        Err(e) => CellValue::Error(e),
+    }
 }
 
 fn eval_bond_yield(args: &[CellValue]) -> CellValue {
@@ -829,7 +921,7 @@ fn eval_bond_yield(args: &[CellValue]) -> CellValue {
     let freq = match as_number(&args[5]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     let basis = args.get(6).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
     if m <= s || freq <= 0.0 || target_pr <= 0.0 { return CellValue::Error(CellError::Num); }
-    let years = year_frac(s, m, basis);
+    let years = match year_frac(s, m, basis) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     let (mut lo, mut hi) = (0.0_f64, 2.0_f64);
     for _ in 0..80 {
         let mid = 0.5 * (lo + hi);
@@ -843,7 +935,7 @@ fn eval_duration(args: &[CellValue], modified: bool) -> CellValue {
     let (s, m, rate, yld, freq) = match num5(args) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     let basis = args.get(5).and_then(|v| as_number(v).ok()).unwrap_or(0.0) as i32;
     if m <= s || freq <= 0.0 { return CellValue::Error(CellError::Num); }
-    let years = year_frac(s, m, basis);
+    let years = match year_frac(s, m, basis) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     let n = (years * freq).round().max(1.0) as usize;
     let c = 100.0 * rate / freq;
     let r = yld / freq;
@@ -863,23 +955,79 @@ fn eval_duration(args: &[CellValue], modified: bool) -> CellValue {
 
 enum CoupOp { Num, Days, DayBs, DaysNc, Ncd, Pcd }
 
+fn step_months_from_maturity(my: i32, mm: u32, md: u32, months_back: i32, eom: bool) -> Result<i64, CellError> {
+    let total_m = my * 12 + (mm as i32 - 1) - months_back;
+    let y = total_m.div_euclid(12);
+    let m = (total_m.rem_euclid(12) + 1) as u32;
+    let dim = crate::date_fin_eng::days_in_month_gregorian(y, m);
+    let d = if eom { dim } else { md.min(dim) };
+    crate::date_fin_eng::civil_to_serial_1900(y, m as i32, d as i32)
+}
+
 fn eval_coup(args: &[CellValue], op: CoupOp) -> CellValue {
     if args.len() < 3 { return CellValue::Error(CellError::Value); }
-    let s = match as_number(&args[0]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
-    let m = match as_number(&args[1]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
-    let freq = match as_number(&args[2]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
-    if m <= s || !matches!(freq as i32, 1 | 2 | 4) { return CellValue::Error(CellError::Num); }
-    let period_days = 365.0 / freq;
-    let num = ((m - s) / period_days).ceil().max(1.0);
-    let ncd = m - (num - 1.0) * period_days;
-    let pcd = ncd - period_days;
-    match op {
-        CoupOp::Num => CellValue::number(num),
-        CoupOp::Days => CellValue::number(period_days.round()),
-        CoupOp::DayBs => CellValue::number((s - pcd).max(0.0).round()),
-        CoupOp::DaysNc => CellValue::number((ncd - s).max(0.0).round()),
-        CoupOp::Ncd => CellValue::number(ncd.round()),
-        CoupOp::Pcd => CellValue::number(pcd.round()),
+    let s = match as_number(&args[0]) { Ok(v) => v.trunc() as i64, Err(e) => return CellValue::Error(e) };
+    let m = match as_number(&args[1]) { Ok(v) => v.trunc() as i64, Err(e) => return CellValue::Error(e) };
+    let freq_f = match as_number(&args[2]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
+    let freq = freq_f.trunc() as i32;
+    let basis = args.get(3).and_then(|v| as_number(v).ok()).unwrap_or(0.0).trunc() as i32;
+    if s < 0 || m <= s || !matches!(freq, 1 | 2 | 4) || !(0..=4).contains(&basis) {
+        return CellValue::Error(CellError::Num);
+    }
+    let (my, mm, md) = match crate::date_fin_eng::serial_1900_to_civil(m) {
+        Ok(t) => t,
+        Err(e) => return CellValue::Error(e),
+    };
+    let eom = md == crate::date_fin_eng::days_in_month_gregorian(my, mm);
+    let step = 12 / freq;
+
+    // Walk backwards from maturity until we find pcd <= s < ncd.
+    let mut k = 0i32;
+    let mut ncd = m;
+    let pcd;
+    loop {
+        k += 1;
+        let cand = match step_months_from_maturity(my, mm, md, k * step, eom) {
+            Ok(d) => d,
+            Err(_) => {
+                // Before 1900 epoch; treat as first coupon bracket.
+                pcd = 0;
+                break;
+            }
+        };
+        if cand <= s {
+            pcd = cand;
+            break;
+        }
+        ncd = cand;
+        if k > 4000 {
+            return CellValue::Error(CellError::Num);
+        }
+    }
+    let num = k as f64;
+    let res = match op {
+        CoupOp::Num => Ok(num),
+        CoupOp::Ncd => Ok(ncd as f64),
+        CoupOp::Pcd => Ok(pcd as f64),
+        CoupOp::Days => match basis {
+            0 | 2 | 4 => Ok(360.0 / freq as f64),
+            3 => Ok(365.0 / freq as f64),
+            _ => Ok((ncd - pcd) as f64),
+        },
+        CoupOp::DayBs => match basis {
+            0 => days360_exact(pcd as f64, s as f64, false),
+            4 => days360_exact(pcd as f64, s as f64, true),
+            _ => Ok((s - pcd) as f64),
+        },
+        CoupOp::DaysNc => match basis {
+            0 => days360_exact(s as f64, ncd as f64, false),
+            4 => days360_exact(s as f64, ncd as f64, true),
+            _ => Ok((ncd - s) as f64),
+        },
+    };
+    match res {
+        Ok(v) => CellValue::number(v),
+        Err(e) => CellValue::Error(e),
     }
 }
 

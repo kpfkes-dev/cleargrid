@@ -518,6 +518,22 @@ pub fn rewrite_let_lambda(
                             continue;
                         }
                     }
+                } else if bytes.get(i) == Some(&b'(')
+                    && matches!(
+                        upper.as_str(),
+                        "MAP" | "REDUCE" | "SCAN" | "BYROW" | "BYCOL" | "MAKEARRAY"
+                    )
+                {
+                    let rest = &body[i + 1..];
+                    if let Some(close_idx) = find_matching_paren(rest) {
+                        let inner = &rest[..close_idx];
+                        let val = eval_array_lambda_hof(&upper, inner, eval_fn, depth + 1);
+                        if let Some(lit) = cell_value_to_formula_lit(&val) {
+                            out.push_str(&lit);
+                            i = i + 1 + close_idx + 1;
+                            continue;
+                        }
+                    }
                 } else if bytes.get(i) == Some(&b'(') && (upper == "GROUPBY" || upper == "PIVOTBY") {
                     let rest = &body[i + 1..];
                     if let Some(close_idx) = find_matching_paren(rest) {
@@ -657,7 +673,171 @@ fn cell_value_to_formula_lit(v: &CellValue) -> Option<String> {
         CellValue::Text(s) => Some(format!("\"{}\"", s.replace('"', "\"\""))),
         CellValue::Error(e) => Some(e.as_str().to_owned()),
         CellValue::Empty => Some("0".to_owned()),
+        CellValue::Array { rows, cols, values } => {
+            if *rows == 0 || *cols == 0 || values.len() != rows * cols {
+                return None;
+            }
+            let mut row_strs = Vec::with_capacity(*rows);
+            for r in 0..*rows {
+                let mut col_strs = Vec::with_capacity(*cols);
+                for c in 0..*cols {
+                    col_strs.push(cell_value_to_formula_lit(&values[r * cols + c])?);
+                }
+                row_strs.push(col_strs.join(","));
+            }
+            Some(format!("{{{}}}", row_strs.join(";")))
+        }
         _ => None,
+    }
+}
+
+fn eval_array_lambda_hof(
+    name: &str,
+    inner: &str,
+    eval_fn: &dyn Fn(&str) -> CellValue,
+    depth: usize,
+) -> CellValue {
+    let args = split_top_level_args(inner);
+    if args.is_empty() {
+        return CellValue::Error(CellError::Value);
+    }
+    let lambda_str = args.last().unwrap().trim();
+    let l_up = lambda_str.to_ascii_uppercase();
+    if !(l_up.starts_with("LAMBDA(") && lambda_str.ends_with(')')) {
+        return CellValue::Error(CellError::Calc);
+    }
+    let lambda_inner = &lambda_str[7..lambda_str.len() - 1];
+    let l_parts = split_top_level_args(lambda_inner);
+    if l_parts.len() < 2 {
+        return CellValue::Error(CellError::Value);
+    }
+    let params: Vec<String> = l_parts[..l_parts.len() - 1]
+        .iter()
+        .map(|s| s.trim().to_owned())
+        .collect();
+    let body_expr = l_parts.last().unwrap().trim();
+
+    let eval_with = |vals: &[CellValue]| -> CellValue {
+        if vals.len() != params.len() {
+            return CellValue::Error(CellError::Value);
+        }
+        let mut bindings = Vec::with_capacity(params.len());
+        for (p, v) in params.iter().zip(vals.iter()) {
+            let Some(lit) = cell_value_to_formula_lit(v) else {
+                return CellValue::Error(CellError::Value);
+            };
+            bindings.push((p.clone(), lit));
+        }
+        let sub = substitute_idents(body_expr, &bindings);
+        let rw = rewrite_let_lambda(&format!("={sub}"), eval_fn, depth);
+        eval_fn(&rw)
+    };
+
+    let eval_arg = |raw: &str| -> CellValue {
+        let rw = rewrite_let_lambda(&format!("={raw}"), eval_fn, depth);
+        eval_fn(&rw)
+    };
+
+    match name {
+        "MAKEARRAY" => {
+            if args.len() != 3 {
+                return CellValue::Error(CellError::Value);
+            }
+            let r_val = eval_arg(&args[0]);
+            let c_val = eval_arg(&args[1]);
+            let (rows, cols) = match (as_number(&r_val), as_number(&c_val)) {
+                (Ok(r), Ok(c)) if r >= 1.0 && c >= 1.0 => (r.trunc() as usize, c.trunc() as usize),
+                _ => return CellValue::Error(CellError::Value),
+            };
+            let mut out = Vec::with_capacity(rows * cols);
+            for r in 1..=rows {
+                for c in 1..=cols {
+                    out.push(eval_with(&[
+                        CellValue::number(r as f64),
+                        CellValue::number(c as f64),
+                    ]));
+                }
+            }
+            CellValue::Array { rows, cols, values: out }
+        }
+        "MAP" => {
+            if args.len() < 2 {
+                return CellValue::Error(CellError::Value);
+            }
+            let mats: Vec<(usize, usize, Vec<CellValue>)> =
+                args[..args.len() - 1].iter().map(|a| to_matrix(&eval_arg(a))).collect();
+            let (rows, cols) = (mats[0].0, mats[0].1);
+            if mats.iter().any(|(r, c, _)| *r != rows || *c != cols) {
+                return CellValue::Error(CellError::Value);
+            }
+            let mut out = Vec::with_capacity(rows * cols);
+            for idx in 0..(rows * cols) {
+                let elems: Vec<CellValue> = mats.iter().map(|(_, _, v)| v[idx].clone()).collect();
+                out.push(eval_with(&elems));
+            }
+            CellValue::Array { rows, cols, values: out }
+        }
+        "REDUCE" => {
+            if args.len() != 3 {
+                return CellValue::Error(CellError::Value);
+            }
+            let mut acc = eval_arg(&args[0]);
+            let (_, _, vals) = to_matrix(&eval_arg(&args[1]));
+            for v in vals {
+                acc = eval_with(&[acc, v]);
+            }
+            acc
+        }
+        "SCAN" => {
+            if args.len() != 3 {
+                return CellValue::Error(CellError::Value);
+            }
+            let mut acc = eval_arg(&args[0]);
+            let (rows, cols, vals) = to_matrix(&eval_arg(&args[1]));
+            let mut out = Vec::with_capacity(vals.len());
+            for v in vals {
+                acc = eval_with(&[acc, v]);
+                out.push(acc.clone());
+            }
+            CellValue::Array { rows, cols, values: out }
+        }
+        "BYROW" => {
+            if args.len() != 2 {
+                return CellValue::Error(CellError::Value);
+            }
+            let (rows, cols, vals) = to_matrix(&eval_arg(&args[0]));
+            let mut out = Vec::with_capacity(rows);
+            for r in 0..rows {
+                let row_arr = CellValue::Array {
+                    rows: 1,
+                    cols,
+                    values: vals[r * cols..(r + 1) * cols].to_vec(),
+                };
+                out.push(eval_with(&[row_arr]));
+            }
+            CellValue::Array { rows, cols: 1, values: out }
+        }
+        "BYCOL" => {
+            if args.len() != 2 {
+                return CellValue::Error(CellError::Value);
+            }
+            let (rows, cols, vals) = to_matrix(&eval_arg(&args[0]));
+            let mut out = Vec::with_capacity(cols);
+            for c in 0..cols {
+                let mut col_vals = Vec::with_capacity(rows);
+                for r in 0..rows {
+                    col_vals.push(vals[r * cols + c].clone());
+                }
+                let col_arr = CellValue::Array {
+                    rows,
+                    cols: 1,
+                    values: col_vals,
+                };
+                out.push(eval_with(&[col_arr]));
+            }
+            CellValue::Array { rows: 1, cols, values: out }
+        }
+        _ => CellValue::Error(CellError::Calc),
     }
 }
 
@@ -685,6 +865,7 @@ fn split_top_level_args(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut depth = 0usize;
+    let mut brace_depth = 0usize;
     let mut in_str = false;
     for ch in s.chars() {
         if ch == '"' {
@@ -696,7 +877,13 @@ fn split_top_level_args(s: &str) -> Vec<String> {
         } else if !in_str && ch == ')' {
             depth = depth.saturating_sub(1);
             cur.push(ch);
-        } else if !in_str && depth == 0 && ch == ',' {
+        } else if !in_str && ch == '{' {
+            brace_depth += 1;
+            cur.push(ch);
+        } else if !in_str && ch == '}' {
+            brace_depth = brace_depth.saturating_sub(1);
+            cur.push(ch);
+        } else if !in_str && depth == 0 && brace_depth == 0 && ch == ',' {
             out.push(cur.trim().to_owned());
             cur.clear();
         } else {

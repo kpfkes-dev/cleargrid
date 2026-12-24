@@ -93,7 +93,7 @@ fn civil_from_days(z: i64) -> (i32, u32, u32) {
 }
 
 /// Converts civil (y, m, d) to 1900 spreadsheet serial preserving legacy slot 60 = 1900-02-29.
-fn civil_to_serial_1900(mut y: i32, mut m: i32, d: i32) -> Result<i64, CellError> {
+pub(crate) fn civil_to_serial_1900(mut y: i32, mut m: i32, d: i32) -> Result<i64, CellError> {
     if (0..1900).contains(&y) {
         y += 1900;
     }

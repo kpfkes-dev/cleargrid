@@ -45,9 +45,24 @@ fn pack4_bessel_complex_bases_matrix_and_bonds() {
         ],
     });
 
-    // Bond / Coupon / Financial
-    assert_num("=COUPDAYS(44000,44730,2)", 183.0, 1.0);
-    assert_num("=COUPNUM(44000,44730,2)", 4.0, 1e-9);
+    // Bond / Coupon / Financial (exact calendar check, 0-day tolerance)
+    assert_num("=COUPNUM(DATE(2023,3,15),DATE(2024,12,31),2,0)", 4.0, 0.0);
+    assert_num("=COUPPCD(DATE(2023,3,15),DATE(2024,12,31),2,1)", 44926.0, 0.0); // 2022-12-31
+    assert_num("=COUPNCD(DATE(2023,3,15),DATE(2024,12,31),2,1)", 45107.0, 0.0); // 2023-06-30
+    assert_num("=COUPDAYS(DATE(2023,3,15),DATE(2024,12,31),2,0)", 180.0, 0.0);
+    assert_num("=COUPDAYS(DATE(2023,3,15),DATE(2024,12,31),2,1)", 181.0, 0.0);
+    assert_num("=COUPDAYS(DATE(2023,3,15),DATE(2024,12,31),2,2)", 180.0, 0.0);
+    assert_num("=COUPDAYS(DATE(2023,3,15),DATE(2024,12,31),2,3)", 182.5, 0.0);
+    assert_num("=COUPDAYS(DATE(2023,3,15),DATE(2024,12,31),2,4)", 180.0, 0.0);
+    assert_num("=COUPDAYBS(DATE(2023,3,15),DATE(2024,12,31),2,0)", 75.0, 0.0);
+    assert_num("=COUPDAYBS(DATE(2023,3,15),DATE(2024,12,31),2,1)", 74.0, 0.0);
+    assert_num("=COUPDAYBS(DATE(2023,3,15),DATE(2024,12,31),2,4)", 75.0, 0.0);
+    assert_num("=COUPDAYSNC(DATE(2023,3,15),DATE(2024,12,31),2,0)", 105.0, 0.0);
+    assert_num("=COUPDAYSNC(DATE(2023,3,15),DATE(2024,12,31),2,1)", 107.0, 0.0);
+    assert_num("=COUPDAYSNC(DATE(2023,3,15),DATE(2024,12,31),2,4)", 105.0, 0.0);
+    assert_eq!(eval_with_core_functions("=YEARFRAC(-1,10,0)"), CellValue::Error(CellError::Num));
+    assert_eq!(eval_with_core_functions("=YEARFRAC(10,20,9)"), CellValue::Error(CellError::Num));
+    assert_eq!(eval_with_core_functions("=COUPDAYS(-1,100,2,0)"), CellValue::Error(CellError::Num));
     assert_num("=DISC(44000,44180,98,100,2)", 0.04, 1e-6);
     assert_num("=PRICEDISC(44000,44180,0.04,100,2)", 98.0, 1e-6);
     assert_num("=TBILLEQ(44000,44090,0.05)", 0.051_336_19, 1e-5);
@@ -74,9 +89,7 @@ fn pack4_bessel_complex_bases_matrix_and_bonds() {
     assert_num("=DAYS360(DATE(2024,2,29),DATE(2024,3,31),FALSE)", 30.0, 1e-9);
     assert_eq!(eval_with_core_functions("=DAYS360(-1,10)"), CellValue::Error(CellError::Num));
 
-    // Additional bond / coupon / matrix coverage
-    assert_num("=COUPDAYBS(44000,44730,2)", 1.0, 200.0);
-    assert_num("=COUPDAYSNC(44000,44730,2)", 183.0, 200.0);
+    // Additional bond / matrix coverage
     assert_num("=MDURATION(44000,45826,0.06,0.06,2,3)", 4.26, 0.1);
     assert_num("=INTRATE(44000,44180,98,100,2)", 0.0408163265, 1e-6);
     assert_num("=RECEIVED(44000,44180,98,0.04,2)", 100.0, 1e-6);
@@ -211,4 +224,122 @@ fn nested_let_lambda_and_eta_groupby() {
             ],
         }
     );
+
+    // Real LAMBDA higher-order array functions
+    assert_eq!(
+        eval_with_core_functions("=MAP({1,2,3},LAMBDA(x,x*2))"),
+        CellValue::Array {
+            rows: 1,
+            cols: 3,
+            values: vec![CellValue::Number(2.0), CellValue::Number(4.0), CellValue::Number(6.0)],
+        }
+    );
+    assert_num("=REDUCE(0,{1,2,3,4},LAMBDA(a,b,a+b))", 10.0, 0.0);
+    assert_eq!(
+        eval_with_core_functions("=SCAN(0,{1,2,3},LAMBDA(a,b,a+b))"),
+        CellValue::Array {
+            rows: 1,
+            cols: 3,
+            values: vec![CellValue::Number(1.0), CellValue::Number(3.0), CellValue::Number(6.0)],
+        }
+    );
+    assert_eq!(
+        eval_with_core_functions("=BYROW({1,2;3,4},LAMBDA(r,SUM(r)))"),
+        CellValue::Array {
+            rows: 2,
+            cols: 1,
+            values: vec![CellValue::Number(3.0), CellValue::Number(7.0)],
+        }
+    );
+    assert_eq!(
+        eval_with_core_functions("=BYCOL({1,2;3,4},LAMBDA(c,SUM(c)))"),
+        CellValue::Array {
+            rows: 1,
+            cols: 2,
+            values: vec![CellValue::Number(4.0), CellValue::Number(6.0)],
+        }
+    );
+    assert_eq!(
+        eval_with_core_functions("=MAKEARRAY(2,2,LAMBDA(r,c,r*10+c))"),
+        CellValue::Array {
+            rows: 2,
+            cols: 2,
+            values: vec![
+                CellValue::Number(11.0), CellValue::Number(12.0),
+                CellValue::Number(21.0), CellValue::Number(22.0),
+            ],
+        }
+    );
+}
+
+#[test]
+fn live_sheet_context_and_runtime_clock_rng() {
+    use calc_graph::{eval_expr, EvalContext};
+    use engine_core::CellCoord;
+    use formula_parser::parse_formula;
+    use functions_core::helpers::set_deterministic_mode;
+
+    struct LiveCtx {
+        cur: CellCoord,
+    }
+    impl EvalContext for LiveCtx {
+        fn active_sheet(&self) -> usize { 0 }
+        fn find_sheet(&self, name: &str) -> Option<usize> {
+            if name.eq_ignore_ascii_case("Sheet1") { Some(0) } else { None }
+        }
+        fn current_cell(&self) -> Option<CellCoord> { Some(self.cur) }
+        fn get_cell(&self, _sheet: usize, coord: CellCoord) -> CellValue {
+            match (coord.row, coord.col) {
+                (1, 1) => CellValue::Number(10.0),
+                (2, 3) => CellValue::Number(42.0),
+                _ => CellValue::Empty,
+            }
+        }
+        fn get_cell_formula(&self, _sheet: usize, coord: CellCoord) -> Option<String> {
+            if coord.row == 2 && coord.col == 3 { Some("=A1+32".into()) } else { None }
+        }
+        fn call_function(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
+            CoreFunctions.call(name, args)
+        }
+    }
+
+    let ctx = LiveCtx { cur: CellCoord::new(5, 3).unwrap() };
+    let eval = |f: &str| eval_expr(&parse_formula(f).unwrap(), &ctx);
+
+    assert_eq!(eval("=ROW()"), CellValue::Number(5.0));
+    assert_eq!(eval("=COLUMN()"), CellValue::Number(3.0));
+    assert_eq!(eval("=ROW(C2)"), CellValue::Number(2.0));
+    assert_eq!(eval("=COLUMN(C2)"), CellValue::Number(3.0));
+    assert_eq!(eval("=ISREF(A1)"), CellValue::Bool(true));
+    assert_eq!(eval("=ISREF(5)"), CellValue::Bool(false));
+    assert_eq!(eval("=ISFORMULA(C2)"), CellValue::Bool(true));
+    assert_eq!(eval("=ISFORMULA(A1)"), CellValue::Bool(false));
+    assert_eq!(eval("=FORMULATEXT(C2)"), CellValue::Text("=A1+32".into()));
+    assert_eq!(eval("=FORMULATEXT(A1)"), CellValue::Error(CellError::Na));
+    assert_eq!(eval("=INDIRECT(\"C2\")"), CellValue::Number(42.0));
+    assert_eq!(eval("=INDIRECT(\"Sheet1!A1\")"), CellValue::Number(10.0));
+    assert_eq!(eval("=OFFSET(A1,1,2)"), CellValue::Number(42.0));
+    assert_eq!(eval("=OFFSET(A1,-1,0)"), CellValue::Error(CellError::Ref));
+
+    // Deterministic mode for tests/oracle
+    set_deterministic_mode(true);
+    assert_eq!(eval_with_core_functions("=TODAY()"), CellValue::Number(46_380.0));
+    assert_eq!(eval_with_core_functions("=RAND()"), CellValue::Number(0.5));
+
+    // Runtime mode uses real system clock and PRNG
+    set_deterministic_mode(false);
+    match eval_with_core_functions("=TODAY()") {
+        CellValue::Number(d) => assert!(d > 45_000.0 && d < 60_000.0, "unexpected TODAY()={d}"),
+        other => panic!("expected number from TODAY(), got {other:?}"),
+    }
+    let r1 = match eval_with_core_functions("=RAND()") {
+        CellValue::Number(n) => n,
+        other => panic!("expected number from RAND(), got {other:?}"),
+    };
+    let r2 = match eval_with_core_functions("=RAND()") {
+        CellValue::Number(n) => n,
+        other => panic!("expected number from RAND(), got {other:?}"),
+    };
+    assert!((0.0..1.0).contains(&r1) && (0.0..1.0).contains(&r2));
+    assert!((r1 - r2).abs() > 0.0, "runtime RAND() must advance PRNG");
 }

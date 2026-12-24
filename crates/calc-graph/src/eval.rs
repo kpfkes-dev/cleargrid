@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use engine_core::{normalize_number, CellCoord, CellError, CellValue};
+use engine_core::{normalize_number, parse_a1_ref, CellCoord, CellError, CellValue};
 use formula_parser::{parse_formula, BinaryOp, Expr, SheetPrefix, UnaryOp};
 
 /// Callback trait for resolving worksheet functions (implemented by `functions-core`).
@@ -15,6 +15,12 @@ pub trait EvalContext {
     fn active_sheet(&self) -> usize;
     fn find_sheet(&self, name: &str) -> Option<usize>;
     fn get_cell(&self, sheet: usize, coord: CellCoord) -> CellValue;
+    fn current_cell(&self) -> Option<CellCoord> {
+        None
+    }
+    fn get_cell_formula(&self, _sheet: usize, _coord: CellCoord) -> Option<String> {
+        None
+    }
     fn resolve_name(&self, _name: &str, _sheet: usize) -> Option<CellValue> {
         None
     }
@@ -130,6 +136,10 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
             eval_binary(*op, &lv, &rv)
         }
         Expr::FuncCall { name, args } => {
+            let upper = name.to_ascii_uppercase();
+            if let Some(v) = eval_ref_context_fn(&upper, args, ctx) {
+                return v;
+            }
             let mut evaluated = Vec::with_capacity(args.len());
             for a in args {
                 evaluated.push(eval_expr(a, ctx));
@@ -137,6 +147,165 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
             ctx.call_function(name, &evaluated)
                 .unwrap_or(CellValue::Error(CellError::Name))
         }
+    }
+}
+
+fn resolve_sheet_prefix(sheet: &Option<SheetPrefix>, ctx: &dyn EvalContext) -> Result<usize, CellError> {
+    match sheet {
+        None => Ok(ctx.active_sheet()),
+        Some(SheetPrefix::Single(name)) => ctx.find_sheet(name).ok_or(CellError::Ref),
+        Some(SheetPrefix::Range3D { .. }) => Err(CellError::Value),
+    }
+}
+
+fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Option<CellValue> {
+    match name {
+        "ROW" => {
+            if args.is_empty() {
+                return Some(
+                    ctx.current_cell()
+                        .map_or(CellValue::number(1.0), |c| CellValue::number(f64::from(c.row))),
+                );
+            }
+            match &args[0] {
+                Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.row))),
+                Expr::Binary { op: BinaryOp::Range, left, .. } => match left.as_ref() {
+                    Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.row))),
+                    _ => Some(CellValue::Error(CellError::Value)),
+                },
+                _ => Some(CellValue::Error(CellError::Value)),
+            }
+        }
+        "COLUMN" => {
+            if args.is_empty() {
+                return Some(
+                    ctx.current_cell()
+                        .map_or(CellValue::number(1.0), |c| CellValue::number(f64::from(c.col))),
+                );
+            }
+            match &args[0] {
+                Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.col))),
+                Expr::Binary { op: BinaryOp::Range, left, .. } => match left.as_ref() {
+                    Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.col))),
+                    _ => Some(CellValue::Error(CellError::Value)),
+                },
+                _ => Some(CellValue::Error(CellError::Value)),
+            }
+        }
+        "ISREF" => {
+            let is_ref = matches!(
+                args.first(),
+                Some(Expr::CellRef { .. })
+                    | Some(Expr::Binary { op: BinaryOp::Range, .. })
+                    | Some(Expr::StructuredRef { .. })
+            );
+            Some(CellValue::Bool(is_ref))
+        }
+        "ISFORMULA" => {
+            let Some(Expr::CellRef { sheet, cell }) = args.first() else {
+                return Some(CellValue::Bool(false));
+            };
+            let Ok(sh) = resolve_sheet_prefix(sheet, ctx) else {
+                return Some(CellValue::Error(CellError::Ref));
+            };
+            Some(CellValue::Bool(ctx.get_cell_formula(sh, cell.coord).is_some()))
+        }
+        "FORMULATEXT" => {
+            let Some(Expr::CellRef { sheet, cell }) = args.first() else {
+                return Some(CellValue::Error(CellError::Na));
+            };
+            let Ok(sh) = resolve_sheet_prefix(sheet, ctx) else {
+                return Some(CellValue::Error(CellError::Ref));
+            };
+            match ctx.get_cell_formula(sh, cell.coord) {
+                Some(f) => Some(CellValue::Text(f)),
+                None => Some(CellValue::Error(CellError::Na)),
+            }
+        }
+        "INDIRECT" => {
+            let Some(first) = args.first() else {
+                return Some(CellValue::Error(CellError::Value));
+            };
+            let txt = eval_expr(first, ctx);
+            if let CellValue::Error(e) = txt {
+                return Some(CellValue::Error(e));
+            }
+            let raw = to_text(&txt);
+            let target = raw.trim();
+            let (sheet_idx, cell_part) = if let Some((sn, cr)) = target.split_once('!') {
+                let clean = sn.trim().trim_matches('\'');
+                match ctx.find_sheet(clean) {
+                    Some(idx) => (idx, cr.trim()),
+                    None => return Some(CellValue::Error(CellError::Ref)),
+                }
+            } else {
+                (ctx.active_sheet(), target)
+            };
+            match parse_a1_ref(cell_part) {
+                Ok(a1) => Some(ctx.get_cell(sheet_idx, a1.coord)),
+                Err(_) => Some(CellValue::Error(CellError::Ref)),
+            }
+        }
+        "OFFSET" => {
+            if args.len() < 3 {
+                return Some(CellValue::Error(CellError::Value));
+            }
+            let Expr::CellRef { sheet, cell } = &args[0] else {
+                return Some(CellValue::Error(CellError::Value));
+            };
+            let sh = match resolve_sheet_prefix(sheet, ctx) {
+                Ok(s) => s,
+                Err(e) => return Some(CellValue::Error(e)),
+            };
+            let dr = match to_number(&eval_expr(&args[1], ctx)) {
+                Ok(n) => n.trunc() as i64,
+                Err(e) => return Some(CellValue::Error(e)),
+            };
+            let dc = match to_number(&eval_expr(&args[2], ctx)) {
+                Ok(n) => n.trunc() as i64,
+                Err(e) => return Some(CellValue::Error(e)),
+            };
+            let h = if let Some(ha) = args.get(3) {
+                match to_number(&eval_expr(ha, ctx)) {
+                    Ok(n) if n.trunc() >= 1.0 => n.trunc() as u32,
+                    Ok(_) => return Some(CellValue::Error(CellError::Ref)),
+                    Err(e) => return Some(CellValue::Error(e)),
+                }
+            } else {
+                1
+            };
+            let w = if let Some(wa) = args.get(4) {
+                match to_number(&eval_expr(wa, ctx)) {
+                    Ok(n) if n.trunc() >= 1.0 => n.trunc() as u32,
+                    Ok(_) => return Some(CellValue::Error(CellError::Ref)),
+                    Err(e) => return Some(CellValue::Error(e)),
+                }
+            } else {
+                1
+            };
+            let nr = i64::from(cell.coord.row) + dr;
+            let nc = i64::from(cell.coord.col) + dc;
+            if nr < 1 || nc < 1 {
+                return Some(CellValue::Error(CellError::Ref));
+            }
+            if h == 1 && w == 1 {
+                return match CellCoord::new(nr as u32, nc as u32) {
+                    Ok(c) => Some(ctx.get_cell(sh, c)),
+                    Err(_) => Some(CellValue::Error(CellError::Ref)),
+                };
+            }
+            let mut vals = Vec::with_capacity((h * w) as usize);
+            for rr in 0..h {
+                for cc in 0..w {
+                    match CellCoord::new(nr as u32 + rr, nc as u32 + cc) {
+                        Ok(c) => vals.push(ctx.get_cell(sh, c)),
+                        Err(_) => return Some(CellValue::Error(CellError::Ref)),
+                    }
+                }
+            }
+            Some(CellValue::Array { rows: h as usize, cols: w as usize, values: vals })
+        }
+        _ => None,
     }
 }
 

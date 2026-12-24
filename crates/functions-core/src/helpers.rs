@@ -2,6 +2,29 @@
 
 use engine_core::{normalize_number, CellError, CellValue};
 
+use std::cell::Cell;
+
+thread_local! {
+    static DETERMINISTIC_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Returns true when deterministic clock/RNG mode is active (tests/oracle).
+/// Controlled by `set_deterministic_mode(bool)` or env var `CLEARGRID_DETERMINISTIC=1`.
+pub fn is_deterministic_mode() -> bool {
+    DETERMINISTIC_OVERRIDE.with(|c| {
+        c.get().unwrap_or_else(|| {
+            std::env::var("CLEARGRID_DETERMINISTIC")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false)
+        })
+    })
+}
+
+/// Overrides deterministic clock/RNG mode for the current thread (used in tests).
+pub fn set_deterministic_mode(enabled: bool) {
+    DETERMINISTIC_OVERRIDE.with(|c| c.set(Some(enabled)));
+}
+
 pub fn first_error(args: &[CellValue]) -> Option<CellError> {
     for a in args {
         match a {

@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + ALL Phase 1 Gaps CLOSED (`508` unique functions, `583/583` oracle vectors, `0 mismatches`)**
+Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + ALL Phase 1 Gaps & Hardening CLOSED (`508` unique functions, `628/628` oracle vectors, `0 mismatches`)**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -25,7 +25,8 @@ Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + ALL P
 - [x] `ui-grid` — Native GPU virtualized grid (60–120 FPS), ribbon UX, Command Palette, formula bar, Flash Fill, checkboxes, shortcuts (`3/3 conformance tests`, `32/32 oracle vectors`, `0 mismatches` — headless core)
 - [x] `ui-grid-gpu-window` — Native OS window (`crates/cleargrid-desktop`, `winit 0.30` + `softbuffer 0.4` + `fontdue 0.9`, `#![forbid(unsafe_code)]`), live grid/selection/formula bar/mouse/keyboard: `0.732 MB` stripped binary, `649.7 FPS` scroll bench (`1.54 ms/frame`), `37.77 MB` WorkingSet / `26.44 MB` Private idle RAM (`< 40 MB` PASS)
 - [x] `tables-charts` — Tables, AutoFilter, Data Validation, CondFmt (`priority`/`stopIfTrue`/`dxf`), Pivot Tables, Slicers, Sparklines, Charts (`3/3 conformance tests`, `33/33 oracle vectors`, `0 mismatches`)
-- [x] `parity-hardening` — Stress/fuzz suite, 100k+ row & 100MB+ `.xlsx` benchmarks, cold-start/RAM/binary size gates, gap sweep (`3/3 hardening tests`, `570/570 oracle vectors across 13 modules`, `0 mismatches`, `0 stubs`, `560.5 KB` stripped binary, `10.4 ms` avg cold start, `59.27 ms` 100k CSV)
+- [x] `parity-hardening` — Stress/fuzz suite, 100k+ row & 100MB+ `.xlsx` benchmarks, cold-start/RAM/binary size gates, gap sweep (`3/3 hardening tests`, `628/628 oracle vectors across 14 modules`, `0 mismatches`, `0 stubs`, `560.5 KB` stripped binary, `10.4 ms` avg cold start, `59.27 ms` 100k CSV)
+- [x] `phase1-audit-hardening` — Exact ECMA-376 `DAYS360` (30U/360 & 30E/360) and coupon schedule (`basis` 0–4, `0`-day tolerance), `#NUM!` propagation in `year_frac`, native JSON 2D arrays in `cleargrid-cli` & `oracle_diff.py`, real `LAMBDA` closures for `MAP`/`REDUCE`/`SCAN`/`BYROW`/`BYCOL`/`MAKEARRAY`, live sheet context in `calc-graph` (`ROW`/`COLUMN`/`ISREF`/`ISFORMULA`/`FORMULATEXT`/`OFFSET`/`INDIRECT`), runtime clock/RNG with `CLEARGRID_DETERMINISTIC=1`, and honest audit in `docs/excel_parity_audit.md`
 
 ## Additional Modules (Integrated in Phase 1 Track)
 - [x] `agent-bridge` — Built-in MCP server + JSON-RPC API (`read_only` default, undoable transactional edits) (`3/3 conformance tests`, `13/13 oracle vectors`, `0 mismatches`)

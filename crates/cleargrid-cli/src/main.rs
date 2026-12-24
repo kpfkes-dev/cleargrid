@@ -129,30 +129,12 @@ fn main() {
                 Err(ParseError::InvalidRef(e)) => json_error(e.as_str()),
             }
         }
-        "eval_expr" => {
-            let f = extract_json_string(trimmed, "formula").unwrap_or_default();
-            match eval_standalone_formula(&f) {
-                CellValue::Number(v) => json_number(v),
-                CellValue::Text(s) => json_text(&s),
-                CellValue::Bool(b) => format!("{{\"type\":\"bool\",\"value\":{b}}}"),
-                CellValue::Error(e) => json_error(e.as_str()),
-                CellValue::Empty => json_text(""),
-                CellValue::Array { .. } => json_error("#VALUE!"),
-                CellValue::Image(_) => json_error("#VALUE!"),
-            }
-        }
-        "eval_fn" => {
-            let f = extract_json_string(trimmed, "formula").unwrap_or_default();
-            match eval_with_core_functions(&f) {
-                CellValue::Number(v) => json_number(v),
-                CellValue::Text(s) => json_text(&s),
-                CellValue::Bool(b) => format!("{{\"type\":\"bool\",\"value\":{b}}}"),
-                CellValue::Error(e) => json_error(e.as_str()),
-                CellValue::Empty => json_text(""),
-                CellValue::Array { .. } => json_error("#VALUE!"),
-                CellValue::Image(_) => json_error("#VALUE!"),
-            }
-        }
+        "eval_expr" => cell_value_to_json(&eval_standalone_formula(
+            &extract_json_string(trimmed, "formula").unwrap_or_default(),
+        )),
+        "eval_fn" => cell_value_to_json(&eval_with_core_functions(
+            &extract_json_string(trimmed, "formula").unwrap_or_default(),
+        )),
         "localize_formula" => {
             let f = extract_json_string(trimmed, "formula").unwrap_or_default();
             let loc = extract_json_string(trimmed, "locale").unwrap_or_else(|| "en".to_owned());
@@ -1004,6 +986,64 @@ fn format_f64_csv(vals: &[f64]) -> String {
         })
         .collect::<Vec<_>>()
         .join(",")
+}
+
+fn cell_value_to_json(v: &CellValue) -> String {
+    match v {
+        CellValue::Number(n) => json_number(*n),
+        CellValue::Text(s) => json_text(s),
+        CellValue::Bool(b) => format!("{{\"type\":\"bool\",\"value\":{b}}}"),
+        CellValue::Error(e) => json_error(e.as_str()),
+        CellValue::Empty => json_text(""),
+        CellValue::Array { rows, cols, values } => {
+            let mut row_jsons = Vec::with_capacity(*rows);
+            for r in 0..*rows {
+                let mut cell_jsons = Vec::with_capacity(*cols);
+                for c in 0..*cols {
+                    let elem = values.get(r * cols + c).unwrap_or(&CellValue::Empty);
+                    cell_jsons.push(cell_value_scalar_json(elem));
+                }
+                row_jsons.push(format!("[{}]", cell_jsons.join(",")));
+            }
+            format!("{{\"type\":\"array\",\"value\":[{}]}}", row_jsons.join(","))
+        }
+        CellValue::Image(_) => json_error("#VALUE!"),
+    }
+}
+
+fn cell_value_scalar_json(v: &CellValue) -> String {
+    match v {
+        CellValue::Number(n) => {
+            if n.is_finite() {
+                if n.fract() == 0.0 && n.abs() < 1e15 {
+                    format!("{}", *n as i64)
+                } else {
+                    format!("{n}")
+                }
+            } else {
+                "null".to_owned()
+            }
+        }
+        CellValue::Text(s) => {
+            let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
+            format!("\"{escaped}\"")
+        }
+        CellValue::Bool(b) => format!("{b}"),
+        CellValue::Error(e) => format!("\"{}\"", e.as_str()),
+        CellValue::Empty => "null".to_owned(),
+        CellValue::Array { rows, cols, values } => {
+            let mut row_jsons = Vec::with_capacity(*rows);
+            for r in 0..*rows {
+                let mut cell_jsons = Vec::with_capacity(*cols);
+                for c in 0..*cols {
+                    cell_jsons.push(cell_value_scalar_json(values.get(r * cols + c).unwrap_or(&CellValue::Empty)));
+                }
+                row_jsons.push(format!("[{}]", cell_jsons.join(",")));
+            }
+            format!("[{}]", row_jsons.join(","))
+        }
+        CellValue::Image(_) => "null".to_owned(),
+    }
 }
 
 fn decode_hex(hex: &str) -> Vec<u8> {

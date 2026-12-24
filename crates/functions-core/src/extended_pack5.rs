@@ -991,16 +991,8 @@ fn eval_sortby(args: &[CellValue]) -> CellValue {
     CellValue::Array { rows: out.len(), cols: 1, values: out }
 }
 
-fn eval_array_lambda_fallback(name: &str, args: &[CellValue]) -> CellValue {
-    match name {
-        "MAKEARRAY" => {
-            let r = args.first().and_then(|v| as_number(v).ok()).unwrap_or(1.0).max(1.0) as usize;
-            let c = args.get(1).and_then(|v| as_number(v).ok()).unwrap_or(1.0).max(1.0) as usize;
-            CellValue::Array { rows: r, cols: c, values: vec![CellValue::Number(0.0); r * c] }
-        }
-        "REDUCE" => args.first().cloned().unwrap_or(CellValue::Number(0.0)),
-        _ => args.first().cloned().unwrap_or(CellValue::Error(CellError::Calc)),
-    }
+fn eval_array_lambda_fallback(_name: &str, _args: &[CellValue]) -> CellValue {
+    CellValue::Error(CellError::Calc)
 }
 
 fn percent_encode(s: &str) -> String {
