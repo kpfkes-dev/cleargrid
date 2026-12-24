@@ -12,6 +12,10 @@ use functions_core::eval_with_core_functions;
 use i18n_locales::{
     canonicalize_formula, format_number_locale, is_rtl, localize_formula, ui_lookup,
 };
+use xlsx_io::{
+    check_zip_bomb, content_type_for_ext, crc32, format_cell_xml, validate_xml_safety,
+    validate_zip_path, xml_escape, xml_unescape, ZipLimits,
+};
 
 fn main() {
     let mut input = String::new();
@@ -144,6 +148,63 @@ fn main() {
             let dec = extract_json_u32(trimmed, "decimals").unwrap_or(0) as usize;
             let loc = extract_json_string(trimmed, "locale").unwrap_or_else(|| "en".to_owned());
             json_text(&format_number_locale(val, dec, &loc))
+        }
+        "validate_zip_path" => {
+            let p = extract_json_string(trimmed, "path").unwrap_or_default();
+            match validate_zip_path(&p) {
+                Ok(()) => json_text("OK"),
+                Err(_) => json_error("PATH_TRAVERSAL"),
+            }
+        }
+        "validate_xml_safety" => {
+            let x = extract_json_string(trimmed, "xml").unwrap_or_default();
+            match validate_xml_safety(&x) {
+                Ok(()) => json_text("OK"),
+                Err(_) => json_error("XXE_FORBIDDEN"),
+            }
+        }
+        "check_zip_bomb" => {
+            let comp = u64::from(extract_json_u32(trimmed, "compressed").unwrap_or(0));
+            let uncomp = u64::from(extract_json_u32(trimmed, "uncompressed").unwrap_or(0));
+            match check_zip_bomb(comp, uncomp, 0, 0, &ZipLimits::default()) {
+                Ok(()) => json_text("OK"),
+                Err(_) => json_error("ZIP_BOMB"),
+            }
+        }
+        "xml_escape" => {
+            let t = extract_json_string(trimmed, "text").unwrap_or_default();
+            json_text(&xml_escape(&t))
+        }
+        "xml_unescape" => {
+            let t = extract_json_string(trimmed, "text").unwrap_or_default();
+            json_text(&xml_unescape(&t))
+        }
+        "content_type_for_ext" => {
+            let e = extract_json_string(trimmed, "ext").unwrap_or_default();
+            match content_type_for_ext(&e) {
+                Ok(ct) => json_text(ct),
+                Err(_) => json_error("UNSUPPORTED_EXT"),
+            }
+        }
+        "crc32_hex" => {
+            let t = extract_json_string(trimmed, "text").unwrap_or_default();
+            json_text(&format!("{:08X}", crc32(t.as_bytes())))
+        }
+        "format_cell_xml" => {
+            let r = extract_json_string(trimmed, "ref").unwrap_or_default();
+            let kind = extract_json_string(trimmed, "kind").unwrap_or_default();
+            let val_s = extract_json_string(trimmed, "value").unwrap_or_default();
+            let formula = extract_json_string(trimmed, "formula");
+            let cv = match kind.as_str() {
+                "n" | "formula" => CellValue::number(val_s.parse::<f64>().unwrap_or(0.0)),
+                "b" => CellValue::Bool(val_s == "1" || val_s.eq_ignore_ascii_case("true")),
+                "e" => parse_error_code(&val_s)
+                    .map(CellValue::Error)
+                    .unwrap_or(CellValue::Error(engine_core::CellError::Value)),
+                "inlineStr" => CellValue::Text(val_s),
+                _ => CellValue::Empty,
+            };
+            json_text(&format_cell_xml(&r, &cv, formula.as_deref()))
         }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };
