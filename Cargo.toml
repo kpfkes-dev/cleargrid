@@ -17,6 +17,7 @@ members = [
     "crates/agent-bridge",
     "crates/cleargrid-cli",
     "crates/cleargrid-desktop",
+    "crates/cleargrid-vba",
 ]
 
 [workspace.package]

@@ -41,7 +41,7 @@ Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + ALL P
 - [x] Sandboxed WASM / local Python custom functions — `crates/agent-bridge/src/udf_sandbox.rs` (`UdfRegistry` implementing `FunctionHandler`, native Rust UDFs, WASM magic/LEB128/import capability validator blocking WASI, fail-closed isolated `python -I` UDF runner; `3/3` conformance tests)
 
 ## Phase 3 — Separate Engines (Post-Phase 1)
-- [ ] `cleargrid-vba` — `[MS-VBAL]` / `[MS-OVBA]` sandboxed macro VM + Office Scripts host API
+- [x] `cleargrid-vba` — `[MS-VBAL]` / `[MS-OVBA]` sandboxed macro VM + Office Scripts host API (`crates/cleargrid-vba`: `ovba.rs` §2.4.1 decompressor with bomb guard, `ast.rs`/`parser.rs` `Option Explicit`/`Sub`/`Function`/`Dim`/`If`/`For`/`Do While`/`Cells`/`Range`, `vm.rs` sandbox blocking `Shell`/`CreateObject`/`Kill`/`Open` with step/depth/write limits, `scripts.rs` Office Scripts action host API; `#![forbid(unsafe_code)]`, `3/3` conformance tests)
 - [ ] `cleargrid-etl` — Power Query M lazy ETL engine
 - [ ] `cleargrid-olap` — Arrow columnar store + DAX + Cube functions
 - [ ] `cleargrid-sync` — Optional self-hosted CRDT real-time collaboration
