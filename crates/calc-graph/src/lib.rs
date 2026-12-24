@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `calc-graph`: dependency DAG, iterative wave eval, cycles, volatility, spill.
 
