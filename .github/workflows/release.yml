@@ -14,17 +14,29 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            bin: cleargrid-cli.exe
+            cli_bin: cleargrid-cli.exe
+            desktop_bin: cleargrid-desktop.exe
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            bin: cleargrid-cli
+            cli_bin: cleargrid-cli
+            desktop_bin: cleargrid-desktop
           - os: macos-latest
             target: aarch64-apple-darwin
-            bin: cleargrid-cli
+            cli_bin: cleargrid-cli
+            desktop_bin: cleargrid-desktop
+          - os: macos-13
+            target: x86_64-apple-darwin
+            cli_bin: cleargrid-cli
+            desktop_bin: cleargrid-desktop
 
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install Linux desktop dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libxkbcommon-dev libwayland-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -32,17 +44,19 @@ jobs:
         run: cargo check --workspace --locked
       - name: Test workspace
         run: cargo test --workspace --locked
-      - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }} -p cleargrid-cli
-      - name: Generate SHA-256 manifest
+      - name: Build release binaries
+        run: cargo build --release --target ${{ matrix.target }} -p cleargrid-cli -p cleargrid-desktop
+      - name: Generate SHA-256 checksums
         shell: bash
         run: |
           cd "target/${{ matrix.target }}/release"
-          sha256sum "${{ matrix.bin }}" > "${{ matrix.bin }}.sha256"
-      - name: Upload artifact
+          sha256sum "${{ matrix.cli_bin }}" "${{ matrix.desktop_bin }}" > "checksums-${{ matrix.target }}.sha256"
+          cat "checksums-${{ matrix.target }}.sha256"
+      - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: cleargrid-${{ matrix.target }}
           path: |
-            target/${{ matrix.target }}/release/${{ matrix.bin }}
-            target/${{ matrix.target }}/release/${{ matrix.bin }}.sha256
+            target/${{ matrix.target }}/release/${{ matrix.cli_bin }}
+            target/${{ matrix.target }}/release/${{ matrix.desktop_bin }}
+            target/${{ matrix.target }}/release/checksums-${{ matrix.target }}.sha256

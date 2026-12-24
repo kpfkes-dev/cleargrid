@@ -30,6 +30,13 @@ impl FunctionHandler for CombinedHandler {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanelKind {
+    None,
+    XRay,
+    PrDiff,
+}
+
 pub struct DesktopModel {
     pub workbook: Workbook,
     pub history: CommandHistory,
@@ -42,7 +49,10 @@ pub struct DesktopModel {
     pub risk_report: RiskReport,
     pub raw_cells: BTreeMap<(u32, u32), String>,
     pub status_msg: String,
-    pub panel_text: Option<String>,
+    pub panel_kind: PanelKind,
+    pub panel_title: String,
+    pub panel_lines: Vec<String>,
+    pub active_branch: Option<String>,
 }
 
 impl DesktopModel {
@@ -71,7 +81,10 @@ impl DesktopModel {
             risk_report: audit_workbook_risk(&[]),
             raw_cells: BTreeMap::new(),
             status_msg: "Ready".to_owned(),
-            panel_text: None,
+            panel_kind: PanelKind::None,
+            panel_title: String::new(),
+            panel_lines: Vec::new(),
+            active_branch: None,
         };
 
         let seed: &[(u32, u32, &str)] = &[
@@ -242,14 +255,23 @@ impl DesktopModel {
         format_cell_value(&v)
     }
 
+    pub fn close_panel(&mut self) {
+        self.panel_kind = PanelKind::None;
+        self.panel_title.clear();
+        self.panel_lines.clear();
+    }
+
     pub fn toggle_xray(&mut self, r: u32, c: u32) {
-        if self.panel_text.is_some() {
-            self.panel_text = None;
+        if self.panel_kind == PanelKind::XRay {
+            self.close_panel();
             return;
         }
         let raw = self.raw_of(r, c).to_owned();
+        let addr = format!("{}{}", col_index_to_label(c).unwrap_or_default(), r);
+        self.panel_kind = PanelKind::XRay;
+        self.panel_title = format!("X-Ray Trace: {addr}");
         if raw.is_empty() {
-            self.panel_text = Some("X-Ray: empty cell".to_owned());
+            self.panel_lines = vec!["Cell is empty.".to_owned()];
             return;
         }
         let cells_snap: BTreeMap<String, String> = self
@@ -270,21 +292,23 @@ impl DesktopModel {
             |rf| cells_snap.get(&rf.to_ascii_uppercase()).cloned(),
             |expr| format_cell_value(&eval_with_core_functions(expr)),
         );
-        let origin = trace
-            .error_origin
-            .map(|o| format!(" | err@{}={}", o.expression, o.value))
-            .unwrap_or_default();
-        self.panel_text = Some(format!(
-            "X-Ray {}: {} => {}{origin}",
-            trace.formula,
-            trace.steps.len(),
-            trace.final_value
-        ));
+        let mut lines = vec![
+            format!("Formula: {}", trace.formula),
+            format!("Result : {}", trace.final_value),
+            format!("Steps  : {}", trace.steps.len()),
+        ];
+        if let Some(origin) = trace.error_origin {
+            lines.push(format!("ERROR @ {}: {}", origin.expression, origin.value));
+        }
+        for (idx, step) in trace.steps.iter().take(6).enumerate() {
+            lines.push(format!("  {}. {} => {}", idx + 1, step.expression, step.value));
+        }
+        self.panel_lines = lines;
     }
 
     pub fn toggle_pr_diff(&mut self) {
-        if self.panel_text.is_some() {
-            self.panel_text = None;
+        if self.panel_kind == PanelKind::PrDiff {
+            self.close_panel();
             return;
         }
         let branches = self.bridge.list_branches();
@@ -299,17 +323,78 @@ impl DesktopModel {
             .into_iter()
             .next()
             .unwrap_or_default();
+        self.active_branch = Some(active_br.clone());
+        self.panel_kind = PanelKind::PrDiff;
+        self.panel_title = format!("Agent PR Diff [{active_br}]");
         match self.bridge.diff_branch(&active_br) {
             Ok(diff) => {
-                self.panel_text = Some(format!(
-                    "PR [{}]: {} changes, {} conflicts, {} errs",
-                    diff.branch,
-                    diff.changes.len(),
-                    diff.conflicts.len(),
-                    diff.new_errors.len()
-                ));
+                let mut lines = vec![
+                    format!(
+                        "Changes: {} | Conflicts: {} | New errors: {}",
+                        diff.changes.len(),
+                        diff.conflicts.len(),
+                        diff.new_errors.len()
+                    ),
+                ];
+                for ch in diff.changes.iter().take(6) {
+                    let before = ch.before.as_deref().unwrap_or("<empty>");
+                    let after = ch.after.as_deref().unwrap_or("<cleared>");
+                    lines.push(format!("  {}: {} -> {}", ch.cell_ref, before, after));
+                }
+                if !diff.conflicts.is_empty() {
+                    lines.push(format!("Conflicts: {}", diff.conflicts.join(", ")));
+                }
+                lines.push("Shortcuts: [A] Accept  [R] Reject  [Esc] Close".to_owned());
+                self.panel_lines = lines;
             }
-            Err(e) => self.panel_text = Some(format!("PR diff err: {}", e.as_str())),
+            Err(e) => {
+                self.panel_lines = vec![format!("PR diff error: {}", e.as_str())];
+            }
+        }
+    }
+
+    pub fn accept_active_branch(&mut self) {
+        let Some(br) = self.active_branch.clone() else {
+            self.status_msg = "No active branch".to_owned();
+            return;
+        };
+        let preview_changes = self
+            .bridge
+            .diff_branch(&br)
+            .map(|d| d.changes)
+            .unwrap_or_default();
+        match self.bridge.accept_branch(&br) {
+            Ok(_) => {
+                for ch in preview_changes {
+                    if let Ok(a1) = engine_core::parse_a1_ref(&ch.cell_ref) {
+                        let raw = ch.after.unwrap_or_default();
+                        self.set_cell_raw(a1.coord.row, a1.coord.col, &raw);
+                    }
+                }
+                self.active_branch = None;
+                self.close_panel();
+                self.status_msg = format!("Accepted branch '{br}'");
+            }
+            Err(e) => {
+                self.status_msg = format!("Accept failed: {}", e.as_str());
+            }
+        }
+    }
+
+    pub fn reject_active_branch(&mut self) {
+        let Some(br) = self.active_branch.clone() else {
+            self.status_msg = "No active branch".to_owned();
+            return;
+        };
+        match self.bridge.reject_branch(&br) {
+            Ok(()) => {
+                self.active_branch = None;
+                self.close_panel();
+                self.status_msg = format!("Rejected branch '{br}'");
+            }
+            Err(e) => {
+                self.status_msg = format!("Reject failed: {}", e.as_str());
+            }
         }
     }
 

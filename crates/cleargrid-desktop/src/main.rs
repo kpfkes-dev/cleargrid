@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use app_model::DesktopModel;
+use app_model::{DesktopModel, PanelKind};
 use engine_core::col_index_to_label;
 use renderer::FrameRenderer;
 use ui_grid::{AxisLayout, FormulaBar, FormulaBarMode, Selection, MAX_COLS, MAX_ROWS};
@@ -21,6 +21,7 @@ use winit::window::{Window, WindowId};
 const FORMULA_BAR_H: f32 = 34.0;
 const COL_HEADER_H: f32 = 24.0;
 const STATUS_BAR_H: f32 = 24.0;
+const DRAWER_H: f32 = 168.0;
 const ROW_HEADER_W: f32 = 58.0;
 const DEFAULT_ROW_H: u32 = 24;
 const DEFAULT_COL_W: u32 = 100;
@@ -112,9 +113,15 @@ impl AppState {
         };
         let (vw, vh) = r.logical_size();
         let grid_top = FORMULA_BAR_H + COL_HEADER_H;
+        let drawer_h = if self.model.panel_kind != PanelKind::None {
+            DRAWER_H
+        } else {
+            0.0
+        };
         let status_top = (vh - STATUS_BAR_H).max(grid_top);
+        let drawer_top = (status_top - drawer_h).max(grid_top);
         let grid_w = (vw - ROW_HEADER_W).max(1.0);
-        let grid_h = (status_top - grid_top).max(1.0);
+        let grid_h = (drawer_top - grid_top).max(1.0);
 
         let col_bg_bar = 0x00F2_F4_F7;
         let col_header_bg = 0x00EB_ED_F2;
@@ -145,12 +152,10 @@ impl AppState {
             "fx  "
         };
         let fb_text = format!("{fb_prefix}{}", self.formula_bar.text());
-        let status_text = self
-            .model
-            .panel_text
-            .as_deref()
-            .unwrap_or(self.model.status_msg.as_str())
-            .to_owned();
+        let status_text = self.model.status_msg.clone();
+        let panel_kind = self.model.panel_kind;
+        let panel_title = self.model.panel_title.clone();
+        let panel_lines = self.model.panel_lines.clone();
 
         let Some((r_first, r_last)) = self.rows.visible_range(self.scroll_y, grid_h as u64 + 1) else {
             return;
@@ -180,13 +185,13 @@ impl AppState {
 
             // Headers background
             c.fill_rect(0.0, FORMULA_BAR_H, vw, COL_HEADER_H, col_header_bg, 255);
-            c.fill_rect(0.0, FORMULA_BAR_H, ROW_HEADER_W, status_top - FORMULA_BAR_H, col_header_bg, 255);
+            c.fill_rect(0.0, FORMULA_BAR_H, ROW_HEADER_W, drawer_top - FORMULA_BAR_H, col_header_bg, 255);
 
             // Rows, horizontal lines, row headers & live cell text
             for row in r_first..=r_last {
                 let ry = grid_top + (rows.offset_of(row) as f32 - scroll_y as f32);
                 let rh = rows.size_of(row) as f32;
-                if rh <= 0.0 || ry > status_top {
+                if rh <= 0.0 || ry > drawer_top {
                     continue;
                 }
                 c.fill_rect(0.0, ry + rh - 1.0, vw, 1.0, col_line, 255);
@@ -213,14 +218,14 @@ impl AppState {
                 if cw <= 0.0 || cx > vw {
                     continue;
                 }
-                c.fill_rect(cx + cw - 1.0, FORMULA_BAR_H, 1.0, status_top - FORMULA_BAR_H, col_line, 255);
+                c.fill_rect(cx + cw - 1.0, FORMULA_BAR_H, 1.0, drawer_top - FORMULA_BAR_H, col_line, 255);
                 let clabel = col_index_to_label(col).unwrap_or_default();
                 c.draw_text(&clabel, cx + 8.0, FORMULA_BAR_H + 17.0, cx + cw - 4.0, col_muted);
             }
 
             // Header dividers
             c.fill_rect(0.0, grid_top - 1.0, vw, 1.0, col_line, 255);
-            c.fill_rect(ROW_HEADER_W - 1.0, FORMULA_BAR_H, 1.0, status_top - FORMULA_BAR_H, col_line, 255);
+            c.fill_rect(ROW_HEADER_W - 1.0, FORMULA_BAR_H, 1.0, drawer_top - FORMULA_BAR_H, col_line, 255);
 
             // Selection rectangle
             let (r0, c0, r1, c1) = sel_bounds;
@@ -228,7 +233,7 @@ impl AppState {
             let sy = grid_top + (rows.offset_of(r0) as f32 - scroll_y as f32);
             let sw = (cols.offset_of(c1) + u64::from(cols.size_of(c1)) - cols.offset_of(c0)) as f32;
             let sh = (rows.offset_of(r1) + u64::from(rows.size_of(r1)) - rows.offset_of(r0)) as f32;
-            if sx + sw > ROW_HEADER_W && sy + sh > grid_top && sy < status_top {
+            if sx + sw > ROW_HEADER_W && sy + sh > grid_top && sy < drawer_top {
                 c.fill_rect(sx, sy, sw, sh, col_accent, 26);
                 let b = 2.0;
                 c.fill_rect(sx, sy, sw, b, col_accent, 255);
@@ -237,7 +242,29 @@ impl AppState {
                 c.fill_rect(sx + sw - b, sy, b, sh, col_accent, 255);
             }
 
-            // Status / X-Ray / PR-diff bar
+            // Multi-line X-Ray / PR-diff drawer
+            if panel_kind != PanelKind::None {
+                c.fill_rect(0.0, drawer_top, vw, drawer_h, 0x00F8_FA_FC, 255);
+                c.fill_rect(0.0, drawer_top, vw, 2.0, col_accent, 255);
+                c.fill_rect(0.0, drawer_top + 2.0, vw, 28.0, col_header_bg, 255);
+                c.draw_text(&panel_title, 12.0, drawer_top + 21.0, vw - 220.0, col_text);
+                if panel_kind == PanelKind::PrDiff {
+                    // Accept button: [vw - 200, drawer_top + 4, 88, 22]
+                    c.fill_rect(vw - 200.0, drawer_top + 4.0, 88.0, 22.0, col_accent, 255);
+                    c.draw_text("Accept", vw - 180.0, drawer_top + 20.0, vw - 114.0, col_white);
+                    // Reject button: [vw - 102, drawer_top + 4, 88, 22]
+                    c.fill_rect(vw - 102.0, drawer_top + 4.0, 88.0, 22.0, 0x00C6_28_28, 255);
+                    c.draw_text("Reject", vw - 82.0, drawer_top + 20.0, vw - 16.0, col_white);
+                }
+                for (i, line) in panel_lines.iter().take(7).enumerate() {
+                    let ly = drawer_top + 48.0 + (i as f32) * 18.0;
+                    if ly < status_top - 4.0 {
+                        c.draw_text(line, 14.0, ly, vw - 14.0, col_text);
+                    }
+                }
+            }
+
+            // Status bar
             c.fill_rect(0.0, status_top, vw, STATUS_BAR_H, col_bg_bar, 255);
             c.fill_rect(0.0, status_top, vw, 1.0, col_line, 255);
             c.draw_text(&status_text, 10.0, status_top + 16.0, vw - 10.0, col_muted);
@@ -293,12 +320,48 @@ impl ApplicationHandler for AppState {
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                // Check PR-diff drawer Accept / Reject buttons first.
+                let btn_action = self.renderer.as_ref().and_then(|r| {
+                    if self.model.panel_kind != PanelKind::PrDiff {
+                        return None;
+                    }
+                    let (vw, vh) = r.logical_size();
+                    let sf = f64::from(r.scale_factor);
+                    let lx = (self.cursor_pos.0 / sf) as f32;
+                    let ly = (self.cursor_pos.1 / sf) as f32;
+                    let status_top = (vh - STATUS_BAR_H).max(FORMULA_BAR_H + COL_HEADER_H);
+                    let drawer_top = (status_top - DRAWER_H).max(FORMULA_BAR_H + COL_HEADER_H);
+                    if ly >= drawer_top + 4.0 && ly <= drawer_top + 26.0 {
+                        if lx >= vw - 200.0 && lx <= vw - 112.0 {
+                            return Some("accept");
+                        }
+                        if lx >= vw - 102.0 && lx <= vw - 14.0 {
+                            return Some("reject");
+                        }
+                    }
+                    None
+                });
+                if let Some(act) = btn_action {
+                    if act == "accept" {
+                        self.model.accept_active_branch();
+                    } else {
+                        self.model.reject_active_branch();
+                    }
+                    self.sync_formula_bar_to_active();
+                    if let Some(w) = self.window.as_ref() {
+                        w.request_redraw();
+                    }
+                    return;
+                }
                 let hit = self.renderer.as_ref().and_then(|r| {
+                    let (_, vh) = r.logical_size();
+                    let drawer_h = if self.model.panel_kind != PanelKind::None { DRAWER_H } else { 0.0 };
+                    let drawer_top = vh - STATUS_BAR_H - drawer_h;
                     let sf = f64::from(r.scale_factor);
                     let lx = self.cursor_pos.0 / sf;
                     let ly = self.cursor_pos.1 / sf;
                     let grid_top = f64::from(FORMULA_BAR_H + COL_HEADER_H);
-                    if lx > f64::from(ROW_HEADER_W) && ly > grid_top {
+                    if lx > f64::from(ROW_HEADER_W) && ly > grid_top && ly < f64::from(drawer_top) {
                         let gx = self.scroll_x + (lx - f64::from(ROW_HEADER_W)) as u64;
                         let gy = self.scroll_y + (ly - grid_top) as u64;
                         if let (Some(row), Some(col)) = (self.rows.hit_test(gy), self.cols.hit_test(gx)) {
@@ -336,23 +399,32 @@ impl ApplicationHandler for AppState {
                                 self.sync_formula_bar_to_active();
                             }
                             "s" => {
-                                let target = self
-                                    .model
-                                    .active_file
-                                    .clone()
-                                    .unwrap_or_else(|| PathBuf::from("workbook.cgrid"));
-                                if let Err(e) = self.model.save_file(&target) {
-                                    self.model.status_msg = format!("Save error: {e}");
+                                let picked = rfd::FileDialog::new()
+                                    .add_filter("ClearGrid / Excel", &["xlsx", "cgrid"])
+                                    .set_file_name(
+                                        self.model
+                                            .active_file
+                                            .as_ref()
+                                            .and_then(|p| p.file_name())
+                                            .and_then(|n| n.to_str())
+                                            .unwrap_or("workbook.cgrid"),
+                                    )
+                                    .save_file();
+                                if let Some(target) = picked {
+                                    if let Err(e) = self.model.save_file(&target) {
+                                        self.model.status_msg = format!("Save error: {e}");
+                                    }
                                 }
                             }
                             "o" => {
-                                if let Some(target) = self.model.active_file.clone() {
+                                let picked = rfd::FileDialog::new()
+                                    .add_filter("Spreadsheets", &["xlsx", "xltx", "cgrid"])
+                                    .pick_file();
+                                if let Some(target) = picked {
                                     if let Err(e) = self.model.open_file(&target) {
                                         self.model.status_msg = format!("Open error: {e}");
                                     }
                                     self.sync_formula_bar_to_active();
-                                } else {
-                                    self.model.status_msg = "Drop .xlsx/.cgrid or pass path arg".to_owned();
                                 }
                             }
                             "d" => self.model.toggle_xray(self.selection.active_row, self.selection.active_col),
@@ -373,7 +445,7 @@ impl ApplicationHandler for AppState {
                     Key::Named(NamedKey::F5) => self.model.recalculate_volatile(),
                     Key::Named(NamedKey::Escape) => {
                         self.formula_bar.cancel();
-                        self.model.panel_text = None;
+                        self.model.close_panel();
                         self.sync_formula_bar_to_active();
                     }
                     Key::Named(NamedKey::Enter) => {
@@ -407,6 +479,14 @@ impl ApplicationHandler for AppState {
                     Key::Named(NamedKey::ArrowLeft) if !editing => {
                         let nc = self.selection.active_col.saturating_sub(1).max(1);
                         self.selection = Selection::range(self.selection.active_row, nc, self.selection.active_row, nc);
+                        self.sync_formula_bar_to_active();
+                    }
+                    Key::Character(ref ch) if !editing && self.model.panel_kind == PanelKind::PrDiff && ch.eq_ignore_ascii_case("a") => {
+                        self.model.accept_active_branch();
+                        self.sync_formula_bar_to_active();
+                    }
+                    Key::Character(ref ch) if !editing && self.model.panel_kind == PanelKind::PrDiff && ch.eq_ignore_ascii_case("r") => {
+                        self.model.reject_active_branch();
                         self.sync_formula_bar_to_active();
                     }
                     Key::Character(ref ch) => {

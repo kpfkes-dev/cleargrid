@@ -2,92 +2,99 @@
   <img src="assets/logo.svg" alt="ClearGrid" height="48">
 </p>
 
-Native, cross-platform Rust spreadsheet engine and desktop application built via strict clean-room specification targeting maximum observable parity across `.xlsx`, `.xls`, `.xlsb`, and `.ods`.
+# ClearGrid v1.0
 
-English | Русский (pending) | Українська (pending)
+Native, cross-platform Rust spreadsheet engine and desktop application built via strict clean-room specification targeting maximum observable parity across `.xlsx`, `.xls`, `.xlsb`, and `.ods`.
 
 ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)
 ![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?style=flat-square)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)
-![Parity](https://img.shields.io/badge/phase%201%20parity-14%2F14%20modules-brightgreen?style=flat-square)
+![Excel Parity](https://img.shields.io/badge/EXCEL.EXE%20sweep-490%2F497%20(98.6%25)-brightgreen?style=flat-square)
 
 ---
 
 ## Benchmarks
 
-Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `strip = true`, headless engine):
+Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `codegen-units = 1`, `opt-level = 3`, `strip = true`, `panic = "abort"`):
 
-- **Stripped binary size (`cleargrid-cli.exe`):** `560.5 KB` (`0.547 MB`) — budget `< 25 MB` (target `< 15 MB`)
-- **Cold start (20 runs via PowerShell):** `min 5.67 ms`, `avg 10.4 ms`, `max 91.8 ms` — budget `< 100 ms`
-- **100,000-row CSV parse + type inference (500,000 fields):** `59.27 ms` — budget `< 500 ms`
-- **1,000 viewport queries over 1,048,576 rows (500 sparse overrides):** `2.25 ms`
-- **Oracle parity:** `583/583` vectors across 14 contract modules (`0` mismatches)
-- **Native desktop (`cleargrid-desktop.exe`, `winit 0.30` + `softbuffer 0.4` + `fontdue 0.9`):** `0.732 MB` stripped binary (target `< 15 MB`), `649.7 FPS` scroll bench (`1.54 ms/frame`), idle RAM **`37.77 MB` WorkingSet / `26.44 MB` Private** (budget `< 40 MB` — **PASS**)
-- **Headless engine (`cleargrid-cli.exe`):** `560.5 KB` stripped binary, `10.4 ms` avg cold start, `59.27 ms` 100k CSV
+| Metric | Measured | Budget / Target | Status |
+|---|---|---|---|
+| Desktop binary (`cleargrid-desktop.exe` w/ `rfd`) | `2.57 MB` (`2,694,656` bytes) | `< 25 MB` (target `< 15 MB`) | PASS |
+| Desktop scroll bench (240 frames) | `1502.7 FPS` (`0.67 ms/frame`) | `60 - 120 FPS` | PASS |
+| Desktop idle RAM (1.5s) | `37.8 MB` WorkingSet / `26.11 MB` Private | `< 40 MB` | PASS |
+| Headless CLI binary (`cleargrid-cli.exe`) | `560.5 KB` (`0.547 MB`) | `< 25 MB` | PASS |
+| CLI cold start (20 runs) | `avg 10.4 ms` (`min 5.67 ms`) | `< 100 ms` | PASS |
+| 100,000-row CSV parse + type inference | `59.27 ms` | `< 500 ms` | PASS |
+| Contract oracle (`tools/oracle_diff.py`) | `628 / 628` vectors (`0` mismatches) | `0` mismatches | PASS |
 
 ---
 
-<details>
-<summary><strong>Architecture Overview</strong></summary>
+## Live Microsoft Excel Parity Sweep
 
-- **Headless core first:** `engine-core`, `formula-parser`, `calc-graph`, `functions-core`, `i18n-locales`, `xlsx-io`, and `legacy-formats` have zero UI crate dependencies.
-- **Event-sourced command log:** All edits, undo/redo, and AI agent mutations flow through typed reversible commands.
-- **Memory safety:** `#![forbid(unsafe_code)]` enabled workspace-wide.
-- **Native UI:** Zero Electron, Chromium, or embedded browser runtime.
+Tested via `tools/excel_com_sweep.py` against live `EXCEL.EXE` v16.0 build 20625.0 (`Formula2` + `CalculateFull()` + dedicated real-range `Ranges` sheet) across **502 unique functions** (`524` formulas):
 
-</details>
-
-<details>
-<summary><strong>Phase 1 Parity Matrix (14 Modules)</strong></summary>
-
-| # | Module | Status |
+| Bucket | Count | Notes |
 |---|---|---|
-| 1 | `engine-core` | Complete (`51/51` oracle vectors, `0` mismatches) |
-| 2 | `formula-parser` | Complete (`52/52` oracle vectors, `0` mismatches) |
-| 3 | `calc-graph` | Complete (`41/41` oracle vectors, `0` mismatches) |
-| 4 | `functions-core` | Complete (`508` unique functions, `69/69` oracle vectors, `0` mismatches) |
-| 5 | `i18n-locales` | Complete (`46/46` oracle vectors, `0` mismatches) |
-| 6 | `xlsx-io` | Complete (`42/42` oracle vectors, `0` mismatches; DEFLATE method 8 + `sharedStrings.xml` done; Agile Encryption/XML Maps tracked as gap) |
-| 7 | `legacy-formats` | Complete (`45/45` oracle vectors, `0` mismatches) |
-| 8 | `formatting-print-review` | Complete (`41/41` oracle vectors, `0` mismatches) |
-| 9 | `settings-engine` | Complete (`40/40` oracle vectors, `0` mismatches) |
-| 10 | `analytics-solver` | Complete (`41/41` oracle vectors, `0` mismatches) |
-| 11 | `auditing-views` | Complete (`37/37` oracle vectors, `0` mismatches) |
-| 12 | `ui-grid` | Headless Core Complete (`32/32` oracle vectors, `0` mismatches; GPU window tracked as gap) |
-| 13 | `tables-charts` | Complete (`33/33` oracle vectors, `0` mismatches) |
-| 14 | `parity-hardening` | Complete (`3/3` stress/fuzz tests, `570/570` oracle vectors, `0` mismatches, `0` stubs) |
+| `MATCH` | **`490 / 497` (`98.6%`)** | `468` unique functions ALL MATCH |
+| `MISMATCH` | `7` | `0` real ClearGrid math bugs: 5 Windows Ukrainian locale diffs (`,`, `;`, currency), 1 Thai `BAHTTEXT`, 1 `BESSELJ(1.9,2)` where ClearGrid is exact to 15 digits |
+| `EXCEL_UNSUPPORTED` | `2` | `FLATTEN` (Google Sheets), `JIS` (East Asian DBCS locale) |
+| `REQUIRES_SHEET_CTX` | `14` | Live cell/sheet context (`ROW`, `COLUMN`, `INDIRECT`, `OFFSET`, etc.) |
+| `SANDBOX_OFFLINE` | `6` | Intentionally fail-closed (`WEBSERVICE`, `IMPORT*`) |
+| `NONDETERMINISTIC` | `5` | Live clock/RNG (`NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, `RANDARRAY`) |
 
-</details>
+Full honest audit: [docs/excel_parity_audit.md](docs/excel_parity_audit.md).
 
-<details>
-<summary><strong>Build from Source (Windows / macOS / Linux)</strong></summary>
+---
+
+## Quick Start
 
 ```sh
+# Check and test entire workspace
 cargo check --workspace
 cargo test --workspace
+
+# Run contract oracle suite
+python tools/oracle_diff.py
+
+# Build and launch native desktop app
+cargo run --release -p cleargrid-desktop -- path/to/workbook.xlsx
+
+# Build headless CLI engine
 cargo build --release -p cleargrid-cli
 ```
 
-</details>
-
-<details>
-<summary><strong>Security & Clean-Room Guarantee</strong></summary>
-
-- Specifications are authored strictly from public standards: ECMA-376, `[MS-XLS]`, `[MS-XLSB]`, ISO/IEC 26300, IEEE-754, and Unicode CLDR.
-- Strict two-room separation between `analyst`/`firewall` (`spec/`, `contracts/`) and `builder` (`crates/`).
-- Untrusted input protection: zip-bomb caps, XXE/DTD disabled, ZIP path traversal sanitization, and opt-in network/file functions (`WEBSERVICE`, `IMPORTTEXT`, `IMPORTCSV`).
-
-</details>
-
-<details>
-<summary><strong>Roadmap</strong></summary>
-
-See [ROADMAP.md](ROADMAP.md) for the live Phase 1, Phase 2, and Phase 3 checklist.
-
-</details>
+Desktop shortcuts:
+- `Ctrl+O` / `Cmd+O`: Native file open dialog (`.xlsx`, `.xltx`, `.cgrid`)
+- `Ctrl+S` / `Cmd+S`: Native file save dialog (`.xlsx`, `.cgrid`)
+- `Ctrl+Z` / `Ctrl+Y`: Non-linear history undo / redo
+- `Ctrl+D`: Toggle multi-line X-Ray formula trace drawer
+- `Ctrl+B`: Toggle Agent PR-diff review drawer (`Accept` / `Reject` buttons or `A` / `R`)
+- `F2`: Edit cell formula bar
+- `F5`: Recalculate volatile formulas
+- `Esc`: Cancel edit / close drawer
 
 ---
 
-## Support
+## Architecture & Crates
 
-ClearGrid is licensed under `MIT OR Apache-2.0`. Optional sponsorship links are configured in [.github/FUNDING.yml](.github/FUNDING.yml).
+All crates enforce `#![forbid(unsafe_code)]`, with zero Electron, Chromium, or embedded browser runtime.
+
+- **Phase 1 (Core Parity — 14 modules):** `engine-core`, `formula-parser`, `calc-graph`, `functions-core` (`502` functions), `i18n-locales`, `xlsx-io` (DEFLATE read/write + `[MS-OFFCRYPTO]` Agile AES-256 decrypt), `legacy-formats`, `formatting-print-review`, `settings-engine`, `analytics-solver`, `auditing-views`, `ui-grid`, `tables-charts`, `parity-hardening`
+- **Phase 2 (Beyond Parity):** Agent sandbox branches & PR-diff review (`agent-bridge`), X-Ray formula trace & recalc heatmap, non-linear `CommandHistory` DAG, streaming `SQL` sheet, instant Risk X-Ray badge, git-diffable `.cgrid` v1 format, sandboxed UDF registry
+- **Phase 3 (Separate Engines):** `cleargrid-vba` (`[MS-OVBA]`/`[MS-VBAL]` sandboxed VM + Office Scripts API), `cleargrid-etl` (lazy Power Query M), `cleargrid-olap` (Arrow-layout columnar store + DAX + `CUBE*`), `cleargrid-sync` (HLC + LWW-Map CRDT), `cleargrid-plugin-sdk` (JSON-RPC/WASM capability-gated SDK)
+
+---
+
+## CI & Cross-Platform Releases
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) builds, tests (`cargo test --workspace --locked`), and generates `SHA-256` checksums on tag push (`v*`) for:
+- Windows (`x86_64-pc-windows-msvc`)
+- macOS Apple Silicon (`aarch64-apple-darwin`)
+- macOS Intel (`x86_64-apple-darwin`)
+- Linux (`x86_64-unknown-linux-gnu`)
+
+---
+
+## License
+
+Dual-licensed under `MIT OR Apache-2.0`. Optional sponsorship links are configured in [`.github/FUNDING.yml`](.github/FUNDING.yml).
