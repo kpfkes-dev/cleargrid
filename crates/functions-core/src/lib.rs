@@ -4,6 +4,7 @@
 
 pub mod date_fin_eng;
 pub mod extended;
+pub mod extended_pack2;
 pub mod helpers;
 pub mod logic_text_info;
 pub mod lookup_array;
@@ -25,6 +26,7 @@ impl FunctionHandler for CoreFunctions {
             .or_else(|| date_fin_eng::dispatch(&upper, args))
             .or_else(|| lookup_array::dispatch(&upper, args))
             .or_else(|| extended::dispatch(&upper, args))
+            .or_else(|| extended_pack2::dispatch(&upper, args))
     }
 }
 
