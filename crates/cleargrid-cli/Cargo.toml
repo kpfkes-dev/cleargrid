@@ -12,6 +12,7 @@ functions-core = { path = "../functions-core" }
 i18n-locales = { path = "../i18n-locales" }
 xlsx-io = { path = "../xlsx-io" }
 legacy-formats = { path = "../legacy-formats" }
+formatting-print-review = { path = "../formatting-print-review" }
 
 [lints]
 workspace = true
