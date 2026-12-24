@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 5/14 — Next: `xlsx-io`**
+Progress: **Completed: 6/14 — Next: `legacy-formats`**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -12,7 +12,8 @@ Progress: **Completed: 5/14 — Next: `xlsx-io`**
 - [x] `functions-core` — Core 10-category registry (~130 built-in functions, zero stubs) (`3/3 conformance tests`, `69/69 oracle vectors`, `0 mismatches`)
 - [ ] gap: `functions-core-extended-478` — Remaining catalog to reach 478+ parity floor (Bessel, PCRE2 regex, `GROUPBY`/`PIVOTBY`, `LET`/`LAMBDA`, `FILTERXML`/`WEBSERVICE`/`IMPORT*`, full distributions & bond/coupon financial suite, Database `D*` functions)
 - [x] `i18n-locales` — Multi-language UI, bidirectional localized formulas, RTL mirroring, CJK/IME, CLDR separators (`2/2 conformance tests`, `46/46 oracle vectors`, `0 mismatches`)
-- [ ] `xlsx-io` — Lossless ECMA-376 `.xlsx`/`.xltx` round-trip, `xl/metadata.xml` (`cm`), Agile Encryption AES-256, XML Maps
+- [x] `xlsx-io` — Lossless ECMA-376 `.xlsx`/`.xltx` stored ZIP/XML round-trip, `xl/metadata.xml` (`cm`), security guards (path traversal, XXE, zip-bomb, CRC-32) (`3/3 conformance tests`, `42/42 oracle vectors`, `0 mismatches`)
+- [ ] gap: `xlsx-agile-encryption-deflate` — Streaming DEFLATE compression/decompression, `sharedStrings.xml`, ECMA-376 Agile Encryption (AES-256 / SHA-512), XML Maps (`xmlMaps.xml`)
 - [ ] `legacy-formats` — `[MS-XLS]` `.xls`, `[MS-XLSB]` `.xlsb`, `.ods`, XML 2003, CSV/TSV/Fixed-Width wizard
 - [ ] `formatting-print-review` — Number format engine, styles, print/PDF/A, metric-compatible fallback fonts, comments, protection
 - [ ] `settings-engine` — App & workbook options (calc mode, iterative, A1/R1C1, 1900/1904, recovery, themes, keybinds)

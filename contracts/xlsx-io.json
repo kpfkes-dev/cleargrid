@@ -1,0 +1,55 @@
+{
+  "module": "xlsx-io",
+  "version": "1.0",
+  "vectors": [
+    { "id": "sec_trav_dotdot", "op": "validate_zip_path", "input": { "path": "../evil.xml" }, "expected_type": "error", "expected_value": "PATH_TRAVERSAL" },
+    { "id": "sec_trav_mid", "op": "validate_zip_path", "input": { "path": "xl/../../secret" }, "expected_type": "error", "expected_value": "PATH_TRAVERSAL" },
+    { "id": "sec_trav_abs_unix", "op": "validate_zip_path", "input": { "path": "/etc/passwd" }, "expected_type": "error", "expected_value": "PATH_TRAVERSAL" },
+    { "id": "sec_trav_abs_win", "op": "validate_zip_path", "input": { "path": "\\Windows\\win.ini" }, "expected_type": "error", "expected_value": "PATH_TRAVERSAL" },
+    { "id": "sec_trav_drive", "op": "validate_zip_path", "input": { "path": "C:/evil.xml" }, "expected_type": "error", "expected_value": "PATH_TRAVERSAL" },
+    { "id": "sec_trav_valid_1", "op": "validate_zip_path", "input": { "path": "xl/workbook.xml" }, "expected_type": "text", "expected_value": "OK" },
+    { "id": "sec_trav_valid_2", "op": "validate_zip_path", "input": { "path": "xl/worksheets/sheet1.xml" }, "expected_type": "text", "expected_value": "OK" },
+    { "id": "sec_trav_valid_3", "op": "validate_zip_path", "input": { "path": "[Content_Types].xml" }, "expected_type": "text", "expected_value": "OK" },
+    { "id": "sec_trav_valid_4", "op": "validate_zip_path", "input": { "path": "_rels/.rels" }, "expected_type": "text", "expected_value": "OK" },
+    { "id": "sec_trav_valid_dotname", "op": "validate_zip_path", "input": { "path": "xl/custom..name.xml" }, "expected_type": "text", "expected_value": "OK" },
+
+    { "id": "sec_xxe_doctype", "op": "validate_xml_safety", "input": { "xml": "<!DOCTYPE foo [<!ENTITY xxe SYSTEM \"file:///etc/passwd\">]><workbook/>" }, "expected_type": "error", "expected_value": "XXE_FORBIDDEN" },
+    { "id": "sec_xxe_entity", "op": "validate_xml_safety", "input": { "xml": "<a/><!ENTITY x \"y\">" }, "expected_type": "error", "expected_value": "XXE_FORBIDDEN" },
+    { "id": "sec_xxe_lower", "op": "validate_xml_safety", "input": { "xml": "<!doctype html><x/>" }, "expected_type": "error", "expected_value": "XXE_FORBIDDEN" },
+    { "id": "sec_xxe_clean", "op": "validate_xml_safety", "input": { "xml": "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"/>" }, "expected_type": "text", "expected_value": "OK" },
+    { "id": "sec_xxe_text_word", "op": "validate_xml_safety", "input": { "xml": "<t>DOCTYPE is mentioned in text</t>" }, "expected_type": "text", "expected_value": "OK" },
+
+    { "id": "sec_bomb_ratio_ok", "op": "check_zip_bomb", "input": { "compressed": 1000, "uncompressed": 5000 }, "expected_type": "text", "expected_value": "OK" },
+    { "id": "sec_bomb_ratio_bad", "op": "check_zip_bomb", "input": { "compressed": 100, "uncompressed": 50000 }, "expected_type": "error", "expected_value": "ZIP_BOMB" },
+    { "id": "sec_bomb_size_bad", "op": "check_zip_bomb", "input": { "compressed": 10000000, "uncompressed": 100000000 }, "expected_type": "error", "expected_value": "ZIP_BOMB" },
+    { "id": "sec_bomb_empty_ok", "op": "check_zip_bomb", "input": { "compressed": 0, "uncompressed": 0 }, "expected_type": "text", "expected_value": "OK" },
+    { "id": "sec_bomb_zero_comp_bad", "op": "check_zip_bomb", "input": { "compressed": 0, "uncompressed": 100 }, "expected_type": "error", "expected_value": "ZIP_BOMB" },
+
+    { "id": "xml_esc_amp", "op": "xml_escape", "input": { "text": "A & B" }, "expected_type": "text", "expected_value": "A &amp; B" },
+    { "id": "xml_esc_lt_gt", "op": "xml_escape", "input": { "text": "<tag>" }, "expected_type": "text", "expected_value": "&lt;tag&gt;" },
+    { "id": "xml_esc_quotes", "op": "xml_escape", "input": { "text": "\"hi\" 'yo'" }, "expected_type": "text", "expected_value": "&quot;hi&quot; &apos;yo&apos;" },
+    { "id": "xml_esc_plain", "op": "xml_escape", "input": { "text": "ClearGrid 2026" }, "expected_type": "text", "expected_value": "ClearGrid 2026" },
+    { "id": "xml_esc_unicode", "op": "xml_escape", "input": { "text": "Сумма €100" }, "expected_type": "text", "expected_value": "Сумма €100" },
+
+    { "id": "xml_unesc_amp", "op": "xml_unescape", "input": { "text": "A &amp; B" }, "expected_type": "text", "expected_value": "A & B" },
+    { "id": "xml_unesc_lt_gt", "op": "xml_unescape", "input": { "text": "&lt;tag&gt;" }, "expected_type": "text", "expected_value": "<tag>" },
+    { "id": "xml_unesc_quotes", "op": "xml_unescape", "input": { "text": "&quot;hi&quot; &apos;yo&apos;" }, "expected_type": "text", "expected_value": "\"hi\" 'yo'" },
+    { "id": "xml_unesc_dec", "op": "xml_unescape", "input": { "text": "&#65;&#66;" }, "expected_type": "text", "expected_value": "AB" },
+    { "id": "xml_unesc_hex", "op": "xml_unescape", "input": { "text": "&#x41;&#x20AC;" }, "expected_type": "text", "expected_value": "A€" },
+
+    { "id": "ct_xlsx", "op": "content_type_for_ext", "input": { "ext": "xlsx" }, "expected_type": "text", "expected_value": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" },
+    { "id": "ct_xltx", "op": "content_type_for_ext", "input": { "ext": "xltx" }, "expected_type": "text", "expected_value": "application/vnd.openxmlformats-officedocument.spreadsheetml.template.main+xml" },
+    { "id": "ct_unknown", "op": "content_type_for_ext", "input": { "ext": "bin" }, "expected_type": "error", "expected_value": "UNSUPPORTED_EXT" },
+
+    { "id": "crc32_empty", "op": "crc32_hex", "input": { "text": "" }, "expected_type": "text", "expected_value": "00000000" },
+    { "id": "crc32_123456789", "op": "crc32_hex", "input": { "text": "123456789" }, "expected_type": "text", "expected_value": "CBF43926" },
+    { "id": "crc32_cleargrid", "op": "crc32_hex", "input": { "text": "ClearGrid" }, "expected_type": "text", "expected_value": "B0303B9F" },
+
+    { "id": "cell_xml_num", "op": "format_cell_xml", "input": { "ref": "A1", "kind": "n", "value": "42.5" }, "expected_type": "text", "expected_value": "<c r=\"A1\"><v>42.5</v></c>" },
+    { "id": "cell_xml_bool_t", "op": "format_cell_xml", "input": { "ref": "B1", "kind": "b", "value": "1" }, "expected_type": "text", "expected_value": "<c r=\"B1\" t=\"b\"><v>1</v></c>" },
+    { "id": "cell_xml_bool_f", "op": "format_cell_xml", "input": { "ref": "B2", "kind": "b", "value": "0" }, "expected_type": "text", "expected_value": "<c r=\"B2\" t=\"b\"><v>0</v></c>" },
+    { "id": "cell_xml_err", "op": "format_cell_xml", "input": { "ref": "C1", "kind": "e", "value": "#DIV/0!" }, "expected_type": "text", "expected_value": "<c r=\"C1\" t=\"e\"><v>#DIV/0!</v></c>" },
+    { "id": "cell_xml_str", "op": "format_cell_xml", "input": { "ref": "D1", "kind": "inlineStr", "value": "  hi & bye" }, "expected_type": "text", "expected_value": "<c r=\"D1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">  hi &amp; bye</t></is></c>" },
+    { "id": "cell_xml_formula", "op": "format_cell_xml", "input": { "ref": "E1", "kind": "formula", "formula": "=SUM(A1:A5)", "value": "15" }, "expected_type": "text", "expected_value": "<c r=\"E1\"><f>SUM(A1:A5)</f><v>15</v></c>" }
+  ]
+}
