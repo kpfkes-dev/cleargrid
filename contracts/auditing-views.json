@@ -1,0 +1,47 @@
+{
+  "module": "auditing-views",
+  "vectors": [
+    { "id": "prec_direct", "op": "audit_prec", "mode": "direct", "edges": "C1:A1,C1:B1,D1:C1", "cell": "C1", "formula": "direct_prec(C1)", "expected_type": "text", "expected_value": "A1,B1" },
+    { "id": "prec_all", "op": "audit_prec", "mode": "all", "edges": "C1:A1,C1:B1,D1:C1", "cell": "D1", "formula": "all_prec(D1)", "expected_type": "text", "expected_value": "A1,B1,C1" },
+    { "id": "prec_cycle", "op": "audit_prec", "mode": "all", "edges": "A1:B1,B1:C1,C1:A1", "cell": "A1", "formula": "all_prec_cycle(A1)", "expected_type": "text", "expected_value": "B1,C1" },
+    { "id": "prec_none", "op": "audit_prec", "mode": "direct", "edges": "C1:A1", "cell": "A1", "formula": "direct_prec(A1)", "expected_type": "text", "expected_value": "" },
+    { "id": "dep_direct", "op": "audit_dep", "mode": "direct", "edges": "C1:A1,D1:A1,E1:C1", "cell": "A1", "formula": "direct_dep(A1)", "expected_type": "text", "expected_value": "C1,D1" },
+    { "id": "dep_all", "op": "audit_dep", "mode": "all", "edges": "C1:A1,D1:A1,E1:C1", "cell": "A1", "formula": "all_dep(A1)", "expected_type": "text", "expected_value": "C1,D1,E1" },
+    { "id": "dep_cycle", "op": "audit_dep", "mode": "all", "edges": "A1:B1,B1:A1", "cell": "A1", "formula": "all_dep_cycle(A1)", "expected_type": "text", "expected_value": "B1" },
+    { "id": "dep_none", "op": "audit_dep", "mode": "direct", "edges": "C1:A1", "cell": "C1", "formula": "direct_dep(C1)", "expected_type": "text", "expected_value": "" },
+
+    { "id": "show_f_on", "op": "display_mode", "show_formulas": 1, "formula": "=SUM(A1:A5)", "display": "15", "expected_type": "text", "expected_value": "=SUM(A1:A5)" },
+    { "id": "show_f_off", "op": "display_mode", "show_formulas": 0, "formula": "=SUM(A1:A5)", "display": "15", "expected_type": "text", "expected_value": "15" },
+    { "id": "show_f_plain", "op": "display_mode", "show_formulas": 1, "formula": "", "display": "42", "expected_type": "text", "expected_value": "42" },
+
+    { "id": "flag_err", "op": "cell_flags", "kind": "error", "value": "#DIV/0!", "has_formula": 1, "locked": 1, "protected": 0, "formula": "#DIV/0!", "expected_type": "text", "expected_value": "FormulaError" },
+    { "id": "flag_num_text", "op": "cell_flags", "kind": "text", "value": "123.45", "has_formula": 0, "locked": 1, "protected": 0, "formula": "'123.45", "expected_type": "text", "expected_value": "NumberStoredAsText" },
+    { "id": "flag_num_text_neg", "op": "cell_flags", "kind": "text", "value": "-42", "has_formula": 0, "locked": 1, "protected": 0, "formula": "'-42", "expected_type": "text", "expected_value": "NumberStoredAsText" },
+    { "id": "flag_plain_text", "op": "cell_flags", "kind": "text", "value": "hello", "has_formula": 0, "locked": 1, "protected": 0, "formula": "hello", "expected_type": "text", "expected_value": "" },
+    { "id": "flag_ws_text", "op": "cell_flags", "kind": "text", "value": "   ", "has_formula": 0, "locked": 1, "protected": 0, "formula": "   ", "expected_type": "text", "expected_value": "" },
+    { "id": "flag_unlocked_f", "op": "cell_flags", "kind": "number", "value": "10", "has_formula": 1, "locked": 0, "protected": 1, "formula": "unlocked", "expected_type": "text", "expected_value": "UnlockedFormula" },
+    { "id": "flag_locked_f", "op": "cell_flags", "kind": "number", "value": "10", "has_formula": 1, "locked": 1, "protected": 1, "formula": "locked", "expected_type": "text", "expected_value": "" },
+    { "id": "flag_combo", "op": "cell_flags", "kind": "error", "value": "#REF!", "has_formula": 1, "locked": 0, "protected": 1, "formula": "err+unlocked", "expected_type": "text", "expected_value": "FormulaError,UnlockedFormula" },
+
+    { "id": "zoom_lo", "op": "clamp_zoom", "val": 5, "formula": "clamp(5)", "expected_type": "number", "expected_value": 10.0 },
+    { "id": "zoom_ok", "op": "clamp_zoom", "val": 125, "formula": "clamp(125)", "expected_type": "number", "expected_value": 125.0 },
+    { "id": "zoom_hi", "op": "clamp_zoom", "val": 999, "formula": "clamp(999)", "expected_type": "number", "expected_value": 400.0 },
+    { "id": "zoom_min", "op": "clamp_zoom", "val": 10, "formula": "clamp(10)", "expected_type": "number", "expected_value": 10.0 },
+    { "id": "zoom_max", "op": "clamp_zoom", "val": 400, "formula": "clamp(400)", "expected_type": "number", "expected_value": 400.0 },
+
+    { "id": "pane_tl", "op": "pane_quadrant", "frows": 2, "fcols": 1, "row": 1, "col": 1, "formula": "(1,1)", "expected_type": "text", "expected_value": "TopLeft" },
+    { "id": "pane_tr", "op": "pane_quadrant", "frows": 2, "fcols": 1, "row": 2, "col": 3, "formula": "(2,3)", "expected_type": "text", "expected_value": "TopRight" },
+    { "id": "pane_bl", "op": "pane_quadrant", "frows": 2, "fcols": 1, "row": 5, "col": 1, "formula": "(5,1)", "expected_type": "text", "expected_value": "BottomLeft" },
+    { "id": "pane_br", "op": "pane_quadrant", "frows": 2, "fcols": 1, "row": 5, "col": 3, "formula": "(5,3)", "expected_type": "text", "expected_value": "BottomRight" },
+    { "id": "pane_none", "op": "pane_quadrant", "frows": 0, "fcols": 0, "row": 1, "col": 1, "formula": "unfrozen", "expected_type": "text", "expected_value": "BottomRight" },
+
+    { "id": "stat_count", "op": "status_agg", "metric": "count", "items": "n:10,n:20,t:hi,e:,b:1,x:#N/A", "formula": "count", "expected_type": "number", "expected_value": 5.0 },
+    { "id": "stat_num_count", "op": "status_agg", "metric": "num_count", "items": "n:10,n:20,t:hi,e:,b:1,x:#N/A", "formula": "num_count", "expected_type": "number", "expected_value": 2.0 },
+    { "id": "stat_sum", "op": "status_agg", "metric": "sum", "items": "n:10,n:20,n:30,t:hi,e:", "formula": "sum", "expected_type": "number", "expected_value": 60.0 },
+    { "id": "stat_avg", "op": "status_agg", "metric": "avg", "items": "n:10,n:20,n:30,t:hi,e:", "formula": "avg", "expected_type": "number", "expected_value": 20.0 },
+    { "id": "stat_min", "op": "status_agg", "metric": "min", "items": "n:10,n:-5,n:30", "formula": "min", "expected_type": "number", "expected_value": -5.0 },
+    { "id": "stat_max", "op": "status_agg", "metric": "max", "items": "n:10,n:-5,n:30", "formula": "max", "expected_type": "number", "expected_value": 30.0 },
+    { "id": "stat_no_nums", "op": "status_agg", "metric": "sum", "items": "t:hi,e:", "formula": "sum_empty", "expected_type": "text", "expected_value": "NONE" },
+    { "id": "stat_empty_all", "op": "status_agg", "metric": "count", "items": "", "formula": "count_empty", "expected_type": "number", "expected_value": 0.0 }
+  ]
+}

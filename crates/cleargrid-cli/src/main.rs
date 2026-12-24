@@ -6,6 +6,10 @@ use analytics_solver::{
     descriptive_stats, exponential_smoothing, goal_seek, histogram, linear_regression,
     moving_average, pearson_correlation, solve_lp_simplex, variance_ratio,
 };
+use auditing_views::{
+    check_cell_flags, clamp_zoom, compute_status_aggregates, display_cell_content, AuditCellKind,
+    DependencyAudit, FreezePane, StatusItem,
+};
 use calc_graph::eval_standalone_formula;
 use engine_core::{
     col_index_to_label, col_label_to_index, format_sheet_name, parse_a1_ref, parse_error_code,
@@ -499,6 +503,94 @@ fn main() {
             match variance_ratio(&x, &y) {
                 Ok(v) => json_number(v),
                 Err(e) => json_error(e.as_str()),
+            }
+        }
+        "audit_prec" | "audit_dep" => {
+            let mode = extract_json_string(trimmed, "mode").unwrap_or_default();
+            let edges_s = extract_json_string(trimmed, "edges").unwrap_or_default();
+            let cell = extract_json_string(trimmed, "cell").unwrap_or_default();
+            let mut audit = DependencyAudit::new();
+            for pair in edges_s.split(',').filter(|s| !s.trim().is_empty()) {
+                if let Some((dep, prec)) = pair.split_once(':') {
+                    audit.add_edge(dep.trim(), prec.trim());
+                }
+            }
+            let out = match (op.as_str(), mode.as_str()) {
+                ("audit_prec", "direct") => audit.direct_precedents(&cell),
+                ("audit_prec", _) => audit.all_precedents(&cell),
+                (_, "direct") => audit.direct_dependents(&cell),
+                _ => audit.all_dependents(&cell),
+            };
+            json_text(&out.join(","))
+        }
+        "display_mode" => {
+            let show_f = extract_json_u32(trimmed, "show_formulas").unwrap_or(0) != 0;
+            let formula = extract_json_string(trimmed, "formula").unwrap_or_default();
+            let display = extract_json_string(trimmed, "display").unwrap_or_default();
+            json_text(display_cell_content(show_f, &formula, &display))
+        }
+        "cell_flags" => {
+            let kind = AuditCellKind::parse(&extract_json_string(trimmed, "kind").unwrap_or_default());
+            let value = extract_json_string(trimmed, "value").unwrap_or_default();
+            let has_f = extract_json_u32(trimmed, "has_formula").unwrap_or(0) != 0;
+            let locked = extract_json_u32(trimmed, "locked").unwrap_or(1) != 0;
+            let prot = extract_json_u32(trimmed, "protected").unwrap_or(0) != 0;
+            let flags = check_cell_flags(kind, &value, has_f, locked, prot);
+            let s = flags.iter().map(|f| f.as_str()).collect::<Vec<_>>().join(",");
+            json_text(&s)
+        }
+        "clamp_zoom" => {
+            json_number(f64::from(clamp_zoom(extract_json_u32(trimmed, "val").unwrap_or(100))))
+        }
+        "pane_quadrant" => {
+            let pane = FreezePane {
+                rows: extract_json_u32(trimmed, "frows").unwrap_or(0),
+                cols: extract_json_u32(trimmed, "fcols").unwrap_or(0),
+            };
+            let row = extract_json_u32(trimmed, "row").unwrap_or(1);
+            let col = extract_json_u32(trimmed, "col").unwrap_or(1);
+            json_text(pane.quadrant(row, col).as_str())
+        }
+        "status_agg" => {
+            let metric = extract_json_string(trimmed, "metric").unwrap_or_default();
+            let raw = extract_json_string(trimmed, "items").unwrap_or_default();
+            let mut items = Vec::new();
+            for tok in raw.split(',').filter(|s| !s.is_empty()) {
+                if let Some((tag, val)) = tok.split_once(':') {
+                    match tag {
+                        "n" => {
+                            if let Ok(v) = val.parse::<f64>() {
+                                items.push(StatusItem::Number(v));
+                            }
+                        }
+                        "t" => items.push(StatusItem::Text(val.to_owned())),
+                        "b" => items.push(StatusItem::Bool(val == "1")),
+                        "x" => items.push(StatusItem::Error(val.to_owned())),
+                        _ => items.push(StatusItem::Empty),
+                    }
+                }
+            }
+            let agg = compute_status_aggregates(&items);
+            match metric.as_str() {
+                "count" => json_number(agg.count as f64),
+                "num_count" => json_number(agg.numerical_count as f64),
+                "sum" => match agg.sum {
+                    Some(v) => json_number(v),
+                    None => json_text("NONE"),
+                },
+                "avg" => match agg.average {
+                    Some(v) => json_number(v),
+                    None => json_text("NONE"),
+                },
+                "min" => match agg.min {
+                    Some(v) => json_number(v),
+                    None => json_text("NONE"),
+                },
+                "max" => match agg.max {
+                    Some(v) => json_number(v),
+                    None => json_text("NONE"),
+                },
+                _ => json_error("#VALUE!"),
             }
         }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
