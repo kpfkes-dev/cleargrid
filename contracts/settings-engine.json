@@ -1,0 +1,52 @@
+{
+  "module": "settings-engine",
+  "version": "1.0",
+  "vectors": [
+    { "id": "sc_win_f2", "op": "shortcut_for", "input": { "action": "EditCell", "os": "windows" }, "expected_type": "text", "expected_value": "F2" },
+    { "id": "sc_win_f4", "op": "shortcut_for", "input": { "action": "ToggleAbsRef", "os": "windows" }, "expected_type": "text", "expected_value": "F4" },
+    { "id": "sc_win_f9", "op": "shortcut_for", "input": { "action": "RecalcNow", "os": "windows" }, "expected_type": "text", "expected_value": "F9" },
+    { "id": "sc_win_autosum", "op": "shortcut_for", "input": { "action": "AutoSum", "os": "windows" }, "expected_type": "text", "expected_value": "Alt+=" },
+    { "id": "sc_win_filld", "op": "shortcut_for", "input": { "action": "FillDown", "os": "windows" }, "expected_type": "text", "expected_value": "Ctrl+D" },
+    { "id": "sc_win_fillr", "op": "shortcut_for", "input": { "action": "FillRight", "os": "windows" }, "expected_type": "text", "expected_value": "Ctrl+R" },
+    { "id": "sc_win_table", "op": "shortcut_for", "input": { "action": "CreateTable", "os": "windows" }, "expected_type": "text", "expected_value": "Ctrl+T" },
+    { "id": "sc_win_filter", "op": "shortcut_for", "input": { "action": "ToggleFilter", "os": "windows" }, "expected_type": "text", "expected_value": "Ctrl+Shift+L" },
+    { "id": "sc_win_date", "op": "shortcut_for", "input": { "action": "InsertDate", "os": "windows" }, "expected_type": "text", "expected_value": "Ctrl+;" },
+    { "id": "sc_win_time", "op": "shortcut_for", "input": { "action": "InsertTime", "os": "windows" }, "expected_type": "text", "expected_value": "Ctrl+Shift+;" },
+    { "id": "sc_win_formulas", "op": "shortcut_for", "input": { "action": "ToggleFormulas", "os": "windows" }, "expected_type": "text", "expected_value": "Ctrl+~" },
+    { "id": "sc_win_selcol", "op": "shortcut_for", "input": { "action": "SelectCol", "os": "windows" }, "expected_type": "text", "expected_value": "Ctrl+Space" },
+    { "id": "sc_win_selrow", "op": "shortcut_for", "input": { "action": "SelectRow", "os": "windows" }, "expected_type": "text", "expected_value": "Shift+Space" },
+    { "id": "sc_win_palette", "op": "shortcut_for", "input": { "action": "CommandPalette", "os": "windows" }, "expected_type": "text", "expected_value": "Ctrl+K" },
+
+    { "id": "sc_lin_filld", "op": "shortcut_for", "input": { "action": "FillDown", "os": "linux" }, "expected_type": "text", "expected_value": "Ctrl+D" },
+    { "id": "sc_lin_palette", "op": "shortcut_for", "input": { "action": "CommandPalette", "os": "linux" }, "expected_type": "text", "expected_value": "Ctrl+K" },
+
+    { "id": "sc_mac_filld", "op": "shortcut_for", "input": { "action": "FillDown", "os": "macos" }, "expected_type": "text", "expected_value": "Cmd+D" },
+    { "id": "sc_mac_fillr", "op": "shortcut_for", "input": { "action": "FillRight", "os": "macos" }, "expected_type": "text", "expected_value": "Cmd+R" },
+    { "id": "sc_mac_table", "op": "shortcut_for", "input": { "action": "CreateTable", "os": "macos" }, "expected_type": "text", "expected_value": "Cmd+T" },
+    { "id": "sc_mac_filter", "op": "shortcut_for", "input": { "action": "ToggleFilter", "os": "macos" }, "expected_type": "text", "expected_value": "Cmd+Shift+L" },
+    { "id": "sc_mac_date", "op": "shortcut_for", "input": { "action": "InsertDate", "os": "macos" }, "expected_type": "text", "expected_value": "Cmd+;" },
+    { "id": "sc_mac_time", "op": "shortcut_for", "input": { "action": "InsertTime", "os": "macos" }, "expected_type": "text", "expected_value": "Cmd+Shift+;" },
+    { "id": "sc_mac_formulas", "op": "shortcut_for", "input": { "action": "ToggleFormulas", "os": "macos" }, "expected_type": "text", "expected_value": "Cmd+~" },
+    { "id": "sc_mac_selcol", "op": "shortcut_for", "input": { "action": "SelectCol", "os": "macos" }, "expected_type": "text", "expected_value": "Cmd+Space" },
+    { "id": "sc_mac_palette", "op": "shortcut_for", "input": { "action": "CommandPalette", "os": "macos" }, "expected_type": "text", "expected_value": "Cmd+K" },
+    { "id": "sc_mac_f2", "op": "shortcut_for", "input": { "action": "EditCell", "os": "macos" }, "expected_type": "text", "expected_value": "F2" },
+    { "id": "sc_mac_selrow", "op": "shortcut_for", "input": { "action": "SelectRow", "os": "macos" }, "expected_type": "text", "expected_value": "Shift+Space" },
+
+    { "id": "clamp_font_low", "op": "clamp_font_size", "input": { "val": 2 }, "expected_type": "number", "expected_value": 6.0 },
+    { "id": "clamp_font_ok", "op": "clamp_font_size", "input": { "val": 12 }, "expected_type": "number", "expected_value": 12.0 },
+    { "id": "clamp_font_high", "op": "clamp_font_size", "input": { "val": 120 }, "expected_type": "number", "expected_value": 72.0 },
+
+    { "id": "clamp_sheet_low", "op": "clamp_sheet_count", "input": { "val": 0 }, "expected_type": "number", "expected_value": 1.0 },
+    { "id": "clamp_sheet_ok", "op": "clamp_sheet_count", "input": { "val": 3 }, "expected_type": "number", "expected_value": 3.0 },
+    { "id": "clamp_sheet_high", "op": "clamp_sheet_count", "input": { "val": 500 }, "expected_type": "number", "expected_value": 255.0 },
+
+    { "id": "clamp_auto_low", "op": "clamp_autosave", "input": { "val": 1 }, "expected_type": "number", "expected_value": 10.0 },
+    { "id": "clamp_auto_ok", "op": "clamp_autosave", "input": { "val": 60 }, "expected_type": "number", "expected_value": 60.0 },
+    { "id": "clamp_auto_high", "op": "clamp_autosave", "input": { "val": 9999 }, "expected_type": "number", "expected_value": 3600.0 },
+
+    { "id": "calc_mode_auto", "op": "calc_mode_xml", "input": { "mode": "auto" }, "expected_type": "text", "expected_value": "auto" },
+    { "id": "calc_mode_aet", "op": "calc_mode_xml", "input": { "mode": "autoNoTable" }, "expected_type": "text", "expected_value": "autoNoTable" },
+    { "id": "calc_mode_man", "op": "calc_mode_xml", "input": { "mode": "manual" }, "expected_type": "text", "expected_value": "manual" },
+    { "id": "calc_mode_fallback", "op": "calc_mode_xml", "input": { "mode": "bogus" }, "expected_type": "text", "expected_value": "auto" }
+  ]
+}
