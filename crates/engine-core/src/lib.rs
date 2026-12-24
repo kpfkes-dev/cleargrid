@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `engine-core`: headless spreadsheet data model, addressing, and command log.
 
