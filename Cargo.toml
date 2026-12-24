@@ -19,6 +19,7 @@ members = [
     "crates/cleargrid-desktop",
     "crates/cleargrid-vba",
     "crates/cleargrid-etl",
+    "crates/cleargrid-olap",
 ]
 
 [workspace.package]
