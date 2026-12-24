@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `ui-grid`: headless virtualized grid layout, selection, formula bar, F4 cycle, autofill, Flash Fill, Command Palette, checkbox toggle.
 
