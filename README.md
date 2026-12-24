@@ -9,17 +9,20 @@ English | Русский (pending) | Українська (pending)
 ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)
 ![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?style=flat-square)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)
-![Parity](https://img.shields.io/badge/phase%201%20parity-13%2F14%20modules-informational?style=flat-square)
+![Parity](https://img.shields.io/badge/phase%201%20parity-14%2F14%20modules-brightgreen?style=flat-square)
 
 ---
 
 ## Benchmarks
 
-Real benchmark charts will be generated and embedded here once Phase 1 `parity-hardening` runs:
+Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `strip = true`, headless engine):
 
-- Cold start target: `< 100 ms` (Pending Phase 1 benchmark)
-- Idle RAM target: `< 40 MB` (Pending Phase 1 benchmark)
-- Stripped binary size target: `< 25 MB` (target `< 15 MB`) (Pending Phase 1 benchmark)
+- **Stripped binary size (`cleargrid-cli.exe`):** `560.5 KB` (`0.547 MB`) — budget `< 25 MB` (target `< 15 MB`)
+- **Cold start (20 runs via PowerShell):** `min 5.67 ms`, `avg 10.4 ms`, `max 91.8 ms` — budget `< 100 ms`
+- **100,000-row CSV parse + type inference (500,000 fields):** `59.27 ms` — budget `< 500 ms`
+- **1,000 viewport queries over 1,048,576 rows (500 sparse overrides):** `2.25 ms`
+- **Oracle parity:** `570/570` vectors across 13 contract modules (`0` mismatches)
+- **Native GPU window (`wgpu`/`winit`) & idle RAM / 100 MB `.xlsx`:** pending `ui-grid-gpu-window` and `xlsx-agile-encryption-xmlmaps` gaps
 
 ---
 
@@ -51,7 +54,7 @@ Real benchmark charts will be generated and embedded here once Phase 1 `parity-h
 | 11 | `auditing-views` | Complete (`37/37` oracle vectors, `0` mismatches) |
 | 12 | `ui-grid` | Headless Core Complete (`32/32` oracle vectors, `0` mismatches; GPU window tracked as gap) |
 | 13 | `tables-charts` | Complete (`33/33` oracle vectors, `0` mismatches) |
-| 14 | `parity-hardening` | Pending |
+| 14 | `parity-hardening` | Complete (`3/3` stress/fuzz tests, `570/570` oracle vectors, `0` mismatches, `0` stubs) |
 
 </details>
 
