@@ -9,7 +9,7 @@ English | Русский (pending) | Українська (pending)
 ![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)
 ![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?style=flat-square)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)
-![Parity](https://img.shields.io/badge/phase%201%20parity-2%2F14%20modules-informational?style=flat-square)
+![Parity](https://img.shields.io/badge/phase%201%20parity-3%2F14%20modules-informational?style=flat-square)
 
 ---
 
@@ -40,7 +40,7 @@ Real benchmark charts will be generated and embedded here once Phase 1 `parity-h
 |---|---|---|
 | 1 | `engine-core` | Complete (`51/51` oracle vectors, `0` mismatches) |
 | 2 | `formula-parser` | Complete (`52/52` oracle vectors, `0` mismatches) |
-| 3 | `calc-graph` | Pending |
+| 3 | `calc-graph` | Complete (`41/41` oracle vectors, `0` mismatches) |
 | 4 | `functions-core` | Pending |
 | 5 | `i18n-locales` | Pending |
 | 6 | `xlsx-io` | Pending |

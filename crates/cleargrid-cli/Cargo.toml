@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 engine-core = { path = "../engine-core" }
 formula-parser = { path = "../formula-parser" }
+calc-graph = { path = "../calc-graph" }
 
 [lints]
 workspace = true

@@ -2,6 +2,7 @@
 
 use std::io::{self, Read};
 
+use calc_graph::eval_standalone_formula;
 use engine_core::{
     col_index_to_label, col_label_to_index, format_sheet_name, parse_a1_ref, parse_error_code,
     resolve_r1c1_ref, CellCoord, CellValue,
@@ -88,6 +89,18 @@ fn main() {
                 Ok(expr) => json_text(&expr.format_sexp()),
                 Err(ParseError::Empty) | Err(ParseError::Syntax(_)) => json_error("SYNTAX"),
                 Err(ParseError::InvalidRef(e)) => json_error(e.as_str()),
+            }
+        }
+        "eval_expr" => {
+            let f = extract_json_string(trimmed, "formula").unwrap_or_default();
+            match eval_standalone_formula(&f) {
+                CellValue::Number(v) => json_number(v),
+                CellValue::Text(s) => json_text(&s),
+                CellValue::Bool(b) => format!("{{\"type\":\"bool\",\"value\":{b}}}"),
+                CellValue::Error(e) => json_error(e.as_str()),
+                CellValue::Empty => json_text(""),
+                CellValue::Array { .. } => json_error("#VALUE!"),
+                CellValue::Image(_) => json_error("#VALUE!"),
             }
         }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
