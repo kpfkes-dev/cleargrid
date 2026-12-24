@@ -148,7 +148,7 @@ fn pack5_stats_distributions_arrays_and_sandbox() {
     assert_eq!(eval_with_core_functions("=ENCODEURL(\"a b&c\")"), CellValue::Text("a%20b%26c".into()));
     assert_eq!(
         eval_with_core_functions("=FILTERXML(\"<r><i>42</i></r>\",\"//i\")"),
-        CellValue::Text("42".into())
+        CellValue::number(42.0)
     );
     // Network functions fail closed in sandbox.
     assert_eq!(

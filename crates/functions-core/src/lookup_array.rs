@@ -155,41 +155,73 @@ fn fn_sort(args: &[CellValue]) -> Result<CellValue, CellError> {
 
 fn fn_filter(args: &[CellValue]) -> Result<CellValue, CellError> {
     if args.len() < 2 { return Err(CellError::Value); }
-    let vals = flatten_values(&args[..1]);
-    let inc = flatten_values(&args[1..2]);
+    let (in_rows, in_cols, vals) = as_matrix(&args[0]);
+    let (inc_rows, inc_cols, inc) = as_matrix(&args[1]);
+    if in_rows == 1 && inc_rows == 1 && in_cols == inc_cols {
+        let mut out = Vec::new();
+        for (v, b) in vals.into_iter().zip(inc.iter()) {
+            if as_bool(b).unwrap_or(false) {
+                out.push(v);
+            }
+        }
+        if out.is_empty() {
+            return args.get(2).cloned().ok_or(CellError::Calc);
+        }
+        let cols = out.len();
+        return CellValue::array(1, cols, out);
+    }
+    let inc_flat = flatten_values(&args[1..2]);
     let mut out = Vec::new();
-    for (i, v) in vals.into_iter().enumerate() {
-        if inc.get(i).and_then(|b| as_bool(b).ok()).unwrap_or(false) {
-            out.push(v);
+    let mut kept_rows = 0usize;
+    for r in 0..in_rows {
+        if inc_flat.get(r).and_then(|b| as_bool(b).ok()).unwrap_or(false) {
+            kept_rows += 1;
+            out.extend_from_slice(&vals[r * in_cols..(r + 1) * in_cols]);
         }
     }
-    if out.is_empty() {
+    if kept_rows == 0 {
         return args.get(2).cloned().ok_or(CellError::Calc);
     }
-    let rows = out.len();
-    CellValue::array(rows, 1, out)
+    CellValue::array(kept_rows, in_cols, out)
 }
 
 fn fn_take_drop(args: &[CellValue], is_take: bool) -> Result<CellValue, CellError> {
     if args.len() < 2 { return Err(CellError::Value); }
-    let items = flatten_values(&args[..1]);
-    let n = as_number(&args[1])?.trunc() as isize;
-    let out: Vec<CellValue> = if is_take {
-        if n >= 0 {
-            items.into_iter().take(n as usize).collect()
-        } else {
-            let skip = items.len().saturating_sub((-n) as usize);
-            items.into_iter().skip(skip).collect()
-        }
-    } else if n >= 0 {
-        items.into_iter().skip(n as usize).collect()
-    } else {
-        let keep = items.len().saturating_sub((-n) as usize);
-        items.into_iter().take(keep).collect()
+    let (total_r, total_c, vals) = as_matrix(&args[0]);
+    let row_arg = match args.get(1) {
+        Some(CellValue::Empty) | None => None,
+        Some(v) => Some(as_number(v)?.trunc() as isize),
     };
-    let rows = out.len();
-    if rows == 0 { return Err(CellError::Calc); }
-    CellValue::array(rows, 1, out)
+    let col_arg = match args.get(2) {
+        Some(CellValue::Empty) | None => None,
+        Some(v) => Some(as_number(v)?.trunc() as isize),
+    };
+    let slice_range = |total: usize, arg: Option<isize>| -> Result<(usize, usize), CellError> {
+        let Some(n) = arg else { return Ok((0, total)); };
+        let range = if is_take {
+            if n >= 0 {
+                (0, (n as usize).min(total))
+            } else {
+                let take = (-n) as usize;
+                (total.saturating_sub(take), total)
+            }
+        } else if n >= 0 {
+            ((n as usize).min(total), total)
+        } else {
+            let drop = (-n) as usize;
+            (0, total.saturating_sub(drop))
+        };
+        if range.0 >= range.1 { Err(CellError::Calc) } else { Ok(range) }
+    };
+    let (r0, r1) = slice_range(total_r, row_arg)?;
+    let (c0, c1) = slice_range(total_c, col_arg)?;
+    let mut out = Vec::with_capacity((r1 - r0) * (c1 - c0));
+    for r in r0..r1 {
+        for c in c0..c1 {
+            out.push(vals[r * total_c + c].clone());
+        }
+    }
+    CellValue::array(r1 - r0, c1 - c0, out)
 }
 
 fn fn_vstack(args: &[CellValue]) -> Result<CellValue, CellError> {

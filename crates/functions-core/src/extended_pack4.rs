@@ -295,22 +295,67 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             let e = match as_number(&args[1]) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             let unit = as_text(&args[2]).unwrap_or_default().to_ascii_uppercase();
             if s > e { return Some(CellValue::Error(CellError::Num)); }
-            let diff = e.floor() - s.floor();
+            let si = s.floor() as i64;
+            let ei = e.floor() as i64;
+            let (y1, m1, d1) = match crate::date_fin_eng::serial_1900_to_civil(si) { Ok(t) => t, Err(err) => return Some(CellValue::Error(err)) };
+            let (y2, m2, d2) = match crate::date_fin_eng::serial_1900_to_civil(ei) { Ok(t) => t, Err(err) => return Some(CellValue::Error(err)) };
             let v = match unit.as_str() {
-                "D" => diff,
-                "Y" => (diff / 365.25).floor(),
-                "M" => (diff / 30.4375).floor(),
-                "YM" => ((diff / 30.4375).floor()) % 12.0,
-                "YD" => diff % 365.0,
-                "MD" => diff % 30.0,
+                "D" => (ei - si) as f64,
+                "Y" => {
+                    let mut years = y2 - y1;
+                    if (m2, d2) < (m1, d1) { years -= 1; }
+                    years.max(0) as f64
+                }
+                "M" => {
+                    let mut months = (y2 - y1) * 12 + (m2 as i32 - m1 as i32);
+                    if d2 < d1 { months -= 1; }
+                    months.max(0) as f64
+                }
+                "YM" => {
+                    let mut months = m2 as i32 - m1 as i32;
+                    if d2 < d1 { months -= 1; }
+                    months.rem_euclid(12) as f64
+                }
+                "MD" => {
+                    if d2 >= d1 {
+                        (d2 - d1) as f64
+                    } else {
+                        let (py, pm) = if m2 == 1 { (y2 - 1, 12) } else { (y2, m2 - 1) };
+                        let dim = crate::date_fin_eng::days_in_month_gregorian(py, pm);
+                        (dim - d1.min(dim) + d2) as f64
+                    }
+                }
+                "YD" => {
+                    let mut anniv_y = y2;
+                    let max_d = crate::date_fin_eng::days_in_month_gregorian(anniv_y, m1);
+                    let mut anniv = crate::date_fin_eng::civil_to_serial_1900(anniv_y, m1 as i32, d1.min(max_d) as i32).unwrap_or(ei);
+                    if anniv > ei {
+                        anniv_y -= 1;
+                        let md = crate::date_fin_eng::days_in_month_gregorian(anniv_y, m1);
+                        anniv = crate::date_fin_eng::civil_to_serial_1900(anniv_y, m1 as i32, d1.min(md) as i32).unwrap_or(si);
+                    }
+                    (ei - anniv) as f64
+                }
                 _ => return Some(CellValue::Error(CellError::Num)),
             };
             CellValue::number(v)
         }
         "WEEKNUM" => {
-            let serial = match args.first().map(as_number) { Some(Ok(v)) => v, _ => return Some(CellValue::Error(CellError::Value)) };
-            let doy = (serial.floor() % 365.0).max(0.0);
-            CellValue::number((doy / 7.0).floor() + 1.0)
+            let serial = match args.first().map(as_number) { Some(Ok(v)) => v.floor() as i64, _ => return Some(CellValue::Error(CellError::Value)) };
+            let ret = args.get(1).and_then(|v| as_number(v).ok()).unwrap_or(1.0) as i32;
+            let (y, _, _) = match crate::date_fin_eng::serial_1900_to_civil(serial) { Ok(t) => t, Err(e) => return Some(CellValue::Error(e)) };
+            let jan1 = match crate::date_fin_eng::civil_to_serial_1900(y, 1, 1) { Ok(s) => s, Err(e) => return Some(CellValue::Error(e)) };
+            // Excel serial 1 = 1900-01-01 (Monday=1..Sunday=7 via ((d+5)%7)+1)
+            let week_start_mon = match ret {
+                1 | 17 => 7, // Sunday
+                2 | 11 => 1, // Monday
+                12 => 2, 13 => 3, 14 => 4, 15 => 5, 16 => 6,
+                _ => 7,
+            };
+            let jan1_wd = ((jan1 + 5).rem_euclid(7) + 1) as i32; // Mon=1..Sun=7
+            let offset = (jan1_wd - week_start_mon).rem_euclid(7) as i64;
+            let week = (serial - jan1 + offset) / 7 + 1;
+            CellValue::number(week as f64)
         }
         "NETWORKDAYS" | "NETWORKDAYS.INTL" => {
             if args.len() < 2 { return Some(CellValue::Error(CellError::Value)); }
@@ -657,7 +702,18 @@ fn eval_ceil_floor(args: &[CellValue], is_ceil: bool) -> CellValue {
     let x = match as_number(v) { Ok(n) => n, Err(e) => return CellValue::Error(e) };
     let sig = args.get(1).and_then(|a| as_number(a).ok()).unwrap_or(1.0).abs();
     if sig == 0.0 { return CellValue::number(0.0); }
-    let r = if is_ceil { (x / sig).ceil() * sig } else { (x / sig).floor() * sig };
+    let mode = args.get(2).and_then(|a| as_number(a).ok()).unwrap_or(0.0);
+    let r = if is_ceil {
+        if x < 0.0 && mode != 0.0 {
+            (x / sig).floor() * sig
+        } else {
+            (x / sig).ceil() * sig
+        }
+    } else if x < 0.0 && mode != 0.0 {
+        (x / sig).ceil() * sig
+    } else {
+        (x / sig).floor() * sig
+    };
     CellValue::number(r)
 }
 
@@ -797,7 +853,23 @@ fn year_frac(start: f64, end: f64, basis: i32) -> Result<f64, CellError> {
     }
     let d = end - start;
     match basis {
-        1 => Ok(d / 365.25),
+        1 => {
+            let (s_lo, s_hi) = if start <= end { (start.floor() as i64, end.floor() as i64) } else { (end.floor() as i64, start.floor() as i64) };
+            let (y1, m1, d1) = crate::date_fin_eng::serial_1900_to_civil(s_lo)?;
+            let (y2, m2, d2) = crate::date_fin_eng::serial_1900_to_civil(s_hi)?;
+            let is_leap = |y: i32| (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+            let same_or_one_year = y1 == y2 || (y2 == y1 + 1 && (m2, d2) <= (m1, d1));
+            let denom = if same_or_one_year {
+                let feb29_in_range = (is_leap(y1) && (m1, d1) <= (2, 29) && (y2 > y1 || (m2, d2) >= (2, 29)))
+                    || (is_leap(y2) && y2 > y1 && (m2, d2) >= (2, 29));
+                if feb29_in_range || (y1 == y2 && is_leap(y1)) { 366.0 } else { 365.0 }
+            } else {
+                let mut total_days = 0.0;
+                for y in y1..=y2 { total_days += if is_leap(y) { 366.0 } else { 365.0 }; }
+                total_days / f64::from(y2 - y1 + 1)
+            };
+            Ok(d / denom)
+        }
         2 => Ok(d / 360.0),
         3 => Ok(d / 365.0),
         4 => Ok(days360_exact(start, end, true)? / 360.0),
@@ -870,14 +942,10 @@ fn next_rand_f64() -> f64 {
 fn parse_iso_date_serial(s: &str) -> Option<f64> {
     let parts: Vec<&str> = s.trim().split('-').collect();
     if parts.len() != 3 { return None; }
-    let y: i64 = parts[0].parse().ok()?;
-    let m: i64 = parts[1].parse().ok()?;
-    let d: i64 = parts[2].parse().ok()?;
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) { return None; }
-    // Days from 1899-12-30 (Excel 1900 epoch with slot 60).
-    let (adj_y, adj_m) = if m <= 2 { (y - 1, m + 12) } else { (y, m) };
-    let days = 365 * adj_y + adj_y / 4 - adj_y / 100 + adj_y / 400 + (153 * adj_m + 8) / 5 + d - 693_961;
-    Some(days as f64)
+    let y: i32 = parts[0].parse().ok()?;
+    let m: i32 = parts[1].parse().ok()?;
+    let d: i32 = parts[2].parse().ok()?;
+    crate::date_fin_eng::civil_to_serial_1900(y, m, d).ok().map(|n| n as f64)
 }
 
 fn eval_accrint(args: &[CellValue]) -> CellValue {
@@ -1176,12 +1244,34 @@ fn eval_byte_text(name: &str, args: &[CellValue]) -> CellValue {
             let n = args.get(2).and_then(|v| as_number(v).ok()).unwrap_or(0.0).max(0.0) as usize;
             CellValue::Text(s.chars().skip(start).take(n).collect())
         }
-        "FINDB" | "SEARCHB" => {
+        "FINDB" => {
             let within = args.get(1).and_then(|v| as_text(v).ok()).unwrap_or_default();
             match within.find(&s) {
                 Some(p) => CellValue::number((p + 1) as f64),
                 None => CellValue::Error(CellError::Value),
             }
+        }
+        "SEARCHB" => {
+            let within = args.get(1).and_then(|v| as_text(v).ok()).unwrap_or_default();
+            match within.to_lowercase().find(&s.to_lowercase()) {
+                Some(p) => CellValue::number((p + 1) as f64),
+                None => CellValue::Error(CellError::Value),
+            }
+        }
+        "REPLACEB" => {
+            if args.len() < 4 { return CellValue::Error(CellError::Value); }
+            let start = match as_number(&args[1]) { Ok(v) => v.floor() as usize, Err(e) => return CellValue::Error(e) };
+            let num_bytes = match as_number(&args[2]) { Ok(v) => v.floor() as usize, Err(e) => return CellValue::Error(e) };
+            let new_text = match as_text(&args[3]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
+            if start < 1 { return CellValue::Error(CellError::Value); }
+            let chars: Vec<char> = s.chars().collect();
+            let s0 = (start - 1).min(chars.len());
+            let e0 = (s0 + num_bytes).min(chars.len());
+            let mut out = String::new();
+            for ch in &chars[..s0] { out.push(*ch); }
+            out.push_str(&new_text);
+            for ch in &chars[e0..] { out.push(*ch); }
+            CellValue::Text(out)
         }
         _ => CellValue::Text(s),
     }

@@ -71,7 +71,8 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         "F.DIST.RT" | "FDIST" => eval_f_dist(args, true),
         "F.INV" => eval_f_inv(args, false),
         "F.INV.RT" | "FINV" => eval_f_inv(args, true),
-        "BETA.DIST" | "BETADIST" => eval_beta_dist(args),
+        "BETA.DIST" => eval_beta_dist(args, false),
+        "BETADIST" => eval_beta_dist(args, true),
         "BETA.INV" | "BETAINV" => eval_beta_inv(args),
         "HYPGEOM.DIST" | "HYPGEOMDIST" => eval_hypgeom(args),
         "NEGBINOM.DIST" | "NEGBINOMDIST" => eval_negbinom(args),
@@ -127,7 +128,8 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         "MINIFS" => eval_ifs_agg(args, IfsOp::Min),
         "PERCENTILE.EXC" => eval_percentile_exc(args),
         "QUARTILE.EXC" => eval_quartile_exc(args),
-        "PERCENTRANK" | "PERCENTRANK.INC" | "PERCENTRANK.EXC" => eval_percentrank(args),
+        "PERCENTRANK" | "PERCENTRANK.INC" => eval_percentrank(args, false),
+        "PERCENTRANK.EXC" => eval_percentrank(args, true),
         "RANK.AVG" => eval_rank_avg(args),
         "MODE" | "MODE.SNGL" => eval_mode(args, false),
         "MODE.MULT" => eval_mode(args, true),
@@ -210,11 +212,30 @@ fn gamma_signed(x: f64) -> f64 {
 }
 
 fn erf(x: f64) -> f64 {
+    // High-precision erf (|err| < 1e-12) using power series for |x| <= 2.2
+    // and Laplace continued fraction for erfc(|x|) when |x| > 2.2.
     let sign = if x < 0.0 { -1.0 } else { 1.0 };
-    let x = x.abs();
-    let t = 1.0 / (1.0 + 0.327_591_1 * x);
-    let y = 1.0 - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736) * t + 0.254_829_592) * t * (-x * x).exp();
-    sign * y
+    let ax = x.abs();
+    if ax <= 2.2 {
+        let x2 = ax * ax;
+        let mut term = ax;
+        let mut sum = term;
+        for n in 1..60 {
+            term *= -x2 / (n as f64);
+            let add = term / (2 * n + 1) as f64;
+            sum += add;
+            if add.abs() < 1e-16 * sum.abs().max(1.0) { break; }
+        }
+        sign * (2.0 / PI.sqrt()) * sum
+    } else {
+        // erfc(ax) = (exp(-ax^2) / sqrt(pi)) * 1/(ax + (1/2)/(ax + (2/2)/(ax + ...)))
+        let mut cf = ax + 30.0;
+        for k in (1..=60).rev() {
+            cf = ax + (k as f64 * 0.5) / cf;
+        }
+        let erfc_val = (-ax * ax).exp() / (PI.sqrt() * cf);
+        sign * (1.0 - erfc_val)
+    }
 }
 
 fn norm_cdf(z: f64) -> f64 { 0.5 * (1.0 + erf(z / std::f64::consts::SQRT_2)) }
@@ -433,15 +454,45 @@ fn eval_ttest(args: &[CellValue]) -> CellValue {
     let xs = match collect_numbers(&args[0..1], false) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     let ys = match collect_numbers(&args[1..2], false) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     let tails = args.get(2).and_then(|v| as_number(v).ok()).unwrap_or(2.0) as i32;
+    let ttype = args.get(3).and_then(|v| as_number(v).ok()).unwrap_or(2.0) as i32;
     if xs.len() < 2 || ys.len() < 2 { return CellValue::Error(CellError::Div0); }
-    let mx = xs.iter().sum::<f64>() / xs.len() as f64;
-    let my = ys.iter().sum::<f64>() / ys.len() as f64;
-    let vx = xs.iter().map(|v| (v - mx).powi(2)).sum::<f64>() / (xs.len() - 1) as f64;
-    let vy = ys.iter().map(|v| (v - my).powi(2)).sum::<f64>() / (ys.len() - 1) as f64;
-    let se = (vx / xs.len() as f64 + vy / ys.len() as f64).sqrt();
-    if se == 0.0 { return CellValue::Error(CellError::Div0); }
-    let t = ((mx - my) / se).abs();
-    let df = (xs.len() + ys.len() - 2) as f64;
+    let (t, df) = match ttype {
+        1 => {
+            if xs.len() != ys.len() { return CellValue::Error(CellError::Na); }
+            let diffs: Vec<f64> = xs.iter().zip(ys.iter()).map(|(a, b)| a - b).collect();
+            let n = diffs.len() as f64;
+            let md = diffs.iter().sum::<f64>() / n;
+            let vd = diffs.iter().map(|d| (d - md).powi(2)).sum::<f64>() / (n - 1.0);
+            let se = (vd / n).sqrt();
+            if se == 0.0 { return CellValue::Error(CellError::Div0); }
+            ((md / se).abs(), n - 1.0)
+        }
+        3 => {
+            let n1 = xs.len() as f64;
+            let n2 = ys.len() as f64;
+            let mx = xs.iter().sum::<f64>() / n1;
+            let my = ys.iter().sum::<f64>() / n2;
+            let vx = xs.iter().map(|v| (v - mx).powi(2)).sum::<f64>() / (n1 - 1.0);
+            let vy = ys.iter().map(|v| (v - my).powi(2)).sum::<f64>() / (n2 - 1.0);
+            let se2 = vx / n1 + vy / n2;
+            if se2 == 0.0 { return CellValue::Error(CellError::Div0); }
+            let df = (se2 * se2) / ((vx / n1).powi(2) / (n1 - 1.0) + (vy / n2).powi(2) / (n2 - 1.0));
+            (((mx - my) / se2.sqrt()).abs(), df)
+        }
+        _ => {
+            let n1 = xs.len() as f64;
+            let n2 = ys.len() as f64;
+            let mx = xs.iter().sum::<f64>() / n1;
+            let my = ys.iter().sum::<f64>() / n2;
+            let vx = xs.iter().map(|v| (v - mx).powi(2)).sum::<f64>() / (n1 - 1.0);
+            let vy = ys.iter().map(|v| (v - my).powi(2)).sum::<f64>() / (n2 - 1.0);
+            let df = n1 + n2 - 2.0;
+            let sp2 = ((n1 - 1.0) * vx + (n2 - 1.0) * vy) / df;
+            let se = (sp2 * (1.0 / n1 + 1.0 / n2)).sqrt();
+            if se == 0.0 { return CellValue::Error(CellError::Div0); }
+            (((mx - my) / se).abs(), df)
+        }
+    };
     let p_two = beta_i(df / (df + t * t), df * 0.5, 0.5);
     CellValue::number(if tails == 1 { p_two * 0.5 } else { p_two })
 }
@@ -464,6 +515,10 @@ fn eval_ftest(args: &[CellValue]) -> CellValue {
 
 fn eval_chitest(args: &[CellValue]) -> CellValue {
     if args.len() < 2 { return CellValue::Error(CellError::Value); }
+    let (r, c) = match &args[0] {
+        CellValue::Array { rows, cols, .. } => (*rows, *cols),
+        _ => (1, 1),
+    };
     let obs = match collect_numbers(&args[0..1], false) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     let exp = match collect_numbers(&args[1..2], false) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     if obs.len() != exp.len() || obs.len() < 2 { return CellValue::Error(CellError::Na); }
@@ -472,7 +527,11 @@ fn eval_chitest(args: &[CellValue]) -> CellValue {
         if e == 0.0 { return CellValue::Error(CellError::Div0); }
         chi2 += (o - e).powi(2) / e;
     }
-    let df = (obs.len() - 1) as f64;
+    let df = if r > 1 && c > 1 {
+        ((r - 1) * (c - 1)) as f64
+    } else {
+        (obs.len() - 1) as f64
+    };
     CellValue::number(1.0 - gamma_p(df * 0.5, chi2 * 0.5))
 }
 
@@ -572,9 +631,16 @@ fn eval_f_dist(args: &[CellValue], rt: bool) -> CellValue {
     if args.len() < 3 { return CellValue::Error(CellError::Value); }
     let (x, d1, d2) = match num3(args) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     if x < 0.0 || d1 < 1.0 || d2 < 1.0 { return CellValue::Error(CellError::Num); }
+    let cum = if rt { true } else { args.get(3).and_then(|v| as_bool(v).ok()).unwrap_or(true) };
     let z = d1 * x / (d1 * x + d2);
-    let cdf = beta_i(z, d1 * 0.5, d2 * 0.5);
-    CellValue::number(if rt { 1.0 - cdf } else { cdf })
+    if cum {
+        let cdf = beta_i(z, d1 * 0.5, d2 * 0.5);
+        CellValue::number(if rt { 1.0 - cdf } else { cdf })
+    } else {
+        let log_num = (d1 * 0.5) * (d1 * x).ln() + (d2 * 0.5) * d2.ln() - ((d1 + d2) * 0.5) * (d1 * x + d2).ln();
+        let log_den = x.ln() + ln_gamma(d1 * 0.5) + ln_gamma(d2 * 0.5) - ln_gamma((d1 + d2) * 0.5);
+        CellValue::number((log_num - log_den).exp())
+    }
 }
 
 fn eval_f_inv(args: &[CellValue], rt: bool) -> CellValue {
@@ -590,13 +656,32 @@ fn eval_f_inv(args: &[CellValue], rt: bool) -> CellValue {
     CellValue::number(0.5 * (lo + hi))
 }
 
-fn eval_beta_dist(args: &[CellValue]) -> CellValue {
+fn eval_beta_dist(args: &[CellValue], legacy: bool) -> CellValue {
     if args.len() < 3 { return CellValue::Error(CellError::Value); }
     let (x, a, b) = match num3(args) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
-    let lo = args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(0.0);
-    let hi = args.get(5).and_then(|v| as_number(v).ok()).unwrap_or(1.0);
+    let (cum, lo, hi) = if legacy {
+        (
+            true,
+            args.get(3).and_then(|v| as_number(v).ok()).unwrap_or(0.0),
+            args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(1.0),
+        )
+    } else {
+        (
+            args.get(3).and_then(|v| as_bool(v).ok()).unwrap_or(true),
+            args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(0.0),
+            args.get(5).and_then(|v| as_number(v).ok()).unwrap_or(1.0),
+        )
+    };
     if a <= 0.0 || b <= 0.0 || hi <= lo || x < lo || x > hi { return CellValue::Error(CellError::Num); }
-    CellValue::number(beta_i((x - lo) / (hi - lo), a, b))
+    let u = (x - lo) / (hi - lo);
+    if cum {
+        CellValue::number(beta_i(u, a, b))
+    } else {
+        let lp = (a - 1.0) * u.ln() + (b - 1.0) * (1.0 - u).ln()
+            - (ln_gamma(a) + ln_gamma(b) - ln_gamma(a + b))
+            - (hi - lo).ln();
+        CellValue::number(lp.exp())
+    }
 }
 
 fn eval_beta_inv(args: &[CellValue]) -> CellValue {
@@ -813,13 +898,20 @@ fn eval_quartile_exc(args: &[CellValue]) -> CellValue {
     eval_percentile_exc(&[args[0].clone(), CellValue::number(k)])
 }
 
-fn eval_percentrank(args: &[CellValue]) -> CellValue {
+fn eval_percentrank(args: &[CellValue], exclusive: bool) -> CellValue {
     if args.len() < 2 { return CellValue::Error(CellError::Value); }
     let vals = match collect_numbers(&args[0..1], false) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
     let x = match as_number(&args[1]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
-    if vals.len() < 2 { return CellValue::Error(CellError::Num); }
-    let less = vals.iter().filter(|&&v| v < x).count();
-    CellValue::number(less as f64 / (vals.len() - 1) as f64)
+    let sig = args.get(2).and_then(|v| as_number(v).ok()).unwrap_or(3.0).floor() as i32;
+    if vals.len() < 2 || sig < 1 { return CellValue::Error(CellError::Num); }
+    let less = vals.iter().filter(|&&v| v < x).count() as f64;
+    let raw = if exclusive {
+        (less + 1.0) / (vals.len() + 1) as f64
+    } else {
+        less / (vals.len() - 1) as f64
+    };
+    let factor = 10_f64.powi(sig);
+    CellValue::number((raw * factor).trunc() / factor)
 }
 
 fn eval_rank_avg(args: &[CellValue]) -> CellValue {
@@ -1024,7 +1116,12 @@ fn eval_filterxml(args: &[CellValue]) -> CellValue {
     while let Some(s) = rest.find(&open) {
         let after = &rest[s + open.len()..];
         let Some(e) = after.find(&close) else { break; };
-        hits.push(CellValue::Text(after[..e].to_owned()));
+        let raw = after[..e].to_owned();
+        if let Ok(n) = raw.trim().parse::<f64>() {
+            hits.push(CellValue::number(n));
+        } else {
+            hits.push(CellValue::Text(raw));
+        }
         rest = &after[e + close.len()..];
     }
     if hits.is_empty() {

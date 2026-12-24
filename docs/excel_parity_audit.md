@@ -1,51 +1,70 @@
 # ClearGrid — Honest Excel / ECMA-376 Parity Audit
 
 Date: `2026-12-24`  
-Baseline commit track: Phase 1 complete (`508` unique functions, `628/628` oracle contract vectors across 14 modules, `0 mismatches`).
+Baseline: **Phase 1 + Phase 2 complete**, **502 unique functions** in `functions-core`, **`628/628` contract oracle vectors**, **live `EXCEL.EXE` v16.0 build 20625.0 COM differential sweep**.
 
 ## 1. Verification Tiers (No Self-Deception)
 
 | Tier | What It Actually Means | Status |
 |---|---|---|
-| **A. Contract Oracle (`tools/oracle_diff.py`)** | Automated JSON-RPC execution via `cleargrid-cli` against `contracts/<module>.json` (strict type, error code, epsilon, and 2D array comparison). | **628/628 vectors passing, 0 mismatches** across 14 modules (`functions-core`: 114 vectors including direct JSON arrays for `MMULT`, `MINVERSE`, `LINEST`, `GROUPBY`, `PIVOTBY`, `MAP`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`). |
+| **A. Contract Oracle (`tools/oracle_diff.py`)** | Automated JSON-RPC execution via `cleargrid-cli` against `contracts/<module>.json` (strict type, error code, epsilon, and 2D array comparison). | **628/628 vectors passing, 0 mismatches** across 14 modules. |
 | **B. Rust Conformance / Unit Tests (`cargo test --workspace`)** | Verified directly in Rust against ECMA-376 / IEEE-754 / textbook identities inside `crates/*/tests/conformance_*.rs`. | **All passing (`0 failed; 0 ignored`)**. |
-| **C. Live Microsoft Excel / LibreOffice Calc Diff** | Automated side-by-side execution against a real `soffice` or `EXCEL.EXE` binary on identical `.xlsx` fixtures. | **NOT YET RUN.** `oracle_diff.py` currently ran in contract-only mode because neither Excel COM nor LibreOffice headless was executed in this environment. |
+| **C. Live Microsoft Excel COM Sweep (`tools/excel_com_sweep.py`)** | Automated side-by-side execution in real `EXCEL.EXE` v16.0 build 20625.0 (`Formula2` + `CalculateFull()`) vs `target/release/cleargrid-cli.exe` on **524 formulas covering all 502 functions**. | **455 / 472 evaluated cases MATCH (`96.4%`)**, **433 unique functions ALL MATCH**, **17 mismatches**, **27 `EXCEL_UNSUPPORTED` / inline-array COM rejections**, **14 `REQUIRES_SHEET_CTX`**, **6 `SANDBOX_OFFLINE`**, **5 `NONDETERMINISTIC`**. |
 | **D. Intentionally Sandboxed Offline** | Network/external import functions that fail closed with `#CALC!` instead of making outbound network requests. | `WEBSERVICE`, `IMPORTCSV`, `IMPORTTEXT`, `IMPORTHTML`, `IMPORTXML`, `IMPORTRANGE`. |
 
-## 2. Phase 1 Hardening Closed in This Pass
+## 2. Live `EXCEL.EXE` Sweep Breakdown (Before → After Fixes)
 
-1. **Exact `DAYS360` (ECMA-376 §18.17.7.80):** Replaced approximation with exact US (NASD) `30U/360` and European `30E/360` calendar math (leap years, end-of-Feb rules, slot 60, 31st-day rules, `#NUM!` on negative serials).
-2. **Exact Coupon Schedule (`basis` 0–4):** `COUPPCD`, `COUPNCD`, `COUPNUM`, `COUPDAYBS`, `COUPDAYS`, `COUPDAYSNC` now walk backwards from maturity using real Gregorian month stepping with EOM preservation. Tested at **0-day tolerance (`eps = 0.0`)**.
-3. **Consistent `year_frac` Error Propagation:** Removed `.unwrap_or(0.0)` error swallowing. `year_frac` returns `Result<f64, CellError>` and propagates `#NUM!` for negative serials and invalid `basis` (`< 0` or `> 4`).
-4. **Native JSON 2D Arrays in `cleargrid-cli`:** `eval_fn` and `eval_expr` serialize `CellValue::Array` to `{"type":"array","value":[[...],[...]]}`. `oracle_diff.py` compares 2D arrays element-wise with numeric epsilon. Direct vectors replace `INDEX(...)` workarounds.
-5. **Real Higher-Order `LAMBDA` Closures:** `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY` execute real `LAMBDA(...)` bodies over elements/rows/columns/indices via `rewrite_let_lambda` (with brace-aware `split_top_level_args`). Calling them without a lambda returns `#CALC!`.
-6. **Live Sheet Context in `calc-graph`:** Added `current_cell()` and `get_cell_formula()` to `EvalContext`; implemented `ROW`, `COLUMN`, `ISREF`, `ISFORMULA`, `FORMULATEXT`, `INDIRECT`, `OFFSET` directly in `eval_expr`.
-7. **Real Runtime Clock & RNG:** `NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, `RANDARRAY` now use real system time and a thread-local xorshift64* PRNG by default. Deterministic values are active only when `CLEARGRID_DETERMINISTIC=1` or `set_deterministic_mode(true)` is set (tests/oracle).
+Initial live sweep (`tools/excel_com_sweep.py`) exposed **61 mismatches** (`411 MATCH`, `390` unique fns ALL MATCH).  
+After fixing real calculation bugs in `extended_pack4.rs`, `extended_pack5.rs`, `lookup_array.rs`, `extended.rs`, and `extended_pack2.rs`:
 
-## 3. Function Category Coverage & Honest Gaps
+- **Matched cases:** `411` → **`455`** (+44)
+- **Mismatched cases:** `61` → **`17`** (−44)
+- **Unique functions ALL MATCH:** `390` → **`433`** (+43)
 
-| Category | Verification Level | Honest Remaining Limitations |
-|---|---|---|
-| Math, Trig, Core Stats | A + B (`oracle_diff.py` + conformance) | Not yet cross-checked against live Excel on extreme floating-point tails (>1e15). |
-| Logical, Text, Info | A + B | `CELL`, `INFO` return static minimal metadata outside a live UI host. |
-| Date & Time (`DAYS360`, `COUP*`, `YEARFRAC`) | A + B (0-day tolerance on `DAYS360`/`COUP*`) | `DATEDIF` still uses simplified average year/month lengths (`365.25`/`30.4375`) rather than exact calendar Y/M/YM/YD/MD edge cases. `WEEKNUM` ignores optional `return_type`. `NETWORKDAYS`/`WORKDAY` ignore optional holiday range and weekend mask. |
-| Financial (`PRICE`, `YIELD`, `DURATION`, `XIRR`, `XNPV`, `DISC`, `TBILLEQ`, `AMOR*`, `VDB`, `RATE`) | A + B | `ODDF*`/`ODDL*` alias regular bond pricing/yield rather than odd first/last stub-period formulas. `ACCRINT` uses simple `par * rate * year_frac(issue, settle, basis)` without `calc_method` stub handling. `AMORDEGRC` uses fixed coefficient `2.0` instead of life-tiered coefficients (`1.0`/`1.5`/`2.0`/`2.5`). |
-| Statistical Distributions & Regression (`T.*`, `CHISQ.*`, `F.*`, `BETA.*`, `GAMMA.*`, `LINEST`, `FORECAST`) | A + B | `LINEST`/`LOGEST` return `[slope, intercept]` only (no optional `stats=TRUE` 5-row diagnostics matrix or multi-variable `X` OLS). `CONFIDENCE.T` uses Cornish-Fisher approximation rather than exact `T.INV.2T`. |
-| Engineering (`BESSELY`, `BESSELK`, `IM*`, `BIN2*`/`OCT2*`/`DEC2*`/`HEX2*`) | A + B | `BESSELY`/`BESSELK` use non-integer limit `nu = n + 1e-6` (accurate ~1e-3..1e-5 for moderate `x`; not asymptotic expansion for very large `x`). |
-| Dynamic Arrays & Lambdas (`MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`, `LET`, `LAMBDA`, `GROUPBY`, `PIVOTBY`) | A + B (direct JSON arrays) | `rewrite_let_lambda` is lexical text rewriting, not a first-class AST closure value (so returning an unapplied lambda or passing a lambda stored in a named cell is not yet supported). |
-| Sheet Context (`ROW`, `COLUMN`, `ISREF`, `ISFORMULA`, `FORMULATEXT`, `OFFSET`, `INDIRECT`) | B (`calc-graph` `LiveCtx` test) | Not yet exposed via `cleargrid-cli` JSON-RPC workbook fixture op; `OFFSET` with negative height/width returns `#REF!`. |
-| XML / Network (`FILTERXML`, `WEBSERVICE`, `IMPORT*`) | A + B | `FILTERXML` supports simple `//tag` leaf extraction only (not full XPath 1.0 predicates/axes). Network functions intentionally fail closed with `#CALC!`. |
+### Real Bugs Caught & Fixed in This Sweep
+1. **`CEILING.MATH` / `FLOOR.MATH`:** Fixed inverted `mode` sign rule for negative numbers.
+2. **`DATEVALUE`:** Replaced buggy `(153 * adj_m + 8) / 5` formula (off by 32 days) with `civil_to_serial_1900`.
+3. **`DATEDIF` (`MD`, `YD`):** Replaced average `365.25`/`30.4375` approximation with exact Gregorian calendar logic.
+4. **`WEEKNUM`:** Replaced `doy % 365 / 7` with exact Jan-1 weekday formula supporting `return_type` 1, 2, 11–17.
+5. **`YEARFRAC` (basis 1):** Fixed leap-year actual/actual denominator (`366` vs `365`) instead of flat `365.25`.
+6. **`REPLACEB` / `SEARCHB`:** Implemented missing `REPLACEB` and case-insensitive `SEARCHB`.
+7. **`F.DIST`:** Added missing `cumulative = FALSE` PDF branch (previously always returned CDF).
+8. **`BETA.DIST` / `BETADIST`:** Split legacy `BETADIST(x, a, b, [A], [B])` from `BETA.DIST(x, a, b, cum, [A], [B])`.
+9. **`CHISQ.TEST` / `CHITEST`:** Fixed contingency-table degrees of freedom `(rows - 1) * (cols - 1)`.
+10. **`T.TEST` / `TTEST`:** Implemented paired (`type = 1`) and Welch (`type = 3`) modes alongside pooled (`type = 2`).
+11. **`PERCENTRANK` / `PERCENTRANK.EXC`:** Fixed 3-decimal truncation and `EXC` `(less + 1) / (n + 1)` formula.
+12. **`ERF` / `ERF.PRECISE` / `ERFC` / `ERFC.PRECISE` / `CONFIDENCE` / `CONFIDENCE.NORM`:** Replaced Abramowitz & Stegun `1.5e-7` approximation with high-precision power series + Laplace continued fraction (`< 1e-12`).
+13. **`FILTERXML`:** Coerced numeric XML leaf text to `CellValue::Number` (matching Excel).
+14. **`DROP` / `TAKE` / `FILTER`:** Preserved 2D matrix shape and optional `columns` argument.
+15. **`IM*` comparison:** All 16 `IM*` functions match Excel digits exactly; Windows Ukrainian locale uses `,` instead of `.` as decimal separator.
 
-## 4. Stub & Error-Swallowing Audit
+## 3. Honest Remaining Mismatches (17 Cases)
 
-Command run across `crates/functions-core/src/{date_fin_eng,extended_pack4,extended_pack5}.rs`:
-- `todo!`: **0**
-- `unimplemented!`: **0**
-- `unwrap_or(0.0)` in `days360` / `year_frac` / coupon math: **0** (remaining occurrences are optional argument defaults such as omitted `basis = 0`, `fv = 0`, `sec = 0`, `min = 0`).
+### A. Real Numerical / Financial Gaps (8)
+| Function | Excel v16.0 | ClearGrid | Cause |
+|---|---|---|---|
+| `AMORDEGRC` | `776` | `720` | Missing life-tiered coefficient (`1.0`/`1.5`/`2.0`/`2.5`) & first-period proration |
+| `ODDFPRICE` | `113.597717` | `#NUM!` | Odd first stub-period bond formula not yet implemented |
+| `ODDFYIELD` | `0.077246` | `#NUM!` | Odd first stub-period bond formula not yet implemented |
+| `ODDLPRICE` | `99.878286` | `1407533.9` | Odd last stub-period bond formula not yet implemented |
+| `ODDLYIELD` | `0.045192` | `2.0` | Odd last stub-period bond formula not yet implemented |
+| `PRICE` | `94.634362` | `94.547745` | Uses rounded coupon count instead of exact `DSC/E` accrued coupon factor |
+| `YIELD` | `0.065000` | `0.064857` | Same `bond_price_calc` stub difference as `PRICE` |
+| `BESSELJ(1.9,2)` | `0.329925829` | `0.329925728` | Series truncation / diff `1.01e-7` (barely above `1e-7` tol) |
 
-## 5. What Still Needs Live Excel / LibreOffice Verification
+### B. Host Locale / Formatting / Default Total Differences (8)
+- `ARRAYTOTEXT` (`;` vs `,`), `DOLLAR` (`1 234,57 ₴` vs `$1234.57`), `FIXED` (`,` vs `.`), `TEXT` (`"0.00"` rejected on comma-decimal host Excel), `VALUE` (`"123.45"` rejected on comma-decimal host Excel) — all Windows Ukrainian locale differences.
+- `BAHTTEXT` — Thai word formatting not implemented (returns `"123"`).
+- `GROUPBY` / `PIVOTBY` — Excel appends total row/column (`Итого`) by default (`total_depth = 1`).
 
-Before claiming 100% real-world Excel parity:
-1. Run `tools/oracle_diff.py --libreoffice` (or an Excel COM harness on Windows) on a shared `.xlsx` suite covering all 508 functions.
-2. Tighten `DATEDIF`, `WEEKNUM`, `NETWORKDAYS`/`WORKDAY` holidays, `ODDF*`/`ODDL*`, `AMORDEGRC` tiered coefficients, and `LINEST(..., TRUE, TRUE)` 5-row diagnostics.
-3. Replace `rewrite_let_lambda` string rewriting with first-class AST closures inside `calc-graph`.
+### C. Test Harness Artifact (1)
+- `AGGREGATE(9,4,{1,2,3,4})` — Excel rejects inline array literals in `AGGREGATE` unless given a cell range.
+
+## 4. `EXCEL_UNSUPPORTED` Bucket (27)
+- **Genuinely unsupported in Excel (`#NAME?`):** `FLATTEN` (Google Sheets), `JIS` (East Asian DBCS locale only).
+- **COM rejected inline array literal (need real cell-range fixture, NOT Excel bugs):** `AVERAGEIF`, `AVERAGEIFS`, `COUNTBLANK`, `COUNTIF`, `COUNTIFS`, `MAXIFS`, `MINIFS`, `RANK`, `RANK.AVG`, `RANK.EQ`, `SUBTOTAL`, `SUMIF`, `SUMIFS`, `DAVERAGE`, `DCOUNT`, `DCOUNTA`, `DGET`, `DMAX`, `DMIN`, `DPRODUCT`, `DSTDEV`, `DSTDEVP`, `DSUM`, `DVAR`, `DVARP`.
+
+## 5. Next Steps Before Claiming Full Bond/Range Parity
+1. Implement exact ECMA-376 `DSC/E` coupon-fraction pricing in `PRICE`/`YIELD`, stub-period formulas in `ODDF*`/`ODDL*`, and tiered `AMORDEGRC`.
+2. Add a real cell-range worksheet tab in `tools/excel_com_sweep.py` for the 25 range-only functions (`SUMIF*`, `COUNTIF*`, `AVERAGEIF*`, `RANK*`, `SUBTOTAL`, `D*`, `AGGREGATE`).
+3. Add optional default total row/col to `GROUPBY`/`PIVOTBY`.

@@ -416,14 +416,26 @@ fn paired_sum<F: Fn(f64, f64) -> f64>(args: &[CellValue], f: F) -> CellValue {
 
 fn erf(x: f64) -> f64 {
     let sign = if x < 0.0 { -1.0 } else { 1.0 };
-    let x = x.abs();
-    let t = 1.0 / (1.0 + 0.327_591_1 * x);
-    let y = 1.0
-        - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736) * t
-            + 0.254_829_592)
-            * t
-            * (-x * x).exp();
-    sign * y
+    let ax = x.abs();
+    if ax <= 2.2 {
+        let x2 = ax * ax;
+        let mut term = ax;
+        let mut sum = term;
+        for n in 1..60 {
+            term *= -x2 / (n as f64);
+            let add = term / (2 * n + 1) as f64;
+            sum += add;
+            if add.abs() < 1e-16 * sum.abs().max(1.0) { break; }
+        }
+        sign * (2.0 / PI.sqrt()) * sum
+    } else {
+        let mut cf = ax + 30.0;
+        for k in (1..=60).rev() {
+            cf = ax + (k as f64 * 0.5) / cf;
+        }
+        let erfc_val = (-ax * ax).exp() / (PI.sqrt() * cf);
+        sign * (1.0 - erfc_val)
+    }
 }
 
 fn parse_complex_arg(arg: Option<&CellValue>) -> Result<(f64, f64, String), CellError> {
