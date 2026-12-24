@@ -7,6 +7,10 @@ use engine_core::{
     col_index_to_label, col_label_to_index, format_sheet_name, parse_a1_ref, parse_error_code,
     resolve_r1c1_ref, CellCoord, CellValue,
 };
+use formatting_print_review::{
+    can_edit_cell, compute_page_count, expand_header_footer, fallback_font, format_value,
+    CellProtection, HeaderFooterContext, SheetProtection,
+};
 use formula_parser::{parse_formula, ParseError};
 use functions_core::eval_with_core_functions;
 use i18n_locales::{
@@ -277,6 +281,61 @@ fn main() {
                 CellValue::Text(s) => json_text(&s),
                 _ => json_text(""),
             }
+        }
+        "format_num" => {
+            let val_s = extract_json_string(trimmed, "value").unwrap_or_else(|| "0".to_owned());
+            let code = extract_json_string(trimmed, "code").unwrap_or_else(|| "General".to_owned());
+            let v = CellValue::number(val_s.parse::<f64>().unwrap_or(0.0));
+            json_text(&format_value(&v, &code).text)
+        }
+        "format_num_text" => {
+            let text = extract_json_string(trimmed, "text").unwrap_or_default();
+            let code = extract_json_string(trimmed, "code").unwrap_or_else(|| "General".to_owned());
+            json_text(&format_value(&CellValue::Text(text), &code).text)
+        }
+        "format_num_color" => {
+            let val_s = extract_json_string(trimmed, "value").unwrap_or_else(|| "0".to_owned());
+            let code = extract_json_string(trimmed, "code").unwrap_or_else(|| "General".to_owned());
+            let v = CellValue::number(val_s.parse::<f64>().unwrap_or(0.0));
+            let res = format_value(&v, &code);
+            let col = res.color.unwrap_or_default();
+            json_text(&format!("{col}|{}", res.text))
+        }
+        "fallback_font" => {
+            let font = extract_json_string(trimmed, "font").unwrap_or_default();
+            json_text(fallback_font(&font))
+        }
+        "expand_hf" => {
+            let tpl = extract_json_string(trimmed, "template").unwrap_or_default();
+            let page = extract_json_u32(trimmed, "page").unwrap_or(1) as usize;
+            let total = extract_json_u32(trimmed, "total").unwrap_or(1) as usize;
+            let file = extract_json_string(trimmed, "file").unwrap_or_default();
+            let sheet = extract_json_string(trimmed, "sheet").unwrap_or_default();
+            let date = extract_json_string(trimmed, "date").unwrap_or_default();
+            let ctx = HeaderFooterContext {
+                page,
+                total_pages: total,
+                filename: &file,
+                sheet_name: &sheet,
+                date_str: &date,
+            };
+            json_text(&expand_header_footer(&tpl, &ctx))
+        }
+        "can_edit_cell" => {
+            let sp = extract_json_u32(trimmed, "sheet_protected").unwrap_or(0) != 0;
+            let cl = extract_json_u32(trimmed, "cell_locked").unwrap_or(1) != 0;
+            let allowed = can_edit_cell(
+                &SheetProtection { enabled: sp, ..SheetProtection::default() },
+                &CellProtection { locked: cl, hidden: false },
+            );
+            format!("{{\"type\":\"bool\",\"value\":{allowed}}}")
+        }
+        "page_count" => {
+            let rows = extract_json_u32(trimmed, "rows").unwrap_or(0);
+            let cols = extract_json_u32(trimmed, "cols").unwrap_or(0);
+            let rpp = extract_json_u32(trimmed, "rpp").unwrap_or(1);
+            let cpp = extract_json_u32(trimmed, "cpp").unwrap_or(1);
+            json_number(f64::from(compute_page_count(rows, cols, rpp, cpp, &[], &[])))
         }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };

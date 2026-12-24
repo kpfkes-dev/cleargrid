@@ -28,6 +28,7 @@ version = "0.1.0"
 dependencies = [
  "calc-graph",
  "engine-core",
+ "formatting-print-review",
  "formula-parser",
  "functions-core",
  "i18n-locales",
@@ -42,6 +43,9 @@ version = "0.1.0"
 [[package]]
 name = "formatting-print-review"
 version = "0.1.0"
+dependencies = [
+ "engine-core",
+]
 
 [[package]]
 name = "formula-parser"
