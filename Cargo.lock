@@ -21,6 +21,9 @@ version = "0.1.0"
 [[package]]
 name = "cleargrid-cli"
 version = "0.1.0"
+dependencies = [
+ "engine-core",
+]
 
 [[package]]
 name = "engine-core"

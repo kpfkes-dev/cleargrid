@@ -1,12 +1,12 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 0/14 — In Progress: `engine-core` (awaiting MSVC/MinGW linker for `cargo test` + `oracle_diff.py`)**
+Progress: **Completed: 1/14 — Next: `formula-parser`**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
 
 ## Phase 1 — Maximum Clean-Room Parity (14 Modules)
-- [/] `engine-core` — Sparse tiled grid (`1,048,576 x 16,384`), sheets, `CellValue`, A1/R1C1, 3D refs, named ranges (`spec` + `firewall: PASS` + conformance tests + impl committed on `feat/engine-core`; blocked on `link.exe` to execute `cargo test` & `oracle_diff.py`)
+- [x] `engine-core` — Sparse tiled grid (`1,048,576 x 16,384`), sheets, `CellValue`, A1/R1C1, 3D refs, named ranges (`5/5 conformance tests`, `51/51 oracle vectors`, `0 mismatches`)
 - [ ] `formula-parser` — Lexer, AST, precedence, `@` implicit intersection, array literals, structured refs
 - [ ] `calc-graph` — Dependency DAG, topological/parallel wave eval, cycles, iterative mode, volatility, spill
 - [ ] `functions-core` — 478+ ECMA-376 & modern functions (Math, Stats, Logical, Lookup, Text/Regex, Date, Financial, Info, DB, Eng, Compat, Web/Import, Subtotal, Dynamic Arrays/LAMBDA)
