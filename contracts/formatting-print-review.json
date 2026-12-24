@@ -1,0 +1,51 @@
+{
+  "module": "formatting-print-review",
+  "version": "1.0",
+  "vectors": [
+    { "id": "fmt_gen_int", "op": "format_num", "input": { "value": "42", "code": "General" }, "expected_type": "text", "expected_value": "42" },
+    { "id": "fmt_gen_negzero", "op": "format_num", "input": { "value": "-0.0", "code": "General" }, "expected_type": "text", "expected_value": "0" },
+    { "id": "fmt_fixed_2", "op": "format_num", "input": { "value": "3.1", "code": "0.00" }, "expected_type": "text", "expected_value": "3.10" },
+    { "id": "fmt_fixed_round", "op": "format_num", "input": { "value": "3.146", "code": "0.00" }, "expected_type": "text", "expected_value": "3.15" },
+    { "id": "fmt_pad_int", "op": "format_num", "input": { "value": "7", "code": "0000" }, "expected_type": "text", "expected_value": "0007" },
+    { "id": "fmt_thou_int", "op": "format_num", "input": { "value": "1234567", "code": "#,##0" }, "expected_type": "text", "expected_value": "1,234,567" },
+    { "id": "fmt_thou_dec", "op": "format_num", "input": { "value": "1234.5", "code": "#,##0.00" }, "expected_type": "text", "expected_value": "1,234.50" },
+    { "id": "fmt_thou_neg", "op": "format_num", "input": { "value": "-1234.5", "code": "#,##0.00" }, "expected_type": "text", "expected_value": "-1,234.50" },
+    { "id": "fmt_scale_k", "op": "format_num", "input": { "value": "2500000", "code": "#,##0," }, "expected_type": "text", "expected_value": "2,500" },
+    { "id": "fmt_pct_0", "op": "format_num", "input": { "value": "0.256", "code": "0%" }, "expected_type": "text", "expected_value": "26%" },
+    { "id": "fmt_pct_2", "op": "format_num", "input": { "value": "0.125", "code": "0.00%" }, "expected_type": "text", "expected_value": "12.50%" },
+    { "id": "fmt_sci", "op": "format_num", "input": { "value": "12345", "code": "0.00E+00" }, "expected_type": "text", "expected_value": "1.23E+04" },
+    { "id": "fmt_sec_pos", "op": "format_num", "input": { "value": "42", "code": "#,##0;(#,##0);\"-\"" }, "expected_type": "text", "expected_value": "42" },
+    { "id": "fmt_sec_neg", "op": "format_num", "input": { "value": "-42", "code": "#,##0;(#,##0);\"-\"" }, "expected_type": "text", "expected_value": "(42)" },
+    { "id": "fmt_sec_zero", "op": "format_num", "input": { "value": "0", "code": "#,##0;(#,##0);\"-\"" }, "expected_type": "text", "expected_value": "-" },
+    { "id": "fmt_sec_txt", "op": "format_num_text", "input": { "text": "N/A", "code": "0;0;0;\"Val: \"@" }, "expected_type": "text", "expected_value": "Val: N/A" },
+    { "id": "fmt_color_tag", "op": "format_num_color", "input": { "value": "-5", "code": "[Green]0;[Red](0)" }, "expected_type": "text", "expected_value": "Red|(5)" },
+    { "id": "fmt_cond_gt", "op": "format_num", "input": { "value": "150", "code": "[>100]\"BIG\";\"SMALL\"" }, "expected_type": "text", "expected_value": "BIG" },
+    { "id": "fmt_cond_le", "op": "format_num", "input": { "value": "50", "code": "[>100]\"BIG\";\"SMALL\"" }, "expected_type": "text", "expected_value": "SMALL" },
+    { "id": "fmt_curr_eur", "op": "format_num", "input": { "value": "99.5", "code": "[$€-407]#,##0.00" }, "expected_type": "text", "expected_value": "€99.50" },
+    { "id": "fmt_curr_usd", "op": "format_num", "input": { "value": "1234.5", "code": "$#,##0.00" }, "expected_type": "text", "expected_value": "$1,234.50" },
+    { "id": "fmt_date_ymd", "op": "format_num", "input": { "value": "46380", "code": "yyyy-mm-dd" }, "expected_type": "text", "expected_value": "2026-12-24" },
+    { "id": "fmt_date_slot60", "op": "format_num", "input": { "value": "60", "code": "yyyy-mm-dd" }, "expected_type": "text", "expected_value": "1900-02-29" },
+    { "id": "fmt_date_dmy", "op": "format_num", "input": { "value": "61", "code": "dd/mm/yyyy" }, "expected_type": "text", "expected_value": "01/03/1900" },
+    { "id": "fmt_elapsed_hms", "op": "format_num", "input": { "value": "1.5", "code": "[h]:mm:ss" }, "expected_type": "text", "expected_value": "36:00:00" },
+    { "id": "fmt_elapsed_frac", "op": "format_num", "input": { "value": "1.25", "code": "[h]:mm:ss" }, "expected_type": "text", "expected_value": "30:00:00" },
+    { "id": "fmt_time_hms", "op": "format_num", "input": { "value": "0.5", "code": "hh:mm:ss" }, "expected_type": "text", "expected_value": "12:00:00" },
+
+    { "id": "font_calibri", "op": "fallback_font", "input": { "font": "Calibri" }, "expected_type": "text", "expected_value": "Carlito" },
+    { "id": "font_calibri_ci", "op": "fallback_font", "input": { "font": "calibri" }, "expected_type": "text", "expected_value": "Carlito" },
+    { "id": "font_cambria", "op": "fallback_font", "input": { "font": "Cambria" }, "expected_type": "text", "expected_value": "Caladea" },
+    { "id": "font_arial", "op": "fallback_font", "input": { "font": "Arial" }, "expected_type": "text", "expected_value": "Liberation Sans" },
+    { "id": "font_times", "op": "fallback_font", "input": { "font": "Times New Roman" }, "expected_type": "text", "expected_value": "Liberation Serif" },
+    { "id": "font_courier", "op": "fallback_font", "input": { "font": "Courier New" }, "expected_type": "text", "expected_value": "Liberation Mono" },
+    { "id": "font_custom", "op": "fallback_font", "input": { "font": "Inter" }, "expected_type": "text", "expected_value": "Inter" },
+
+    { "id": "hf_page", "op": "expand_hf", "input": { "template": "Page &P of &N", "page": 2, "total": 5, "file": "budget.xlsx", "sheet": "Q1", "date": "2026-12-24" }, "expected_type": "text", "expected_value": "Page 2 of 5" },
+    { "id": "hf_file_sheet", "op": "expand_hf", "input": { "template": "&F - &A (&D)", "page": 1, "total": 1, "file": "budget.xlsx", "sheet": "Q1", "date": "2026-12-24" }, "expected_type": "text", "expected_value": "budget.xlsx - Q1 (2026-12-24)" },
+    { "id": "hf_amp_esc", "op": "expand_hf", "input": { "template": "R&&D", "page": 1, "total": 1, "file": "a.xlsx", "sheet": "S1", "date": "2026-12-24" }, "expected_type": "text", "expected_value": "R&D" },
+
+    { "id": "prot_unlocked", "op": "can_edit_cell", "input": { "sheet_protected": 1, "cell_locked": 0 }, "expected_type": "bool", "expected_value": true },
+    { "id": "prot_locked", "op": "can_edit_cell", "input": { "sheet_protected": 1, "cell_locked": 1 }, "expected_type": "bool", "expected_value": false },
+    { "id": "prot_off", "op": "can_edit_cell", "input": { "sheet_protected": 0, "cell_locked": 1 }, "expected_type": "bool", "expected_value": true },
+
+    { "id": "pages_basic", "op": "page_count", "input": { "rows": 100, "cols": 10, "rpp": 40, "cpp": 5 }, "expected_type": "number", "expected_value": 6.0 }
+  ]
+}
