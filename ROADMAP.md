@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 7/14 — Next: `gap: xlsx-agile-encryption-deflate` (DEFLATE method 8 + `sharedStrings.xml`) then `formatting-print-review`**
+Progress: **Completed: 7/14 — Next: `formatting-print-review`**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -12,8 +12,8 @@ Progress: **Completed: 7/14 — Next: `gap: xlsx-agile-encryption-deflate` (DEFL
 - [x] `functions-core` — Core 10-category registry (~130 built-in functions, zero stubs) (`3/3 conformance tests`, `69/69 oracle vectors`, `0 mismatches`)
 - [ ] gap: `functions-core-extended-478` — Remaining catalog to reach 478+ parity floor (Bessel, PCRE2 regex, `GROUPBY`/`PIVOTBY`, `LET`/`LAMBDA`, `FILTERXML`/`WEBSERVICE`/`IMPORT*`, full distributions & bond/coupon financial suite, Database `D*` functions)
 - [x] `i18n-locales` — Multi-language UI, bidirectional localized formulas, RTL mirroring, CJK/IME, CLDR separators (`2/2 conformance tests`, `46/46 oracle vectors`, `0 mismatches`)
-- [x] `xlsx-io` — Lossless ECMA-376 `.xlsx`/`.xltx` stored ZIP/XML round-trip, `xl/metadata.xml` (`cm`), security guards (path traversal, XXE, zip-bomb, CRC-32) (`3/3 conformance tests`, `42/42 oracle vectors`, `0 mismatches`)
-- [ ] gap: `xlsx-agile-encryption-deflate` — Streaming DEFLATE method 8 compression/decompression, `sharedStrings.xml`, ECMA-376 Agile Encryption (AES-256 / SHA-512), XML Maps (`xmlMaps.xml`)
+- [x] `xlsx-io` — Lossless ECMA-376 `.xlsx`/`.xltx` ZIP (method 0 & method 8 DEFLATE read) + `xl/sharedStrings.xml` + `xl/metadata.xml` (`cm`), security guards (`6/6 conformance tests`, `42/42 oracle vectors`, `0 mismatches`)
+- [ ] gap: `xlsx-agile-encryption-xmlmaps` — ECMA-376 Agile Encryption (AES-256 / SHA-512), DEFLATE compress on write, XML Maps (`xmlMaps.xml`)
 - [x] `legacy-formats` — CSV/TSV/Fixed-Width (encoding/delimiter sniff, RFC-4180, type inference), SpreadsheetML 2003 XML, BIFF8 RK/record framing, XLSB VLQ ID/len, ODS cell value typing (`2/2 conformance tests`, `45/45 oracle vectors`, `0 mismatches`)
 - [ ] `formatting-print-review` — Number format engine, styles, print/PDF/A, metric-compatible fallback fonts, comments, protection
 - [ ] `settings-engine` — App & workbook options (calc mode, iterative, A1/R1C1, 1900/1904, recovery, themes, keybinds)

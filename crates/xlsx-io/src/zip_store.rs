@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::inflate::inflate_raw;
 use crate::security::{check_zip_bomb, validate_zip_path, PackageError, ZipLimits};
 
 const LOCAL_FILE_SIG: u32 = 0x0403_4B50;
@@ -136,7 +137,7 @@ pub fn read_zip_store(bytes: &[u8], limits: &ZipLimits) -> Result<BTreeMap<Strin
 
         validate_zip_path(&name)?;
         check_zip_bomb(comp_size, uncomp_size, idx, total_uncompressed, limits)?;
-        if method != 0 {
+        if method != 0 && method != 8 {
             return Err(PackageError::UnsupportedCompression(method));
         }
 
@@ -147,18 +148,28 @@ pub fn read_zip_store(bytes: &[u8], limits: &ZipLimits) -> Result<BTreeMap<Strin
         let l_extra_len = read_u16(bytes, local_offset + 28)? as usize;
         let data_start = local_offset + 30 + l_name_len + l_extra_len;
         let data_end = data_start
-            .checked_add(uncomp_size as usize)
+            .checked_add(comp_size as usize)
             .ok_or_else(|| PackageError::CorruptZip("data overflow".to_owned()))?;
-        let data = bytes
+        let raw_slice = bytes
             .get(data_start..data_end)
             .ok_or_else(|| PackageError::CorruptZip("truncated entry data".to_owned()))?;
 
-        if crc32(data) != expected_crc {
+        let data: Vec<u8> = if method == 0 {
+            raw_slice.to_vec()
+        } else {
+            let max_out = limits
+                .max_entry_uncompressed_bytes
+                .min(limits.max_total_uncompressed_bytes.saturating_sub(total_uncompressed))
+                as usize;
+            inflate_raw(raw_slice, max_out)?
+        };
+
+        if crc32(&data) != expected_crc {
             return Err(PackageError::CorruptZip(format!("CRC-32 mismatch for {name}")));
         }
 
-        total_uncompressed = total_uncompressed.saturating_add(uncomp_size);
-        out.insert(name, data.to_vec());
+        total_uncompressed = total_uncompressed.saturating_add(data.len() as u64);
+        out.insert(name, data);
         pos = name_end + extra_len + comment_len;
     }
 

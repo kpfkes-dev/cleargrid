@@ -43,7 +43,7 @@ Real benchmark charts will be generated and embedded here once Phase 1 `parity-h
 | 3 | `calc-graph` | Complete (`41/41` oracle vectors, `0` mismatches) |
 | 4 | `functions-core` | Core Complete (`69/69` oracle vectors, `0` mismatches; extended catalog tracked as gap) |
 | 5 | `i18n-locales` | Complete (`46/46` oracle vectors, `0` mismatches) |
-| 6 | `xlsx-io` | Complete (`42/42` oracle vectors, `0` mismatches; DEFLATE/Agile Encryption tracked as gap) |
+| 6 | `xlsx-io` | Complete (`42/42` oracle vectors, `0` mismatches; DEFLATE method 8 + `sharedStrings.xml` done; Agile Encryption/XML Maps tracked as gap) |
 | 7 | `legacy-formats` | Complete (`45/45` oracle vectors, `0` mismatches) |
 | 8 | `formatting-print-review` | Pending |
 | 9 | `settings-engine` | Pending |
