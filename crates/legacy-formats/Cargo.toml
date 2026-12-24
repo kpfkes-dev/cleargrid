@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "legacy-formats"
 version.workspace = true
 edition.workspace = true

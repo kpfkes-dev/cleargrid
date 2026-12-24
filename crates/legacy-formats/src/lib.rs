@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `legacy-formats`: CSV/TSV/Fixed-Width, SpreadsheetML 2003, BIFF8, XLSB, ODS primitives.
 
