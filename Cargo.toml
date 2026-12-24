@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/engine-core",
+    "crates/formula-parser",
+    "crates/calc-graph",
+    "crates/functions-core",
+    "crates/i18n-locales",
+    "crates/xlsx-io",
+    "crates/legacy-formats",
+    "crates/formatting-print-review",
+    "crates/settings-engine",
+    "crates/analytics-solver",
+    "crates/auditing-views",
+    "crates/ui-grid",
+    "crates/tables-charts",
+    "crates/agent-bridge",
+    "crates/cleargrid-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = 3
+strip = true
+panic = "abort"

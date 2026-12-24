@@ -1,0 +1,11 @@
+/target
+*.log
+.env*
+.DS_Store
+Thumbs.db
+tmp/
+*.tmp
+__pycache__/
+*.pyc
+spec/diffs/*.tmp
+tests/fixtures/generated/

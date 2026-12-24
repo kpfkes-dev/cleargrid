@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 56" width="280" height="56" role="img" aria-label="ClearGrid">
+  <rect x="4" y="8" width="40" height="40" rx="8" fill="#18181b"/>
+  <path d="M14 20h20M14 28h20M14 36h20M22 16v24M30 16v24" stroke="#f4f4f5" stroke-width="2" stroke-linecap="round"/>
+  <text x="58" y="37" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="28" font-weight="600" letter-spacing="-0.02em" fill="#18181b">ClearGrid</text>
+</svg>
