@@ -2,6 +2,10 @@
 
 use std::io::{self, Read};
 
+use analytics_solver::{
+    descriptive_stats, exponential_smoothing, goal_seek, histogram, linear_regression,
+    moving_average, pearson_correlation, solve_lp_simplex, variance_ratio,
+};
 use calc_graph::eval_standalone_formula;
 use engine_core::{
     col_index_to_label, col_label_to_index, format_sheet_name, parse_a1_ref, parse_error_code,
@@ -367,6 +371,136 @@ fn main() {
             let m = extract_json_string(trimmed, "mode").unwrap_or_default();
             json_text(CalcMode::from_xml(&m).as_xml())
         }
+        "goal_seek" => {
+            let fn_name = extract_json_string(trimmed, "fn").unwrap_or_default();
+            let target = parse_f64_field(trimmed, "target", 0.0);
+            let x0 = parse_f64_field(trimmed, "x0", 0.0);
+            let res = match fn_name.as_str() {
+                "x2_minus_2" => goal_seek(|x| x * x - 2.0, target, x0, 1e-9, 100),
+                "x3_minus_8" => goal_seek(|x| x * x * x - 8.0, target, x0, 1e-9, 100),
+                "3x_plus_5" => goal_seek(|x| 3.0 * x + 5.0, target, x0, 1e-9, 100),
+                "2x" => goal_seek(|x| 2.0 * x, target, x0, 1e-9, 100),
+                "x2_plus_1" => goal_seek(|x| x * x + 1.0, target, x0, 1e-9, 100),
+                "const_5" => goal_seek(|_| 5.0, target, x0, 1e-9, 100),
+                _ => Err(analytics_solver::SolverError::InvalidInput),
+            };
+            match res {
+                Ok(v) => json_number(v),
+                Err(e) => json_error(e.as_str()),
+            }
+        }
+        "lp_max_obj" | "lp_max_x0" | "lp_max_x1" => {
+            let case = extract_json_string(trimmed, "case").unwrap_or_default();
+            let sol = match case.as_str() {
+                "c3_2" => solve_lp_simplex(
+                    &[3.0, 2.0],
+                    &[vec![1.0, 1.0], vec![1.0, 0.0], vec![0.0, 1.0]],
+                    &[4.0, 2.0, 3.0],
+                ),
+                "c5_4" => solve_lp_simplex(
+                    &[5.0, 4.0],
+                    &[vec![6.0, 4.0], vec![1.0, 2.0]],
+                    &[24.0, 6.0],
+                ),
+                "box1" => solve_lp_simplex(
+                    &[1.0, 1.0],
+                    &[vec![1.0, 0.0], vec![0.0, 1.0]],
+                    &[1.0, 1.0],
+                ),
+                "min_neg" => solve_lp_simplex(&[-2.0, -3.0], &[vec![1.0, 1.0]], &[4.0]),
+                "unbounded" => solve_lp_simplex(&[1.0], &[], &[]),
+                "infeasible" => solve_lp_simplex(&[1.0], &[vec![0.0]], &[-1.0]),
+                _ => Err(analytics_solver::SolverError::InvalidInput),
+            };
+            match sol {
+                Ok(s) if op == "lp_max_obj" => json_number(s.objective),
+                Ok(s) if op == "lp_max_x0" => json_number(s.x.first().copied().unwrap_or(0.0)),
+                Ok(s) => json_number(s.x.get(1).copied().unwrap_or(0.0)),
+                Err(e) => json_error(e.as_str()),
+            }
+        }
+        "desc_stat" => {
+            let metric = extract_json_string(trimmed, "metric").unwrap_or_default();
+            let data = parse_f64_csv(trimmed, "data");
+            match descriptive_stats(&data) {
+                Ok(ds) => match metric.as_str() {
+                    "count" => json_number(ds.count as f64),
+                    "sum" => json_number(ds.sum),
+                    "mean" => json_number(ds.mean),
+                    "median" => json_number(ds.median),
+                    "min" => json_number(ds.min),
+                    "max" => json_number(ds.max),
+                    "range" => json_number(ds.range),
+                    "var" => match ds.sample_variance {
+                        Some(v) => json_number(v),
+                        None => json_error("#DIV/0!"),
+                    },
+                    "std" => match ds.sample_std_dev {
+                        Some(v) => json_number(v),
+                        None => json_error("#DIV/0!"),
+                    },
+                    _ => json_error("#VALUE!"),
+                },
+                Err(e) => json_error(e.as_str()),
+            }
+        }
+        "pearson" => {
+            let x = parse_f64_csv(trimmed, "x");
+            let y = parse_f64_csv(trimmed, "y");
+            match pearson_correlation(&x, &y) {
+                Ok(v) => json_number(v),
+                Err(e) => json_error(e.as_str()),
+            }
+        }
+        "ols" => {
+            let metric = extract_json_string(trimmed, "metric").unwrap_or_default();
+            let x = parse_f64_csv(trimmed, "x");
+            let y = parse_f64_csv(trimmed, "y");
+            match linear_regression(&x, &y) {
+                Ok(r) => match metric.as_str() {
+                    "slope" => json_number(r.slope),
+                    "intercept" => json_number(r.intercept),
+                    "r2" => json_number(r.r_squared),
+                    _ => json_error("#VALUE!"),
+                },
+                Err(e) => json_error(e.as_str()),
+            }
+        }
+        "histogram" => {
+            let data = parse_f64_csv(trimmed, "data");
+            let bins = parse_f64_csv(trimmed, "bins");
+            match histogram(&data, &bins) {
+                Ok(counts) => {
+                    let s = counts.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
+                    json_text(&s)
+                }
+                Err(e) => json_error(e.as_str()),
+            }
+        }
+        "moving_avg" => {
+            let data = parse_f64_csv(trimmed, "data");
+            let period = parse_f64_field(trimmed, "period", 1.0) as usize;
+            match moving_average(&data, period) {
+                Ok(vals) => json_text(&format_f64_csv(&vals)),
+                Err(e) => json_error(e.as_str()),
+            }
+        }
+        "exp_smooth" => {
+            let data = parse_f64_csv(trimmed, "data");
+            let alpha = parse_f64_field(trimmed, "alpha", 0.5);
+            match exponential_smoothing(&data, alpha) {
+                Ok(vals) => json_text(&format_f64_csv(&vals)),
+                Err(e) => json_error(e.as_str()),
+            }
+        }
+        "variance_ratio" => {
+            let x = parse_f64_csv(trimmed, "x");
+            let y = parse_f64_csv(trimmed, "y");
+            match variance_ratio(&x, &y) {
+                Ok(v) => json_number(v),
+                Err(e) => json_error(e.as_str()),
+            }
+        }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };
     println!("{out}");
@@ -479,6 +613,34 @@ fn extract_json_u32(json: &str, key: &str) -> Option<u32> {
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len());
     rest[..end].parse::<u32>().ok()
+}
+
+fn parse_f64_field(json: &str, key: &str, default: f64) -> f64 {
+    extract_json_string(json, key)
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(default)
+}
+
+fn parse_f64_csv(json: &str, key: &str) -> Vec<f64> {
+    extract_json_string(json, key)
+        .unwrap_or_default()
+        .split(',')
+        .filter(|s| !s.trim().is_empty())
+        .filter_map(|s| s.trim().parse::<f64>().ok())
+        .collect()
+}
+
+fn format_f64_csv(vals: &[f64]) -> String {
+    vals.iter()
+        .map(|v| {
+            if v.fract() == 0.0 && v.abs() < 1e15 {
+                format!("{}", *v as i64)
+            } else {
+                format!("{v}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 fn decode_hex(hex: &str) -> Vec<u8> {

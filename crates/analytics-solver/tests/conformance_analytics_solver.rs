@@ -37,7 +37,7 @@ fn goal_seek_and_what_if_tools() {
     let mut mgr = ScenarioManager::new();
     mgr.add(Scenario::new("Base", vec![("price".into(), 10.0), ("qty".into(), 5.0)]));
     mgr.add(Scenario::new("Bull", vec![("price".into(), 12.0), ("qty".into(), 8.0)]));
-    let summary = mgr.evaluate(|s| s.get("price").unwrap_or(0.0) * s.get("qty").unwrap_or(0.0));
+    let summary = mgr.evaluate(|s| s.get("price").unwrap_or(&0.0) * s.get("qty").unwrap_or(&0.0));
     assert_eq!(summary, vec![("Base".into(), 50.0), ("Bull".into(), 96.0)]);
 }
 
