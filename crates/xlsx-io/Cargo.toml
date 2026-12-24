@@ -6,6 +6,12 @@ license.workspace = true
 
 [dependencies]
 engine-core = { path = "../engine-core" }
+aes = "0.8"
+cbc = "0.1"
+cipher = "0.4"
+sha2 = "0.10"
+base64 = "0.22"
+cfb = "0.10"
 
 [lints]
 workspace = true
