@@ -20,6 +20,10 @@ use legacy_formats::{
     decode_rk, decode_xlsb_id, decode_xlsb_len, detect_delimiter, detect_encoding,
     infer_csv_value, parse_csv_line, parse_ods_value,
 };
+use settings_engine::{
+    clamp_autosave_secs, clamp_font_size, clamp_sheet_count, shortcut_for, CalcMode, KeyAction,
+    Platform,
+};
 use xlsx_io::{
     check_zip_bomb, content_type_for_ext, crc32, format_cell_xml, validate_xml_safety,
     validate_zip_path, xml_escape, xml_unescape, ZipLimits,
@@ -336,6 +340,32 @@ fn main() {
             let rpp = extract_json_u32(trimmed, "rpp").unwrap_or(1);
             let cpp = extract_json_u32(trimmed, "cpp").unwrap_or(1);
             json_number(f64::from(compute_page_count(rows, cols, rpp, cpp, &[], &[])))
+        }
+        "shortcut_for" => {
+            let act_s = extract_json_string(trimmed, "action").unwrap_or_default();
+            let os_s = extract_json_string(trimmed, "os").unwrap_or_default();
+            let plat = match os_s.as_str() {
+                "macos" => Platform::MacOs,
+                "linux" => Platform::Linux,
+                _ => Platform::Windows,
+            };
+            match KeyAction::parse(&act_s) {
+                Some(a) => json_text(&shortcut_for(a, plat)),
+                None => json_error("UNKNOWN_ACTION"),
+            }
+        }
+        "clamp_font_size" => {
+            json_number(f64::from(clamp_font_size(extract_json_u32(trimmed, "val").unwrap_or(0))))
+        }
+        "clamp_sheet_count" => {
+            json_number(f64::from(clamp_sheet_count(extract_json_u32(trimmed, "val").unwrap_or(0))))
+        }
+        "clamp_autosave" => {
+            json_number(f64::from(clamp_autosave_secs(extract_json_u32(trimmed, "val").unwrap_or(0))))
+        }
+        "calc_mode_xml" => {
+            let m = extract_json_string(trimmed, "mode").unwrap_or_default();
+            json_text(CalcMode::from_xml(&m).as_xml())
         }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };

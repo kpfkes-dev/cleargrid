@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `formatting-print-review`: number formats, fallback fonts, print layout, protection.
 

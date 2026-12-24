@@ -33,6 +33,7 @@ dependencies = [
  "functions-core",
  "i18n-locales",
  "legacy-formats",
+ "settings-engine",
  "xlsx-io",
 ]
 
@@ -78,6 +79,9 @@ dependencies = [
 [[package]]
 name = "settings-engine"
 version = "0.1.0"
+dependencies = [
+ "engine-core",
+]
 
 [[package]]
 name = "tables-charts"

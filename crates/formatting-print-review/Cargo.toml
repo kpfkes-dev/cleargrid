@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "formatting-print-review"
 version.workspace = true
 edition.workspace = true
