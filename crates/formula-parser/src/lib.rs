@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `formula-parser`: lexer, AST, precedence, `@`, array literals, structured refs.
 
