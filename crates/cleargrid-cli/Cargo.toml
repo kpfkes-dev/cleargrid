@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "cleargrid-cli"
 version.workspace = true
 edition.workspace = true
@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 engine-core = { path = "../engine-core" }
+formula-parser = { path = "../formula-parser" }
 
 [lints]
 workspace = true

@@ -23,6 +23,7 @@ name = "cleargrid-cli"
 version = "0.1.0"
 dependencies = [
  "engine-core",
+ "formula-parser",
 ]
 
 [[package]]
@@ -36,6 +37,9 @@ version = "0.1.0"
 [[package]]
 name = "formula-parser"
 version = "0.1.0"
+dependencies = [
+ "engine-core",
+]
 
 [[package]]
 name = "functions-core"
