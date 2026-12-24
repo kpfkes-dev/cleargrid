@@ -32,7 +32,7 @@ Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + ALL P
 - [x] `agent-bridge` — Built-in MCP server + JSON-RPC API (`read_only` default, undoable transactional edits) (`3/3 conformance tests`, `13/13 oracle vectors`, `0 mismatches`)
 
 ## Phase 2 — Beyond Parity (Locked until Phase 1 = 100%)
-- [ ] Agent Sandbox Branches & PR-style diff review (`Accept / Reject`)
+- [x] Agent Sandbox Branches & PR-style diff review (`Accept / Reject`) — `crates/agent-bridge/src/sandbox.rs` (`create_branch`, `branch_set_cell`, `branch_clear_cell`, `branch_get_cell`, `diff_branch` with formula/error/dependent/conflict tracking, atomic `accept_branch` as 1 Undo/Redo entry, `reject_branch`, `accept_branch_cells`/`accept_branch_range`, MCP JSON-RPC wired; `7/7` conformance tests, `13/13` oracle vectors, `0 mismatches`)
 - [ ] X-Ray Formula Debugger & recalc heatmap
 - [ ] Non-linear time-travel history (event-sourced `Command` log)
 - [ ] Native `SQL` sheet over million-row CSV / Parquet

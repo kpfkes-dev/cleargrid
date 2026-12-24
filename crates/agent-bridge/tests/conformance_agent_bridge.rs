@@ -46,7 +46,7 @@ fn mcp_jsonrpc_dispatch_and_payload_guard() {
     assert!(init.contains("2024-11-05"));
     let tools = session.handle_jsonrpc(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#);
     assert!(tools.contains("get_cell") && tools.contains("set_cell") && tools.contains("undo"));
-    assert_eq!(session.tools_list().len(), 7);
+    assert_eq!(session.tools_list().len(), 16);
 
     let denied = session.handle_jsonrpc(r#"{"jsonrpc":"2.0","id":3,"method":"set_cell","params":{"ref":"A1","value":"9"}}"#);
     assert!(denied.contains("-32001") && denied.contains("READ_ONLY_MODE"));

@@ -1,8 +1,14 @@
 #![forbid(unsafe_code)]
 
-//! ClearGrid `agent-bridge`: built-in MCP / JSON-RPC 2.0 server with `read_only` default and undoable transactional edits.
+//! ClearGrid `agent-bridge`: built-in MCP / JSON-RPC 2.0 server with `read_only` default,
+//! undoable transactional edits, and isolated Agent Sandbox Branches with PR-style diff review.
+
+mod sandbox;
 
 use std::collections::BTreeMap;
+
+pub use sandbox::{BranchDiff, CellDiff};
+use sandbox::SandboxBranch;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 pub const MAX_PAYLOAD_BYTES: usize = 1_048_576;
@@ -28,12 +34,18 @@ pub enum BridgeError {
     InvalidParams,
     MethodNotFound,
     ParseError,
+    BranchExists,
+    BranchNotFound,
+    Conflict,
 }
 
 impl BridgeError {
     pub fn code(&self) -> i32 {
         match self {
             Self::ReadOnlyMode => -32001,
+            Self::BranchExists => -32002,
+            Self::BranchNotFound => -32003,
+            Self::Conflict => -32009,
             Self::InvalidParams => -32602,
             Self::MethodNotFound => -32601,
             Self::ParseError => -32700,
@@ -43,6 +55,9 @@ impl BridgeError {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::ReadOnlyMode => "READ_ONLY_MODE",
+            Self::BranchExists => "BRANCH_EXISTS",
+            Self::BranchNotFound => "BRANCH_NOT_FOUND",
+            Self::Conflict => "CONFLICT",
             Self::InvalidParams => "INVALID_PARAMS",
             Self::MethodNotFound => "METHOD_NOT_FOUND",
             Self::ParseError => "PARSE_ERROR",
@@ -51,10 +66,10 @@ impl BridgeError {
 }
 
 #[derive(Debug, Clone)]
-struct EditDelta {
-    cell_ref: String,
-    before: Option<String>,
-    after: Option<String>,
+pub(crate) struct EditDelta {
+    pub(crate) cell_ref: String,
+    pub(crate) before: Option<String>,
+    pub(crate) after: Option<String>,
 }
 
 /// Transactional MCP/JSON-RPC session over spreadsheet cells.
@@ -62,9 +77,10 @@ struct EditDelta {
 #[derive(Debug, Clone)]
 pub struct BridgeSession {
     mode: PermissionMode,
-    cells: BTreeMap<String, String>,
-    undo_stack: Vec<EditDelta>,
-    redo_stack: Vec<EditDelta>,
+    pub(crate) cells: BTreeMap<String, String>,
+    pub(crate) branches: BTreeMap<String, SandboxBranch>,
+    pub(crate) undo_stack: Vec<Vec<EditDelta>>,
+    pub(crate) redo_stack: Vec<Vec<EditDelta>>,
 }
 
 impl Default for BridgeSession {
@@ -78,6 +94,7 @@ impl BridgeSession {
         Self {
             mode: PermissionMode::ReadOnly,
             cells: BTreeMap::new(),
+            branches: BTreeMap::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -100,6 +117,15 @@ impl BridgeSession {
             "clear_cell",
             "undo",
             "redo",
+            "create_branch",
+            "list_branches",
+            "branch_set_cell",
+            "branch_clear_cell",
+            "branch_get_cell",
+            "diff_branch",
+            "accept_branch",
+            "accept_branch_range",
+            "reject_branch",
         ]
     }
 
@@ -119,7 +145,7 @@ impl BridgeSession {
         }
     }
 
-    fn validate_ref(cell_ref: &str) -> Result<(), BridgeError> {
+    pub(crate) fn validate_ref(cell_ref: &str) -> Result<(), BridgeError> {
         if cell_ref.is_empty()
             || cell_ref.len() > 64
             || cell_ref.bytes().any(|b| b < 0x20 || b == 0x7F)
@@ -133,11 +159,11 @@ impl BridgeSession {
         self.require_write()?;
         Self::validate_ref(cell_ref)?;
         let before = self.cells.insert(cell_ref.to_owned(), value.to_owned());
-        self.undo_stack.push(EditDelta {
+        self.undo_stack.push(vec![EditDelta {
             cell_ref: cell_ref.to_owned(),
             before,
             after: Some(value.to_owned()),
-        });
+        }]);
         self.redo_stack.clear();
         Ok(())
     }
@@ -146,46 +172,50 @@ impl BridgeSession {
         self.require_write()?;
         Self::validate_ref(cell_ref)?;
         let before = self.cells.remove(cell_ref);
-        self.undo_stack.push(EditDelta {
+        self.undo_stack.push(vec![EditDelta {
             cell_ref: cell_ref.to_owned(),
             before,
             after: None,
-        });
+        }]);
         self.redo_stack.clear();
         Ok(())
     }
 
     pub fn undo(&mut self) -> Result<bool, BridgeError> {
         self.require_write()?;
-        let Some(delta) = self.undo_stack.pop() else {
+        let Some(batch) = self.undo_stack.pop() else {
             return Ok(false);
         };
-        match &delta.before {
-            Some(v) => {
-                self.cells.insert(delta.cell_ref.clone(), v.clone());
-            }
-            None => {
-                self.cells.remove(&delta.cell_ref);
+        for delta in batch.iter().rev() {
+            match &delta.before {
+                Some(v) => {
+                    self.cells.insert(delta.cell_ref.clone(), v.clone());
+                }
+                None => {
+                    self.cells.remove(&delta.cell_ref);
+                }
             }
         }
-        self.redo_stack.push(delta);
+        self.redo_stack.push(batch);
         Ok(true)
     }
 
     pub fn redo(&mut self) -> Result<bool, BridgeError> {
         self.require_write()?;
-        let Some(delta) = self.redo_stack.pop() else {
+        let Some(batch) = self.redo_stack.pop() else {
             return Ok(false);
         };
-        match &delta.after {
-            Some(v) => {
-                self.cells.insert(delta.cell_ref.clone(), v.clone());
-            }
-            None => {
-                self.cells.remove(&delta.cell_ref);
+        for delta in &batch {
+            match &delta.after {
+                Some(v) => {
+                    self.cells.insert(delta.cell_ref.clone(), v.clone());
+                }
+                None => {
+                    self.cells.remove(&delta.cell_ref);
+                }
             }
         }
-        self.undo_stack.push(delta);
+        self.undo_stack.push(batch);
         Ok(true)
     }
 
@@ -254,6 +284,76 @@ impl BridgeSession {
                 Ok(changed) => format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{changed}}}"),
                 Err(e) => jsonrpc_err(id, &e),
             },
+            "create_branch" => {
+                let name = extract_str(trimmed, "name").unwrap_or_default();
+                match self.create_branch(&name) {
+                    Ok(()) => jsonrpc_ok_str(id, "OK"),
+                    Err(e) => jsonrpc_err(id, &e),
+                }
+            }
+            "list_branches" => {
+                let list = self
+                    .list_branches()
+                    .into_iter()
+                    .map(|b| format!("\"{b}\""))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":[{list}]}}")
+            }
+            "branch_set_cell" => {
+                let br = extract_str(trimmed, "branch").unwrap_or_default();
+                let r = extract_str(trimmed, "ref").unwrap_or_default();
+                let v = extract_str(trimmed, "value").unwrap_or_default();
+                match self.branch_set_cell(&br, &r, &v) {
+                    Ok(()) => jsonrpc_ok_str(id, "OK"),
+                    Err(e) => jsonrpc_err(id, &e),
+                }
+            }
+            "branch_clear_cell" => {
+                let br = extract_str(trimmed, "branch").unwrap_or_default();
+                let r = extract_str(trimmed, "ref").unwrap_or_default();
+                match self.branch_clear_cell(&br, &r) {
+                    Ok(()) => jsonrpc_ok_str(id, "OK"),
+                    Err(e) => jsonrpc_err(id, &e),
+                }
+            }
+            "branch_get_cell" => {
+                let br = extract_str(trimmed, "branch").unwrap_or_default();
+                let r = extract_str(trimmed, "ref").unwrap_or_default();
+                match self.branch_get_cell(&br, &r) {
+                    Ok(val) => jsonrpc_ok_str(id, val),
+                    Err(e) => jsonrpc_err(id, &e),
+                }
+            }
+            "diff_branch" => {
+                let br = extract_str(trimmed, "branch").unwrap_or_default();
+                match self.diff_branch(&br) {
+                    Ok(diff) => format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{}}}", diff.to_json()),
+                    Err(e) => jsonrpc_err(id, &e),
+                }
+            }
+            "accept_branch" => {
+                let br = extract_str(trimmed, "branch").unwrap_or_default();
+                match self.accept_branch(&br) {
+                    Ok(n) => format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{n}}}"),
+                    Err(e) => jsonrpc_err(id, &e),
+                }
+            }
+            "accept_branch_range" => {
+                let br = extract_str(trimmed, "branch").unwrap_or_default();
+                let range = extract_str(trimmed, "range").unwrap_or_default();
+                match self.accept_branch_range(&br, &range) {
+                    Ok(n) => format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{n}}}"),
+                    Err(e) => jsonrpc_err(id, &e),
+                }
+            }
+            "reject_branch" => {
+                let br = extract_str(trimmed, "branch").unwrap_or_default();
+                match self.reject_branch(&br) {
+                    Ok(()) => jsonrpc_ok_str(id, "OK"),
+                    Err(e) => jsonrpc_err(id, &e),
+                }
+            }
             _ => jsonrpc_err(id, &BridgeError::MethodNotFound),
         }
     }
