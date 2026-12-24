@@ -1,0 +1,147 @@
+#![forbid(unsafe_code)]
+
+use calc_graph::{CalcConfig, CalcEngine, CellKey};
+use engine_core::{CellCoord, CellError, CellValue, MAX_COLS};
+
+fn key(sheet: usize, row: u32, col: u32) -> CellKey {
+    CellKey::new(sheet, CellCoord::new(row, col).unwrap())
+}
+
+#[test]
+fn diamond_evaluates_each_node_once() {
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    eng.add_sheet("Sheet1").unwrap();
+    let a1 = key(0, 1, 1);
+    let b1 = key(0, 1, 2);
+    let c1 = key(0, 1, 3);
+    let d1 = key(0, 1, 4);
+
+    eng.set_value(a1, CellValue::number(10.0));
+    eng.set_formula(b1, "=A1+1").unwrap();
+    eng.set_formula(c1, "=A1*2").unwrap();
+    eng.set_formula(d1, "=B1+C1").unwrap();
+
+    let report = eng.recalculate();
+    assert!(report.cycles.is_empty());
+    assert_eq!(eng.get_value(d1), CellValue::Number(31.0));
+
+    eng.reset_eval_counts();
+    eng.set_value(a1, CellValue::number(5.0));
+    let report = eng.recalculate();
+    assert!(report.cycles.is_empty());
+    assert_eq!(eng.get_value(d1), CellValue::Number(16.0));
+    assert_eq!(eng.eval_count(b1), 1);
+    assert_eq!(eng.eval_count(c1), 1);
+    assert_eq!(eng.eval_count(d1), 1);
+}
+
+#[test]
+fn deep_chain_2000_no_stack_overflow() {
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    eng.add_sheet("Sheet1").unwrap();
+    eng.set_value(key(0, 1, 1), CellValue::number(1.0));
+    for r in 2..=2000u32 {
+        eng.set_formula(key(0, r, 1), format!("=A{}+1", r - 1))
+            .unwrap();
+    }
+    let report = eng.recalculate();
+    assert!(report.cycles.is_empty());
+    assert_eq!(eng.get_value(key(0, 2000, 1)), CellValue::Number(2000.0));
+}
+
+#[test]
+fn dynamic_ref_rewiring() {
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    eng.add_sheet("Sheet1").unwrap();
+    let a1 = key(0, 1, 1);
+    let b1 = key(0, 1, 2);
+    let c1 = key(0, 1, 3);
+    eng.set_value(a1, CellValue::number(10.0));
+    eng.set_value(b1, CellValue::number(99.0));
+    eng.set_formula(c1, "=A1").unwrap();
+    eng.recalculate();
+    assert_eq!(eng.get_value(c1), CellValue::Number(10.0));
+    assert!(eng.dependents(a1).contains(&c1));
+
+    eng.set_formula(c1, "=B1").unwrap();
+    eng.recalculate();
+    assert_eq!(eng.get_value(c1), CellValue::Number(99.0));
+    assert!(!eng.dependents(a1).contains(&c1));
+    assert!(eng.dependents(b1).contains(&c1));
+}
+
+#[test]
+fn cycle_detection_and_iterative_mode() {
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    eng.add_sheet("Sheet1").unwrap();
+    let a1 = key(0, 1, 1);
+    let b1 = key(0, 1, 2);
+    eng.set_formula(a1, "=B1+1").unwrap();
+    eng.set_formula(b1, "=A1+1").unwrap();
+
+    let report = eng.recalculate();
+    assert_eq!(report.cycles.len(), 2);
+
+    let mut iter_eng = CalcEngine::new(CalcConfig {
+        iterative: true,
+        max_iter: 100,
+        max_change: 1e-6,
+    });
+    iter_eng.add_sheet("Sheet1").unwrap();
+    let x = key(0, 1, 1);
+    iter_eng.set_formula(x, "=(A1+4)/2").unwrap();
+    let r = iter_eng.recalculate();
+    assert!(r.cycles.is_empty());
+    match iter_eng.get_value(x) {
+        CellValue::Number(v) => assert!((v - 4.0).abs() < 1e-4, "expected ~4.0, got {v}"),
+        other => panic!("expected number, got {other:?}"),
+    }
+}
+
+#[test]
+fn volatility_tracking() {
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    eng.add_sheet("Sheet1").unwrap();
+    let a1 = key(0, 1, 1);
+    let b1 = key(0, 1, 2);
+    let c1 = key(0, 1, 3);
+    eng.set_formula(a1, "=RAND()").unwrap();
+    eng.set_formula(b1, "=A1").unwrap();
+    eng.set_value(c1, CellValue::number(7.0));
+    assert!(eng.is_volatile(a1));
+    assert!(!eng.is_volatile(c1));
+    eng.recalculate();
+    eng.reset_eval_counts();
+    eng.recalculate_volatile();
+    assert_eq!(eng.eval_count(a1), 1);
+    assert_eq!(eng.eval_count(b1), 1);
+    assert_eq!(eng.eval_count(c1), 0);
+}
+
+#[test]
+fn dynamic_array_spill_conflict_and_unblock() {
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    eng.add_sheet("Sheet1").unwrap();
+    let a1 = key(0, 1, 1);
+    let b1 = key(0, 1, 2);
+    let a2 = key(0, 2, 1);
+    let b2 = key(0, 2, 2);
+    eng.set_value(b1, CellValue::number(999.0));
+    eng.set_formula(a1, "={1,2;3,4}").unwrap();
+    eng.recalculate();
+    assert_eq!(eng.get_value(a1), CellValue::Error(CellError::Spill));
+    assert_eq!(eng.get_value(b1), CellValue::Number(999.0));
+
+    eng.set_value(b1, CellValue::Empty);
+    eng.recalculate();
+    assert_eq!(eng.get_value(a1), CellValue::Number(1.0));
+    assert_eq!(eng.get_value(b1), CellValue::Number(2.0));
+    assert_eq!(eng.get_value(a2), CellValue::Number(3.0));
+    assert_eq!(eng.get_value(b2), CellValue::Number(4.0));
+
+    // Bounds overflow emits #SPILL!
+    let edge = key(0, 1, MAX_COLS);
+    eng.set_formula(edge, "={1,2}").unwrap();
+    eng.recalculate();
+    assert_eq!(eng.get_value(edge), CellValue::Error(CellError::Spill));
+}
