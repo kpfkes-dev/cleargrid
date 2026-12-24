@@ -1,0 +1,56 @@
+use engine_core::{CellCoord, CellError, CellValue, DateSystem, NamedRange};
+use xlsx_io::{
+    diff_cgrid, export_cgrid, import_cgrid, CgridDiffLine, CgridError, PackageKind, SheetModel,
+    WorkbookPackage,
+};
+
+fn sample_pkg() -> WorkbookPackage {
+    let mut pkg = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+    pkg.defined_names.push(NamedRange::workbook("TaxRate", "=0.2"));
+    let mut sh = SheetModel::new("Sheet1");
+    sh.merges.push("C1:D1".to_owned());
+    sh.hidden_rows.push(5);
+    sh.set_cell(CellCoord::new(1, 2).unwrap(), CellValue::Number(20.0), Some("=A1*2".to_owned()));
+    sh.set_cell(CellCoord::new(2, 1).unwrap(), CellValue::Text("hello\nworld\\ok".to_owned()), None);
+    sh.set_cell(CellCoord::new(1, 1).unwrap(), CellValue::Number(10.0), None);
+    sh.set_cell(CellCoord::new(3, 1).unwrap(), CellValue::Bool(true), None);
+    sh.set_cell(CellCoord::new(4, 1).unwrap(), CellValue::Error(CellError::Div0), None);
+    pkg.sheets.push(sh);
+    pkg
+}
+
+#[test]
+fn cgrid_canonical_round_trip_and_git_diff() {
+    let pkg = sample_pkg();
+    let text1 = export_cgrid(&pkg);
+    assert!(text1.starts_with("# ClearGrid .cgrid v1\n"));
+    assert!(text1.contains("name workbook TaxRate =0.2\n"));
+    assert!(text1.contains("A1 n 10\nB1 f A1*2\nB1 v n 20\nA2 s hello\\nworld\\\\ok\n"));
+    assert!(!text1.contains('\r')); // strictly LF
+
+    let restored = import_cgrid(&text1).unwrap();
+    assert_eq!(restored, pkg);
+    assert_eq!(export_cgrid(&restored), text1); // byte-identical determinism
+
+    // Single cell edit produces minimal 2-line diff (Removed + Added).
+    let mut pkg2 = restored;
+    pkg2.sheets[0].set_cell(CellCoord::new(1, 1).unwrap(), CellValue::Number(42.0), None);
+    let text2 = export_cgrid(&pkg2);
+    let diff = diff_cgrid(&text1, &text2);
+    assert_eq!(
+        diff,
+        vec![
+            CgridDiffLine::Removed("A1 n 10".to_owned()),
+            CgridDiffLine::Added("A1 n 42".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn cgrid_rejects_bad_header_and_corrupt_lines() {
+    assert_eq!(import_cgrid("not cgrid"), Err(CgridError::BadHeader));
+    assert!(matches!(
+        import_cgrid("# ClearGrid .cgrid v1\n[sheet:S]\nBADREF n 1\n"),
+        Err(CgridError::InvalidLine { .. })
+    ));
+}

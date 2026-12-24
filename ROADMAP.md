@@ -37,7 +37,7 @@ Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + ALL P
 - [x] Non-linear time-travel history (event-sourced `Command` log) — `crates/engine-core/src/history.rs` (`CommandHistory` DAG, non-destructive branching on edit after undo, LCA `checkout`, named snapshots, `blame_cell`, `export_log_json`; `2/2` conformance tests)
 - [x] Native `SQL` sheet over million-row CSV / Parquet — `crates/legacy-formats/src/sql_sheet.rs` (streaming `SqlTable::from_csv_file`, `execute_sql`: `SELECT`/`WHERE`/`AND`/`OR`/`LIKE`/`GROUP BY`/`ORDER BY`/`LIMIT`/`OFFSET`, `COUNT`/`SUM`/`AVG`/`MIN`/`MAX`, `PAR1` Parquet magic detection failing cleanly with `ParquetRequiresPlugin`; `2/2` conformance tests)
 - [x] Instant Workbook Risk X-Ray (1-second audit on open) — `crates/auditing-views/src/risk_xray.rs` (`audit_workbook_risk`, scored `RiskReport` with errors, iterative DFS circular refs, volatile functions, external/network links, hardcoded constants, hidden sheets, JSON output; `2/2` conformance tests)
-- [ ] Git-diffable `.cgrid` format
+- [x] Git-diffable `.cgrid` format — `crates/xlsx-io/src/cgrid.rs` (canonical sorted LF-only `.cgrid` v1 format, `export_cgrid`/`import_cgrid` byte-identical round-trip, `diff_cgrid`; `2/2` conformance tests)
 - [ ] Sandboxed WASM / local Python custom functions
 
 ## Phase 3 — Separate Engines (Post-Phase 1)
