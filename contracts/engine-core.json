@@ -1,0 +1,63 @@
+{
+  "module": "engine-core",
+  "version": "1.0",
+  "vectors": [
+    { "id": "col_1", "op": "col_index_to_label", "input": { "col": 1 }, "expected_type": "text", "expected_value": "A" },
+    { "id": "col_26", "op": "col_index_to_label", "input": { "col": 26 }, "expected_type": "text", "expected_value": "Z" },
+    { "id": "col_27", "op": "col_index_to_label", "input": { "col": 27 }, "expected_type": "text", "expected_value": "AA" },
+    { "id": "col_52", "op": "col_index_to_label", "input": { "col": 52 }, "expected_type": "text", "expected_value": "AZ" },
+    { "id": "col_53", "op": "col_index_to_label", "input": { "col": 53 }, "expected_type": "text", "expected_value": "BA" },
+    { "id": "col_702", "op": "col_index_to_label", "input": { "col": 702 }, "expected_type": "text", "expected_value": "ZZ" },
+    { "id": "col_703", "op": "col_index_to_label", "input": { "col": 703 }, "expected_type": "text", "expected_value": "AAA" },
+    { "id": "col_16384", "op": "col_index_to_label", "input": { "col": 16384 }, "expected_type": "text", "expected_value": "XFD" },
+    { "id": "col_0_err", "op": "col_index_to_label", "input": { "col": 0 }, "expected_type": "error", "expected_value": "#REF!" },
+    { "id": "col_16385_err", "op": "col_index_to_label", "input": { "col": 16385 }, "expected_type": "error", "expected_value": "#REF!" },
+
+    { "id": "lbl_a", "op": "col_label_to_index", "input": { "label": "A" }, "expected_type": "number", "expected_value": 1 },
+    { "id": "lbl_a_lower", "op": "col_label_to_index", "input": { "label": "a" }, "expected_type": "number", "expected_value": 1 },
+    { "id": "lbl_xfd_mixed", "op": "col_label_to_index", "input": { "label": "xFd" }, "expected_type": "number", "expected_value": 16384 },
+    { "id": "lbl_xfe_err", "op": "col_label_to_index", "input": { "label": "XFE" }, "expected_type": "error", "expected_value": "#REF!" },
+    { "id": "lbl_empty_err", "op": "col_label_to_index", "input": { "label": "" }, "expected_type": "error", "expected_value": "#REF!" },
+
+    { "id": "a1_rel", "op": "parse_a1", "input": { "ref": "A1" }, "expected_type": "text", "expected_value": "A1" },
+    { "id": "a1_abs", "op": "parse_a1", "input": { "ref": "$C$42" }, "expected_type": "text", "expected_value": "$C$42" },
+    { "id": "a1_mixed_col", "op": "parse_a1", "input": { "ref": "$B7" }, "expected_type": "text", "expected_value": "$B7" },
+    { "id": "a1_mixed_row", "op": "parse_a1", "input": { "ref": "b$7" }, "expected_type": "text", "expected_value": "B$7" },
+    { "id": "a1_max", "op": "parse_a1", "input": { "ref": "xfd1048576" }, "expected_type": "text", "expected_value": "XFD1048576" },
+    { "id": "a1_row_0_err", "op": "parse_a1", "input": { "ref": "A0" }, "expected_type": "error", "expected_value": "#REF!" },
+    { "id": "a1_row_lead0_err", "op": "parse_a1", "input": { "ref": "A01" }, "expected_type": "error", "expected_value": "#REF!" },
+    { "id": "a1_row_over_err", "op": "parse_a1", "input": { "ref": "A1048577" }, "expected_type": "error", "expected_value": "#REF!" },
+    { "id": "a1_col_over_err", "op": "parse_a1", "input": { "ref": "XFE1" }, "expected_type": "error", "expected_value": "#REF!" },
+
+    { "id": "r1c1_abs", "op": "resolve_r1c1", "input": { "ref": "R5C3", "origin_row": 1, "origin_col": 1 }, "expected_type": "text", "expected_value": "C5" },
+    { "id": "r1c1_same", "op": "resolve_r1c1", "input": { "ref": "RC", "origin_row": 10, "origin_col": 4 }, "expected_type": "text", "expected_value": "D10" },
+    { "id": "r1c1_rel_pos", "op": "resolve_r1c1", "input": { "ref": "R[2]C[3]", "origin_row": 10, "origin_col": 4 }, "expected_type": "text", "expected_value": "G12" },
+    { "id": "r1c1_rel_neg", "op": "resolve_r1c1", "input": { "ref": "R[-1]C[-2]", "origin_row": 10, "origin_col": 4 }, "expected_type": "text", "expected_value": "B9" },
+    { "id": "r1c1_mixed", "op": "resolve_r1c1", "input": { "ref": "R1C[2]", "origin_row": 10, "origin_col": 4 }, "expected_type": "text", "expected_value": "F1" },
+    { "id": "r1c1_oob_row", "op": "resolve_r1c1", "input": { "ref": "R[-1]C", "origin_row": 1, "origin_col": 1 }, "expected_type": "error", "expected_value": "#REF!" },
+    { "id": "r1c1_oob_col", "op": "resolve_r1c1", "input": { "ref": "RC[-1]", "origin_row": 1, "origin_col": 1 }, "expected_type": "error", "expected_value": "#REF!" },
+
+    { "id": "sheet_quote_space", "op": "format_sheet_name", "input": { "name": "Sales Q1" }, "expected_type": "text", "expected_value": "'Sales Q1'" },
+    { "id": "sheet_quote_apos", "op": "format_sheet_name", "input": { "name": "Q1 '26" }, "expected_type": "text", "expected_value": "'Q1 ''26'" },
+    { "id": "sheet_quote_plain", "op": "format_sheet_name", "input": { "name": "Sheet1" }, "expected_type": "text", "expected_value": "Sheet1" },
+    { "id": "sheet_quote_cellref", "op": "format_sheet_name", "input": { "name": "A1" }, "expected_type": "text", "expected_value": "'A1'" },
+    { "id": "sheet_quote_digit", "op": "format_sheet_name", "input": { "name": "2026" }, "expected_type": "text", "expected_value": "'2026'" },
+    { "id": "sheet_quote_bool", "op": "format_sheet_name", "input": { "name": "TRUE" }, "expected_type": "text", "expected_value": "'TRUE'" },
+
+    { "id": "err_null", "op": "parse_error", "input": { "code": "#NULL!" }, "expected_type": "error", "expected_value": "#NULL!" },
+    { "id": "err_div0", "op": "parse_error", "input": { "code": "#div/0!" }, "expected_type": "error", "expected_value": "#DIV/0!" },
+    { "id": "err_value", "op": "parse_error", "input": { "code": "#VALUE!" }, "expected_type": "error", "expected_value": "#VALUE!" },
+    { "id": "err_ref", "op": "parse_error", "input": { "code": "#REF!" }, "expected_type": "error", "expected_value": "#REF!" },
+    { "id": "err_name", "op": "parse_error", "input": { "code": "#NAME?" }, "expected_type": "error", "expected_value": "#NAME?" },
+    { "id": "err_num", "op": "parse_error", "input": { "code": "#NUM!" }, "expected_type": "error", "expected_value": "#NUM!" },
+    { "id": "err_na", "op": "parse_error", "input": { "code": "#n/a" }, "expected_type": "error", "expected_value": "#N/A" },
+    { "id": "err_spill", "op": "parse_error", "input": { "code": "#SPILL!" }, "expected_type": "error", "expected_value": "#SPILL!" },
+    { "id": "err_calc", "op": "parse_error", "input": { "code": "#CALC!" }, "expected_type": "error", "expected_value": "#CALC!" },
+
+    { "id": "num_neg_zero", "op": "normalize_number", "input": { "bits": "neg_zero" }, "expected_type": "number", "expected_value": 0.0 },
+    { "id": "num_nan", "op": "normalize_number", "input": { "bits": "nan" }, "expected_type": "error", "expected_value": "#NUM!" },
+    { "id": "num_inf", "op": "normalize_number", "input": { "bits": "pos_inf" }, "expected_type": "error", "expected_value": "#NUM!" },
+    { "id": "num_ninf", "op": "normalize_number", "input": { "bits": "neg_inf" }, "expected_type": "error", "expected_value": "#NUM!" },
+    { "id": "num_subnormal", "op": "normalize_number", "input": { "bits": "subnormal" }, "expected_type": "number", "expected_value": 0.0 }
+  ]
+}

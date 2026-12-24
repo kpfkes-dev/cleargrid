@@ -1,3 +1,19 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
-//! ClearGrid `engine-core` crate (clean-room scaffold).
+//! ClearGrid `engine-core`: headless spreadsheet data model, addressing, and command log.
+
+pub mod address;
+pub mod error;
+pub mod value;
+pub mod workbook;
+
+pub use address::{
+    col_index_to_label, col_label_to_index, format_sheet_name, is_valid_sheet_name, parse_a1_ref,
+    resolve_r1c1_ref, unescape_sheet_name, A1Ref, CellCoord, RangeRef, SheetRangeRef, MAX_COLS,
+    MAX_ROWS,
+};
+pub use error::{parse_error_code, CellError};
+pub use value::{normalize_number, round_to_15_sig_digits, CellValue, InlineImageRef};
+pub use workbook::{
+    Command, DateSystem, NamedRange, Sheet, Workbook, TILE_COLS, TILE_ROWS,
+};
