@@ -21,6 +21,7 @@ members = [
     "crates/cleargrid-etl",
     "crates/cleargrid-olap",
     "crates/cleargrid-sync",
+    "crates/cleargrid-plugin-sdk",
 ]
 
 [workspace.package]

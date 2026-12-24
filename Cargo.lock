@@ -330,6 +330,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "cleargrid-etl"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+]
+
+[[package]]
+name = "cleargrid-olap"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+]
+
+[[package]]
+name = "cleargrid-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+]
+
+[[package]]
+name = "cleargrid-sync"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+]
+
+[[package]]
+name = "cleargrid-vba"
+version = "0.1.0"
+dependencies = [
+ "engine-core",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
