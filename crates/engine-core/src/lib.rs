@@ -4,6 +4,7 @@
 
 pub mod address;
 pub mod error;
+pub mod history;
 pub mod value;
 pub mod workbook;
 
@@ -13,6 +14,7 @@ pub use address::{
     MAX_ROWS,
 };
 pub use error::{parse_error_code, CellError};
+pub use history::{CommandHistory, HistoryNode, HistoryNodeId};
 pub use value::{normalize_number, round_to_15_sig_digits, CellValue, InlineImageRef};
 pub use workbook::{
     Command, DateSystem, NamedRange, Sheet, Workbook, TILE_COLS, TILE_ROWS,
