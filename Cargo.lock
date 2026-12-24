@@ -32,6 +32,12 @@ dependencies = [
 [[package]]
 name = "agent-bridge"
 version = "0.1.0"
+dependencies = [
+ "auditing-views",
+ "calc-graph",
+ "engine-core",
+ "functions-core",
+]
 
 [[package]]
 name = "ahash"
