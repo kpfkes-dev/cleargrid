@@ -42,7 +42,7 @@ Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + ALL P
 
 ## Phase 3 — Separate Engines (Post-Phase 1)
 - [x] `cleargrid-vba` — `[MS-VBAL]` / `[MS-OVBA]` sandboxed macro VM + Office Scripts host API (`crates/cleargrid-vba`: `ovba.rs` §2.4.1 decompressor with bomb guard, `ast.rs`/`parser.rs` `Option Explicit`/`Sub`/`Function`/`Dim`/`If`/`For`/`Do While`/`Cells`/`Range`, `vm.rs` sandbox blocking `Shell`/`CreateObject`/`Kill`/`Open` with step/depth/write limits, `scripts.rs` Office Scripts action host API; `#![forbid(unsafe_code)]`, `3/3` conformance tests)
-- [ ] `cleargrid-etl` — Power Query M lazy ETL engine
+- [x] `cleargrid-etl` — Power Query M lazy ETL engine (`crates/cleargrid-etl`: `table.rs` RFC-4180 CSV loader & `to_cell_array`, `pipeline.rs` lazy `QueryPlan` with `plan_explain`/`SelectColumns`/`RenameColumn`/`FilterRows`/`AddColumn`/`SortBy`/`GroupBy`/`Join`/`Distinct`/`Skip`/`Take`, `m_lang.rs` `let ... in ...` parser over `Table.*` & `List.*`; `#![forbid(unsafe_code)]`, `3/3` conformance tests)
 - [ ] `cleargrid-olap` — Arrow columnar store + DAX + Cube functions
 - [ ] `cleargrid-sync` — Optional self-hosted CRDT real-time collaboration
 - [ ] `cleargrid-plugin-sdk` — Cross-platform JSON-RPC/gRPC/WASM extension SDK
