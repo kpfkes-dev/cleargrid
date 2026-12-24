@@ -78,6 +78,48 @@
     { "id": "lkp_match", "op": "eval_fn", "input": { "formula": "=MATCH(\"b\",{\"a\",\"b\",\"c\"},0)" }, "expected_type": "number", "expected_value": 2.0 },
     { "id": "lkp_index", "op": "eval_fn", "input": { "formula": "=INDEX({10,20;30,40},2,1)" }, "expected_type": "number", "expected_value": 30.0 },
     { "id": "lkp_xlookup", "op": "eval_fn", "input": { "formula": "=XLOOKUP(\"b\",{\"a\",\"b\",\"c\"},{10,20,30})" }, "expected_type": "number", "expected_value": 20.0 },
-    { "id": "sub_sum", "op": "eval_fn", "input": { "formula": "=SUBTOTAL(9,1,2,3,4)" }, "expected_type": "number", "expected_value": 10.0 }
+    { "id": "sub_sum", "op": "eval_fn", "input": { "formula": "=SUBTOTAL(9,1,2,3,4)" }, "expected_type": "number", "expected_value": 10.0 },
+
+    { "id": "dt_days360_us_jan31_feb28", "op": "eval_fn", "input": { "formula": "=DAYS360(DATE(2023,1,31),DATE(2023,2,28),FALSE)" }, "expected_type": "number", "expected_value": 28.0 },
+    { "id": "dt_days360_us_feb28_mar1", "op": "eval_fn", "input": { "formula": "=DAYS360(DATE(2023,2,28),DATE(2023,3,1),FALSE)" }, "expected_type": "number", "expected_value": 1.0 },
+    { "id": "dt_days360_us_leap_feb28", "op": "eval_fn", "input": { "formula": "=DAYS360(DATE(2024,2,28),DATE(2024,3,1),FALSE)" }, "expected_type": "number", "expected_value": 3.0 },
+    { "id": "dt_days360_us_leap_feb29", "op": "eval_fn", "input": { "formula": "=DAYS360(DATE(2024,2,29),DATE(2024,3,1),FALSE)" }, "expected_type": "number", "expected_value": 1.0 },
+    { "id": "dt_days360_us_mar31", "op": "eval_fn", "input": { "formula": "=DAYS360(DATE(2023,1,15),DATE(2023,3,31),FALSE)" }, "expected_type": "number", "expected_value": 76.0 },
+    { "id": "dt_days360_eu_mar31", "op": "eval_fn", "input": { "formula": "=DAYS360(DATE(2023,1,15),DATE(2023,3,31),TRUE)" }, "expected_type": "number", "expected_value": 75.0 },
+    { "id": "dt_days360_eu_rev", "op": "eval_fn", "input": { "formula": "=DAYS360(DATE(2023,3,31),DATE(2023,2,28),TRUE)" }, "expected_type": "number", "expected_value": -32.0 },
+    { "id": "dt_days360_neg_err", "op": "eval_fn", "input": { "formula": "=DAYS360(-1,10)" }, "expected_type": "error", "expected_value": "#NUM!" },
+
+    { "id": "eng_bessely", "op": "eval_fn", "input": { "formula": "=BESSELY(2.5,1)" }, "expected_type": "number", "expected_value": 0.145918138, "epsilon": 1e-3 },
+    { "id": "eng_besselk", "op": "eval_fn", "input": { "formula": "=BESSELK(1.5,1)" }, "expected_type": "number", "expected_value": 0.277387804, "epsilon": 1e-3 },
+    { "id": "eng_bessely_err", "op": "eval_fn", "input": { "formula": "=BESSELY(0,1)" }, "expected_type": "error", "expected_value": "#NUM!" },
+
+    { "id": "fin_coupnum", "op": "eval_fn", "input": { "formula": "=COUPNUM(44000,44730,2)" }, "expected_type": "number", "expected_value": 4.0 },
+    { "id": "fin_disc", "op": "eval_fn", "input": { "formula": "=DISC(44000,44180,98,100,2)" }, "expected_type": "number", "expected_value": 0.04, "epsilon": 1e-6 },
+    { "id": "fin_pricedisc", "op": "eval_fn", "input": { "formula": "=PRICEDISC(44000,44180,0.04,100,2)" }, "expected_type": "number", "expected_value": 98.0, "epsilon": 1e-6 },
+    { "id": "fin_tbilleq", "op": "eval_fn", "input": { "formula": "=TBILLEQ(44000,44090,0.05)" }, "expected_type": "number", "expected_value": 0.05133619, "epsilon": 1e-5 },
+    { "id": "fin_accrintm", "op": "eval_fn", "input": { "formula": "=ACCRINTM(DATE(2023,1,1),DATE(2023,7,1),0.06,1000,0)" }, "expected_type": "number", "expected_value": 30.0, "epsilon": 1e-6 },
+    { "id": "fin_price_par", "op": "eval_fn", "input": { "formula": "=PRICE(44000,45826,0.06,0.06,100,2,3)" }, "expected_type": "number", "expected_value": 100.0, "epsilon": 1e-2 },
+    { "id": "fin_yield_par", "op": "eval_fn", "input": { "formula": "=YIELD(44000,45826,0.06,100,100,2,3)" }, "expected_type": "number", "expected_value": 0.06, "epsilon": 1e-3 },
+    { "id": "fin_xnpv", "op": "eval_fn", "input": { "formula": "=XNPV(0.1,{-1000,1100},{44000,44365})" }, "expected_type": "number", "expected_value": 0.0, "epsilon": 1e-6 },
+    { "id": "fin_xirr", "op": "eval_fn", "input": { "formula": "=XIRR({-1000,1100},{44000,44365})" }, "expected_type": "number", "expected_value": 0.1, "epsilon": 1e-4 },
+
+    { "id": "mat_mdeterm", "op": "eval_fn", "input": { "formula": "=MDETERM({1,2;3,4})" }, "expected_type": "number", "expected_value": -2.0 },
+    { "id": "mat_mmult_22", "op": "eval_fn", "input": { "formula": "=INDEX(MMULT({1,2;3,4},{2,0;1,2}),2,1)" }, "expected_type": "number", "expected_value": 10.0 },
+    { "id": "mat_minverse_11", "op": "eval_fn", "input": { "formula": "=INDEX(MINVERSE({1,2;3,4}),1,1)" }, "expected_type": "number", "expected_value": -2.0 },
+    { "id": "mat_minverse_sing", "op": "eval_fn", "input": { "formula": "=MINVERSE({1,2;2,4})" }, "expected_type": "error", "expected_value": "#NUM!" },
+
+    { "id": "stat_linest_slope", "op": "eval_fn", "input": { "formula": "=INDEX(LINEST({3,5,7},{1,2,3}),1,1)" }, "expected_type": "number", "expected_value": 2.0 },
+    { "id": "stat_forecast", "op": "eval_fn", "input": { "formula": "=FORECAST(4,{3,5,7},{1,2,3})" }, "expected_type": "number", "expected_value": 9.0 },
+    { "id": "stat_t_dist", "op": "eval_fn", "input": { "formula": "=T.DIST(0,10,TRUE)" }, "expected_type": "number", "expected_value": 0.5, "epsilon": 1e-6 },
+    { "id": "stat_chisq_dist", "op": "eval_fn", "input": { "formula": "=CHISQ.DIST(5.991,2,TRUE)" }, "expected_type": "number", "expected_value": 0.95, "epsilon": 1e-3 },
+    { "id": "stat_f_dist", "op": "eval_fn", "input": { "formula": "=F.DIST(1,5,5,TRUE)" }, "expected_type": "number", "expected_value": 0.5, "epsilon": 1e-4 },
+    { "id": "stat_beta_dist", "op": "eval_fn", "input": { "formula": "=BETA.DIST(0.5,2,2,TRUE)" }, "expected_type": "number", "expected_value": 0.5, "epsilon": 1e-6 },
+
+    { "id": "xml_filterxml", "op": "eval_fn", "input": { "formula": "=FILTERXML(\"<r><i>42</i></r>\",\"//i\")" }, "expected_type": "text", "expected_value": "42" },
+    { "id": "let_nested", "op": "eval_fn", "input": { "formula": "=LET(a,2,b,LET(c,3,c+1),a*b)" }, "expected_type": "number", "expected_value": 8.0 },
+    { "id": "lambda_expr", "op": "eval_fn", "input": { "formula": "=10+LAMBDA(x,x*2)(4)" }, "expected_type": "number", "expected_value": 18.0 },
+    { "id": "groupby_eta", "op": "eval_fn", "input": { "formula": "=INDEX(GROUPBY({\"A\";\"B\";\"A\"},{10;5;20},SUM),1,2)" }, "expected_type": "number", "expected_value": 30.0 },
+    { "id": "groupby_lambda", "op": "eval_fn", "input": { "formula": "=INDEX(GROUPBY({\"A\";\"B\";\"A\"},{10;5;20},LAMBDA(x,AVERAGE(x))),1,2)" }, "expected_type": "number", "expected_value": 15.0 },
+    { "id": "pivotby_sum", "op": "eval_fn", "input": { "formula": "=INDEX(PIVOTBY({\"A\";\"B\";\"A\"},{\"X\";\"X\";\"Y\"},{10;5;20},SUM),2,3)" }, "expected_type": "number", "expected_value": 20.0 }
   ]
 }

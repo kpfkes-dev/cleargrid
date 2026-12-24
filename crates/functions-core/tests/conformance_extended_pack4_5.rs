@@ -60,6 +60,54 @@ fn pack4_bessel_complex_bases_matrix_and_bonds() {
     assert_num("=TIMEVALUE(\"12:00:00\")", 0.5, 1e-9);
     assert_eq!(eval_with_core_functions("=ISODD(3)"), CellValue::Bool(true));
     assert_eq!(eval_with_core_functions("=ISEVEN(4)"), CellValue::Bool(true));
+
+    // Exact ECMA-376 DAYS360: US (NASD) 30U/360 and European 30E/360
+    assert_num("=DAYS360(DATE(2023,1,31),DATE(2023,2,28),FALSE)", 28.0, 1e-9);
+    assert_num("=DAYS360(DATE(2023,2,28),DATE(2023,3,1),FALSE)", 1.0, 1e-9);
+    assert_num("=DAYS360(DATE(2024,2,28),DATE(2024,3,1),FALSE)", 3.0, 1e-9);
+    assert_num("=DAYS360(DATE(2024,2,29),DATE(2024,3,1),FALSE)", 1.0, 1e-9);
+    assert_num("=DAYS360(DATE(2023,2,28),DATE(2024,2,29),FALSE)", 360.0, 1e-9);
+    assert_num("=DAYS360(DATE(2023,1,15),DATE(2023,3,31),FALSE)", 76.0, 1e-9);
+    assert_num("=DAYS360(DATE(2023,1,15),DATE(2023,3,31),TRUE)", 75.0, 1e-9);
+    assert_num("=DAYS360(DATE(2023,1,31),DATE(2023,3,31),FALSE)", 60.0, 1e-9);
+    assert_num("=DAYS360(DATE(2023,3,31),DATE(2023,2,28),TRUE)", -32.0, 1e-9);
+    assert_num("=DAYS360(DATE(2024,2,29),DATE(2024,3,31),FALSE)", 30.0, 1e-9);
+    assert_eq!(eval_with_core_functions("=DAYS360(-1,10)"), CellValue::Error(CellError::Num));
+
+    // Additional bond / coupon / matrix coverage
+    assert_num("=COUPDAYBS(44000,44730,2)", 1.0, 200.0);
+    assert_num("=COUPDAYSNC(44000,44730,2)", 183.0, 200.0);
+    assert_num("=MDURATION(44000,45826,0.06,0.06,2,3)", 4.26, 0.1);
+    assert_num("=INTRATE(44000,44180,98,100,2)", 0.0408163265, 1e-6);
+    assert_num("=RECEIVED(44000,44180,98,0.04,2)", 100.0, 1e-6);
+    assert_num("=ACCRINTM(DATE(2023,1,1),DATE(2023,7,1),0.06,1000,0)", 30.0, 1e-6);
+    assert_eq!(eval_with_core_functions("=BESSELY(0,1)"), CellValue::Error(CellError::Num));
+    assert_eq!(eval_with_core_functions("=BESSELK(-1,1)"), CellValue::Error(CellError::Num));
+    assert_eq!(
+        eval_with_core_functions("=MMULT({1,2;3,4},{2,0;1,2})"),
+        CellValue::Array {
+            rows: 2,
+            cols: 2,
+            values: vec![
+                CellValue::Number(4.0), CellValue::Number(4.0),
+                CellValue::Number(10.0), CellValue::Number(8.0),
+            ],
+        }
+    );
+    match eval_with_core_functions("=MINVERSE({1,2;3,4})") {
+        CellValue::Array { rows: 2, cols: 2, values } => {
+            let expected = [-2.0, 1.0, 1.5, -0.5];
+            for (v, e) in values.iter().zip(expected) {
+                match v {
+                    CellValue::Number(n) => assert!((n - e).abs() < 1e-12, "MINVERSE: expected {e}, got {n}"),
+                    other => panic!("MINVERSE: expected number {e}, got {other:?}"),
+                }
+            }
+        }
+        other => panic!("MINVERSE: expected 2x2 array, got {other:?}"),
+    }
+    assert_eq!(eval_with_core_functions("=MINVERSE({1,2;2,4})"), CellValue::Error(CellError::Num));
+    assert_eq!(eval_with_core_functions("=MMULT({1,2},{1,2})"), CellValue::Error(CellError::Value));
 }
 
 #[test]
@@ -74,6 +122,10 @@ fn pack5_stats_distributions_arrays_and_sandbox() {
     assert_num("=T.DIST(0,10,TRUE)", 0.5, 1e-6);
     assert_num("=T.INV.2T(0.05,1000)", 1.962, 1e-2);
     assert_num("=BETA.DIST(0.5,2,2,TRUE)", 0.5, 1e-6);
+    assert_num("=F.DIST(1,5,5,TRUE)", 0.5, 1e-4);
+    assert_num("=FORECAST(4,{3,5,7},{1,2,3})", 9.0, 1e-9);
+    assert_num("=INDEX(LINEST({3,5,7},{1,2,3}),1,1)", 2.0, 1e-9);
+    assert_num("=INDEX(LINEST({3,5,7},{1,2,3}),1,2)", 1.0, 1e-9);
     assert_num("=CONFIDENCE.NORM(0.05,2.5,100)", 0.49, 1e-2);
     assert_num("=NORMSDIST(0)", 0.5, 1e-6);
     assert_num("=NORMSINV(0.5)", 0.0, 1e-6);
@@ -144,6 +196,18 @@ fn nested_let_lambda_and_eta_groupby() {
             values: vec![
                 CellValue::Text("A".into()), CellValue::Number(15.0),
                 CellValue::Text("B".into()), CellValue::Number(5.0),
+            ],
+        }
+    );
+    assert_eq!(
+        eval_with_core_functions("=PIVOTBY({\"A\";\"B\";\"A\"},{\"X\";\"X\";\"Y\"},{10;5;20},SUM)"),
+        CellValue::Array {
+            rows: 3,
+            cols: 3,
+            values: vec![
+                CellValue::Text("".into()), CellValue::Text("X".into()), CellValue::Text("Y".into()),
+                CellValue::Text("A".into()), CellValue::Number(10.0), CellValue::Number(20.0),
+                CellValue::Text("B".into()), CellValue::Number(5.0), CellValue::Number(0.0),
             ],
         }
     );

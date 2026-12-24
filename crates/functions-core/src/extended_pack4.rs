@@ -274,7 +274,10 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             let s = match as_number(&args[0]) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             let e = match as_number(&args[1]) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
             let euro = args.get(2).and_then(|v| as_bool(v).ok()).unwrap_or(false);
-            CellValue::number(days360(s, e, euro))
+            match days360_exact(s, e, euro) {
+                Ok(n) => CellValue::number(n),
+                Err(err) => CellValue::Error(err),
+            }
         }
         "DATEDIF" => {
             if args.len() < 3 { return Some(CellValue::Error(CellError::Value)); }
@@ -747,10 +750,35 @@ fn year_frac(start: f64, end: f64, basis: i32) -> f64 {
     }
 }
 
+fn days360_exact(start: f64, end: f64, euro: bool) -> Result<f64, CellError> {
+    let (y1, m1, mut d1) = crate::date_fin_eng::serial_1900_to_civil(start.trunc() as i64)?;
+    let (y2, m2, mut d2) = crate::date_fin_eng::serial_1900_to_civil(end.trunc() as i64)?;
+    if euro {
+        // European 30E/360 (ECMA-376 §18.17.7.80)
+        if d1 == 31 { d1 = 30; }
+        if d2 == 31 { d2 = 30; }
+    } else {
+        // US / NASD 30U/360 (ECMA-376 §18.17.7.80)
+        let is_eom_feb = |y: i32, m: u32, d: u32| {
+            m == 2 && d >= crate::date_fin_eng::days_in_month_gregorian(y, 2)
+        };
+        if is_eom_feb(y1, m1, d1) {
+            if is_eom_feb(y2, m2, d2) {
+                d2 = 30;
+            }
+            d1 = 30;
+        }
+        if d1 == 31 { d1 = 30; }
+        if d2 == 31 && d1 == 30 { d2 = 30; }
+    }
+    let res = (i64::from(y2) - i64::from(y1)) * 360
+        + (i64::from(m2) - i64::from(m1)) * 30
+        + (i64::from(d2) - i64::from(d1));
+    Ok(res as f64)
+}
+
 fn days360(start: f64, end: f64, euro: bool) -> f64 {
-    let _ = euro;
-    let d = end - start;
-    (d * 360.0 / 365.25).round()
+    days360_exact(start, end, euro).unwrap_or(0.0)
 }
 
 fn parse_iso_date_serial(s: &str) -> Option<f64> {
