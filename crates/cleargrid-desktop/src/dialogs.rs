@@ -214,7 +214,7 @@ pub fn show_find_dialog(
         .collapsible(false)
         .resizable(false)
         .fixed_size(Vec2::new(340.0, if state.replace_mode { 200.0 } else { 150.0 }))
-        .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-24.0, 140.0))
+        .anchor(egui::Align2::RIGHT_TOP, Vec2::new(-24.0, 194.0))
         .show(ctx, |ui| {
             let hits = model.find_matches(&state.query, state.match_case);
             ui.horizontal(|ui| {

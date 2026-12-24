@@ -259,6 +259,75 @@ pub fn split_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str) -> (R
     (main_resp, drop_resp)
 }
 
+/// Renders a labeled ribbon group cluster with centered bottom micro-label and trailing hairline divider.
+pub fn ribbon_group<R>(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    label: &str,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let mut out = None;
+    ui.vertical(|ui| {
+        ui.set_min_height(84.0);
+        ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
+        let body = ui.horizontal(|ui| {
+            ui.set_min_height(64.0);
+            out = Some(add_contents(ui));
+        });
+        let w = body.response.rect.width().max(40.0);
+        let (lbl_r, _) = ui.allocate_exact_size(Vec2::new(w, 13.0), Sense::hover());
+        ui.painter().text(
+            lbl_r.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(10.0),
+            tokens.text_secondary,
+        );
+    });
+    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(9.0, 78.0), Sense::hover());
+    ui.painter().line_segment(
+        [
+            egui::Pos2::new(sep_r.center().x, sep_r.top() + 4.0),
+            egui::Pos2::new(sep_r.center().x, sep_r.bottom() - 4.0),
+        ],
+        Stroke::new(1.0, tokens.border),
+    );
+    out.expect("group body executed")
+}
+
+/// Compact square text/symbol button for dense ribbon rows (`B`, `I`, `U`, `$`, `%`, `,`, etc.).
+pub fn mini_btn(ui: &mut Ui, tokens: &Tokens, text: &str, width: f32, active: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let bg = if active {
+            tokens.bg_active
+        } else if resp.hovered() {
+            tokens.bg_hover
+        } else {
+            tokens.bg_ribbon
+        };
+        let border = if active {
+            Stroke::new(1.0, tokens.accent)
+        } else if resp.hovered() {
+            Stroke::new(1.0, tokens.border)
+        } else {
+            Stroke::NONE
+        };
+        ui.painter().rect_filled(rect, 3.0, bg);
+        if border != Stroke::NONE {
+            ui.painter().rect_stroke(rect, 3.0, border, egui::StrokeKind::Inside);
+        }
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(11.5),
+            tokens.text_primary,
+        );
+    }
+    resp
+}
+
 /// Vertical hairline separator between ribbon groups.
 pub fn ribbon_separator(ui: &mut Ui, tokens: &Tokens) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(9.0, BIG_BTN_H - 8.0), Sense::hover());

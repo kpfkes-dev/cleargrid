@@ -19,7 +19,7 @@ use egui::{
 use engine_core::col_index_to_label;
 use ui_grid::{AxisLayout, Selection, MAX_COLS, MAX_ROWS};
 
-use crate::app_model::{BorderPreset, DesktopModel, HAlign, PanelKind};
+use crate::app_model::{BorderPreset, DesktopModel, HAlign, NumberFmt, PanelKind};
 use crate::control::{ControlRequest, ControlServer};
 use crate::dialogs::{show_find_dialog, show_format_dialog, FindDialogState, FormatDialogState};
 use crate::icons::{self, Icon};
@@ -849,17 +849,23 @@ impl ClearGridApp {
                 });
             });
 
-        // 2. Ribbon tabs + unified widget strip
+        // 2. Ribbon tabs + unified dense grouped ribbon body
         let tabs = widgets::ribbon_tabs();
         TopBottomPanel::top("ribbon_tabs")
             .exact_height(26.0)
             .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(8, 0)))
             .show(ctx, |ui| {
+                let bar_r = ui.max_rect();
+                ui.painter().line_segment(
+                    [Pos2::new(bar_r.left() - 8.0, bar_r.bottom()), Pos2::new(bar_r.right() + 8.0, bar_r.bottom())],
+                    Stroke::new(1.0, t.border),
+                );
                 ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
                     for (idx, (name, _)) in tabs.iter().enumerate() {
                         let active = self.active_ribbon_tab == idx;
-                        let tab_w = if name.len() > 8 { 94.0 } else { 72.0 };
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 24.0), Sense::click());
+                        let tab_w = if name.len() > 8 { 94.0 } else { 70.0 };
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 25.0), Sense::click());
                         let bg = if active {
                             t.bg_ribbon
                         } else if resp.hovered() {
@@ -869,12 +875,22 @@ impl ClearGridApp {
                         };
                         ui.painter().rect_filled(rect, 3.0, bg);
                         if active {
+                            // Top accent bar + side hairline + seamless join to ribbon body
                             ui.painter().line_segment(
-                                [
-                                    Pos2::new(rect.left() + 8.0, rect.bottom() - 1.5),
-                                    Pos2::new(rect.right() - 8.0, rect.bottom() - 1.5),
-                                ],
+                                [Pos2::new(rect.left(), rect.top()), Pos2::new(rect.left(), rect.bottom() + 1.0)],
+                                Stroke::new(1.0, t.border),
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(rect.right(), rect.top()), Pos2::new(rect.right(), rect.bottom() + 1.0)],
+                                Stroke::new(1.0, t.border),
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(rect.left() + 6.0, rect.top() + 1.0), Pos2::new(rect.right() - 6.0, rect.top() + 1.0)],
                                 Stroke::new(2.0, t.accent),
+                            );
+                            ui.painter().line_segment(
+                                [Pos2::new(rect.left() + 1.0, rect.bottom() + 0.5), Pos2::new(rect.right() - 1.0, rect.bottom() + 0.5)],
+                                Stroke::new(2.0, t.bg_ribbon),
                             );
                         }
                         ui.painter().text(
@@ -897,13 +913,22 @@ impl ClearGridApp {
             .unwrap_or(&[]);
 
         TopBottomPanel::top("ribbon_body")
-            .exact_height(72.0)
+            .exact_height(94.0)
             .frame(
                 Frame::new()
                     .fill(t.bg_ribbon)
-                    .inner_margin(Margin::symmetric(8, 6)),
+                    .inner_margin(Margin::symmetric(8, 5)),
             )
             .show(ctx, |ui| {
+                let body_r = ui.max_rect();
+                ui.painter().line_segment(
+                    [Pos2::new(body_r.left() - 8.0, body_r.bottom() + 5.0), Pos2::new(body_r.right() + 8.0, body_r.bottom() + 5.0)],
+                    Stroke::new(1.0, t.border),
+                );
+                if self.active_ribbon_tab == 1 {
+                    self.draw_dense_home_ribbon(ctx, ui);
+                    return;
+                }
                 let mut fired: Option<&'static str> = None;
                 ui.horizontal_centered(|ui| {
                     let active_style = self.model.style_of(self.selection.active_row, self.selection.active_col);
@@ -1270,6 +1295,253 @@ impl ClearGridApp {
         }
     }
 
+    fn draw_dense_home_ribbon(&mut self, ctx: &Context, ui: &mut egui::Ui) {
+        let t = self.tokens;
+        let (ar, ac) = (self.selection.active_row, self.selection.active_col);
+        let mut st = self.model.style_of(ar, ac);
+        let mut style_dirty = false;
+        let mut fired: Option<&'static str> = None;
+
+        ui.horizontal(|ui| {
+            // 1. Clipboard group
+            widgets::ribbon_group(ui, &t, "Clipboard", |ui| {
+                if widgets::big_button(ui, &t, Icon::Paste, "Paste", false)
+                    .on_hover_text("Paste (Ctrl+V)")
+                    .clicked()
+                {
+                    fired = Some("home.paste");
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    if widgets::small_button(ui, &t, Icon::Cut, "Cut", 58.0).clicked() {
+                        fired = Some("home.cut");
+                    }
+                    if widgets::small_button(ui, &t, Icon::Copy, "Copy", 58.0).clicked() {
+                        fired = Some("home.copy");
+                    }
+                });
+            });
+
+            // 2. Font group
+            widgets::ribbon_group(ui, &t, "Font", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.horizontal(|ui| {
+                        let fsize = if st.font_size == 0 { 12 } else { st.font_size };
+                        Frame::new()
+                            .fill(t.bg_input)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .corner_radius(3.0)
+                            .inner_margin(Margin::symmetric(6, 2))
+                            .show(ui, |ui| {
+                                ui.set_min_width(92.0);
+                                ui.label(egui::RichText::new("Sans").size(11.5).color(t.text_primary));
+                            });
+                        Frame::new()
+                            .fill(t.bg_input)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .corner_radius(3.0)
+                            .inner_margin(Margin::symmetric(5, 2))
+                            .show(ui, |ui| {
+                                ui.set_min_width(24.0);
+                                ui.label(egui::RichText::new(format!("{fsize}")).size(11.5).color(t.text_primary));
+                            });
+                        if widgets::mini_btn(ui, &t, "A+", 24.0, false).clicked() {
+                            st.font_size = (fsize + 1).min(24);
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "A-", 24.0, false).clicked() {
+                            st.font_size = fsize.saturating_sub(1).max(9);
+                            style_dirty = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if widgets::mini_btn(ui, &t, "B", 24.0, st.bold).clicked() {
+                            st.bold = !st.bold;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "I", 24.0, st.italic).clicked() {
+                            st.italic = !st.italic;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "U", 24.0, st.underline).clicked() {
+                            st.underline = !st.underline;
+                            style_dirty = true;
+                        }
+                        let border_active = st.border != BorderPreset::None;
+                        if widgets::mini_btn(ui, &t, "[]", 26.0, border_active)
+                            .on_hover_text("Cycle Borders")
+                            .clicked()
+                        {
+                            st.border = match st.border {
+                                BorderPreset::None => BorderPreset::All,
+                                BorderPreset::All => BorderPreset::Bottom,
+                                BorderPreset::Bottom => BorderPreset::ThickBox,
+                                BorderPreset::ThickBox => BorderPreset::None,
+                            };
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "Fill", 32.0, st.bg_rgb.is_some())
+                            .on_hover_text("Fill Color / Format Cells")
+                            .clicked()
+                        {
+                            fired = Some("home.format_cells");
+                        }
+                        if widgets::mini_btn(ui, &t, "A", 24.0, st.fg_rgb.is_some())
+                            .on_hover_text("Text Color / Format Cells")
+                            .clicked()
+                        {
+                            fired = Some("home.format_cells");
+                        }
+                    });
+                });
+            });
+
+            // 3. Alignment group
+            widgets::ribbon_group(ui, &t, "Alignment", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.horizontal(|ui| {
+                        if widgets::mini_btn(ui, &t, "L", 26.0, st.align == HAlign::Left).clicked() {
+                            st.align = HAlign::Left;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "C", 26.0, st.align == HAlign::Center).clicked() {
+                            st.align = HAlign::Center;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "R", 26.0, st.align == HAlign::Right).clicked() {
+                            st.align = HAlign::Right;
+                            style_dirty = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if widgets::mini_btn(ui, &t, "Wrap", 40.0, st.wrap_text).clicked() {
+                            st.wrap_text = !st.wrap_text;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "Fmt", 38.0, false).clicked() {
+                            fired = Some("home.format_cells");
+                        }
+                    });
+                });
+            });
+
+            // 4. Number group
+            widgets::ribbon_group(ui, &t, "Number", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    let fmt_label = match st.num_fmt {
+                        NumberFmt::General => "General",
+                        NumberFmt::Number2 => "Number",
+                        NumberFmt::Currency => "Currency",
+                        NumberFmt::Percent => "Percent",
+                        NumberFmt::Date => "Date",
+                        NumberFmt::Text => "Text",
+                    };
+                    let fmt_resp = ui.add(
+                        egui::Button::new(egui::RichText::new(fmt_label).size(11.0))
+                            .fill(t.bg_input)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .min_size(Vec2::new(112.0, 22.0)),
+                    );
+                    let chev_rect = Rect::from_center_size(
+                        Pos2::new(fmt_resp.rect.right() - 11.0, fmt_resp.rect.center().y),
+                        Vec2::splat(9.0),
+                    );
+                    icons::draw(ui.painter(), Icon::ChevronDown, chev_rect, t.icon_muted);
+                    if fmt_resp.clicked() {
+                        st.num_fmt = match st.num_fmt {
+                            NumberFmt::General => NumberFmt::Number2,
+                            NumberFmt::Number2 => NumberFmt::Currency,
+                            NumberFmt::Currency => NumberFmt::Percent,
+                            NumberFmt::Percent => NumberFmt::Date,
+                            NumberFmt::Date => NumberFmt::Text,
+                            NumberFmt::Text => NumberFmt::General,
+                        };
+                        style_dirty = true;
+                    }
+                    ui.horizontal(|ui| {
+                        if widgets::mini_btn(ui, &t, "$", 24.0, st.num_fmt == NumberFmt::Currency).clicked() {
+                            st.num_fmt = NumberFmt::Currency;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "%", 24.0, st.num_fmt == NumberFmt::Percent).clicked() {
+                            st.num_fmt = NumberFmt::Percent;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, ".0+", 28.0, false).clicked() {
+                            if st.num_fmt == NumberFmt::General {
+                                st.num_fmt = NumberFmt::Number2;
+                            }
+                            let d = if st.decimals == 0 { 2 } else { st.decimals };
+                            st.decimals = (d + 1).min(6);
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, ".0-", 28.0, false).clicked() {
+                            if st.num_fmt == NumberFmt::General {
+                                st.num_fmt = NumberFmt::Number2;
+                            }
+                            let d = if st.decimals == 0 { 2 } else { st.decimals };
+                            st.decimals = d.saturating_sub(1).max(1);
+                            style_dirty = true;
+                        }
+                    });
+                });
+            });
+
+            // 5. History group
+            widgets::ribbon_group(ui, &t, "History", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    if widgets::small_button(ui, &t, Icon::Undo, "Undo", 62.0).clicked() {
+                        fired = Some("home.undo");
+                    }
+                    if widgets::small_button(ui, &t, Icon::Redo, "Redo", 62.0).clicked() {
+                        fired = Some("home.redo");
+                    }
+                });
+            });
+
+            // 6. Cells group
+            widgets::ribbon_group(ui, &t, "Cells", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    if widgets::small_button(ui, &t, Icon::RowInsert, "Insert", 66.0).clicked() {
+                        fired = Some("home.insert_row");
+                    }
+                    if widgets::small_button(ui, &t, Icon::Trash, "Delete", 66.0).clicked() {
+                        fired = Some("home.delete_row");
+                    }
+                });
+                if widgets::big_button(ui, &t, Icon::Palette, "Format", false).clicked() {
+                    fired = Some("home.format_cells");
+                }
+            });
+
+            // 7. Editing group
+            widgets::ribbon_group(ui, &t, "Editing", |ui| {
+                let (m_r, d_r) = widgets::split_button(ui, &t, Icon::Sum, "AutoSum");
+                if m_r.clicked() || d_r.clicked() {
+                    fired = Some("home.autosum");
+                }
+                if widgets::big_button(ui, &t, Icon::Search, "Find", false).clicked() {
+                    fired = Some("home.find");
+                }
+                if widgets::big_button(ui, &t, Icon::Clear, "Clear", false).clicked() {
+                    fired = Some("home.clear");
+                }
+            });
+        });
+
+        if style_dirty {
+            self.model.set_style(ar, ac, st);
+        }
+        if let Some(cmd) = fired {
+            let _ = self.run_command(ctx, cmd, "");
+        }
+    }
+
     fn draw_grid(&mut self, ui: &mut egui::Ui) {
         let t = self.tokens;
         let rect = ui.max_rect();
@@ -1309,7 +1581,9 @@ impl ClearGridApp {
         let font = FontId::proportional((12.5 * z).clamp(9.0, 22.0));
         let hfont = FontId::proportional((11.5 * z).clamp(9.0, 18.0));
 
-        // Rows, gridlines, and cell values
+        let (r0, c0, r1, c1) = self.selection.bounds();
+
+        // Rows, gridlines, active row highlight, and cell values
         for row in r_first..=r_last {
             let ry = grid_origin.y + (self.rows.offset_of(row) as f32 - self.scroll_y) * z;
             let rh = self.rows.size_of(row) as f32 * z;
@@ -1323,12 +1597,21 @@ impl ClearGridApp {
                 );
             }
             if self.show_headers {
+                let active_r = row >= r0 && row <= r1;
+                if active_r {
+                    let hr = Rect::from_min_size(Pos2::new(rect.left(), ry), Vec2::new(rh_w, rh));
+                    painter.rect_filled(hr, 0.0, t.bg_active);
+                    painter.line_segment(
+                        [Pos2::new(grid_origin.x - 1.0, ry), Pos2::new(grid_origin.x - 1.0, ry + rh)],
+                        Stroke::new(2.0, t.accent),
+                    );
+                }
                 painter.text(
                     Pos2::new(rect.left() + rh_w * 0.5, ry + rh * 0.5),
                     Align2::CENTER_CENTER,
                     row.to_string(),
                     hfont.clone(),
-                    t.text_secondary,
+                    if active_r { t.accent } else { t.text_secondary },
                 );
             }
             for col in c_first..=c_last {
@@ -1404,18 +1687,37 @@ impl ClearGridApp {
                 );
             }
             if self.show_headers {
+                let active_c = col >= c0 && col <= c1;
+                if active_c {
+                    let hc = Rect::from_min_size(Pos2::new(cx, rect.top()), Vec2::new(cw, ch_h));
+                    painter.rect_filled(hc, 0.0, t.bg_active);
+                    painter.line_segment(
+                        [Pos2::new(cx, grid_origin.y - 1.0), Pos2::new(cx + cw, grid_origin.y - 1.0)],
+                        Stroke::new(2.0, t.accent),
+                    );
+                }
                 let label = col_index_to_label(col).unwrap_or_default();
                 painter.text(
                     Pos2::new(cx + cw * 0.5, rect.top() + ch_h * 0.5),
                     Align2::CENTER_CENTER,
                     label,
                     hfont.clone(),
-                    t.text_secondary,
+                    if active_c { t.accent } else { t.text_secondary },
                 );
             }
         }
 
         if self.show_headers {
+            // Corner Select-All button with subtle diagonal triangle
+            let corner = Rect::from_min_size(rect.min, Vec2::new(rh_w, ch_h));
+            painter.rect_filled(corner, 0.0, t.bg_header);
+            let tri = vec![
+                Pos2::new(corner.right() - 5.0, corner.bottom() - 4.0),
+                Pos2::new(corner.right() - 14.0, corner.bottom() - 4.0),
+                Pos2::new(corner.right() - 5.0, corner.bottom() - 13.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(tri, t.icon_muted, Stroke::NONE));
+
             painter.line_segment(
                 [Pos2::new(rect.left(), grid_origin.y), Pos2::new(rect.right(), grid_origin.y)],
                 Stroke::new(1.0, t.border),
@@ -1427,7 +1729,6 @@ impl ClearGridApp {
         }
 
         // Selection box
-        let (r0, c0, r1, c1) = self.selection.bounds();
         let sx = grid_origin.x + (self.cols.offset_of(c0) as f32 - self.scroll_x) * z;
         let sy = grid_origin.y + (self.rows.offset_of(r0) as f32 - self.scroll_y) * z;
         let sw = (self.cols.offset_of(c1) + u64::from(self.cols.size_of(c1)) - self.cols.offset_of(c0)) as f32 * z;

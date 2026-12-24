@@ -76,6 +76,9 @@ pub struct CellStyle {
     pub border: BorderPreset,
     pub align: HAlign,
     pub num_fmt: NumberFmt,
+    pub font_size: u8,
+    pub wrap_text: bool,
+    pub decimals: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -222,16 +225,18 @@ impl DesktopModel {
         if base.is_empty() {
             return base;
         }
-        let fmt = self.style_of(r, c).num_fmt;
+        let st = self.style_of(r, c);
+        let fmt = st.num_fmt;
         if fmt == NumberFmt::General || fmt == NumberFmt::Text {
             return base;
         }
         let Ok(n) = base.parse::<f64>() else {
             return base;
         };
+        let dec = if st.decimals == 0 { 2 } else { usize::from(st.decimals.min(6)) };
         match fmt {
-            NumberFmt::Number2 => format!("{n:.2}"),
-            NumberFmt::Currency => format!("${n:.2}"),
+            NumberFmt::Number2 => format!("{n:.dec$}"),
+            NumberFmt::Currency => format!("${n:.dec$}"),
             NumberFmt::Percent => format!("{:.1}%", n * 100.0),
             NumberFmt::Date => format!("Serial {}", n.round() as i64),
             NumberFmt::General | NumberFmt::Text => base,
