@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use engine_core::{col_index_to_label, CellValue};
 use functions_core::eval_with_core_functions;
-use renderer::{GpuRenderer, QuadVertex, TextVertex};
+use renderer::FrameRenderer;
 use ui_grid::{AxisLayout, FormulaBar, FormulaBarMode, Selection, MAX_COLS, MAX_ROWS};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -30,7 +30,7 @@ struct CellData {
 
 struct AppState {
     window: Option<Arc<Window>>,
-    renderer: Option<GpuRenderer>,
+    renderer: Option<FrameRenderer>,
     rows: AxisLayout,
     cols: AxisLayout,
     scroll_x: u64,
@@ -39,8 +39,6 @@ struct AppState {
     cursor_pos: (f64, f64),
     formula_bar: FormulaBar,
     cells: BTreeMap<(u32, u32), CellData>,
-    quads: Vec<QuadVertex>,
-    texts: Vec<TextVertex>,
     bench_frames: Option<u32>,
     bench_done: u32,
     bench_start: Option<Instant>,
@@ -75,10 +73,7 @@ impl AppState {
         }
 
         let mut formula_bar = FormulaBar::new();
-        let init_raw = cells
-            .get(&(1, 1))
-            .map(|c| c.raw.as_str())
-            .unwrap_or("");
+        let init_raw = cells.get(&(1, 1)).map(|c| c.raw.as_str()).unwrap_or("");
         formula_bar.begin_enter(init_raw);
         formula_bar.set_mode(FormulaBarMode::Ready);
 
@@ -93,8 +88,6 @@ impl AppState {
             cursor_pos: (0.0, 0.0),
             formula_bar,
             cells,
-            quads: Vec::with_capacity(2048),
-            texts: Vec::with_capacity(4096),
             bench_frames,
             bench_done: 0,
             bench_start: None,
@@ -142,42 +135,31 @@ impl AppState {
         let Some(r) = self.renderer.as_mut() else {
             return;
         };
-        let vw = r.config.width as f32 / r.scale_factor;
-        let vh = r.config.height as f32 / r.scale_factor;
+        let (vw, vh) = r.logical_size();
         let grid_top = FORMULA_BAR_H + COL_HEADER_H;
         let grid_w = (vw - ROW_HEADER_W).max(1.0);
         let grid_h = (vh - grid_top).max(1.0);
 
-        self.quads.clear();
-        self.texts.clear();
-
-        let col_bg_bar = [0.95, 0.96, 0.97, 1.0];
-        let col_header_bg = [0.92, 0.93, 0.95, 1.0];
-        let col_line = [0.83, 0.85, 0.88, 1.0];
-        let col_accent = [0.06, 0.49, 0.32, 1.0]; // ClearGrid green
-        let col_sel_fill = [0.06, 0.49, 0.32, 0.10];
-        let col_text = [0.12, 0.14, 0.17, 1.0];
-        let col_muted = [0.35, 0.39, 0.44, 1.0];
-        let col_white = [1.0, 1.0, 1.0, 1.0];
-
-        // Formula bar background
-        r.push_rect(&mut self.quads, 0.0, 0.0, vw, FORMULA_BAR_H, col_bg_bar);
-        r.push_rect(&mut self.quads, 0.0, FORMULA_BAR_H - 1.0, vw, 1.0, col_line);
-        // Active cell address box + formula input box
-        r.push_rect(&mut self.quads, 6.0, 5.0, 74.0, FORMULA_BAR_H - 10.0, col_white);
-        r.push_rect(&mut self.quads, 88.0, 5.0, (vw - 96.0).max(40.0), FORMULA_BAR_H - 10.0, col_white);
+        let col_bg_bar = 0x00F2_F4_F7;
+        let col_header_bg = 0x00EB_ED_F2;
+        let col_line = 0x00D4_D9_E0;
+        let col_accent = 0x000F_7D_52; // ClearGrid green
+        let col_text = 0x001F_24_2B;
+        let col_muted = 0x0059_63_70;
+        let col_white = 0x00FF_FF_FF;
 
         let active_label = format!(
             "{}{}",
             col_index_to_label(self.selection.active_col).unwrap_or_else(|_| "?".into()),
             self.selection.active_row
         );
-        r.push_text(&mut self.texts, &active_label, 12.0, 22.0, 78.0, col_text);
-        let fb_prefix = if self.formula_bar.mode() == FormulaBarMode::Edit { "fx [EDIT] " } else { "fx  " };
+        let fb_prefix = if self.formula_bar.mode() == FormulaBarMode::Edit {
+            "fx [EDIT] "
+        } else {
+            "fx  "
+        };
         let fb_text = format!("{fb_prefix}{}", self.formula_bar.text());
-        r.push_text(&mut self.texts, &fb_text, 94.0, 22.0, vw - 12.0, col_text);
 
-        // Visible tracks from ui-grid AxisLayout
         let Some((r_first, r_last)) = self.rows.visible_range(self.scroll_y, grid_h as u64 + 1) else {
             return;
         };
@@ -185,72 +167,80 @@ impl AppState {
             return;
         };
 
-        // Headers background
-        r.push_rect(&mut self.quads, 0.0, FORMULA_BAR_H, vw, COL_HEADER_H, col_header_bg);
-        r.push_rect(&mut self.quads, 0.0, FORMULA_BAR_H, ROW_HEADER_W, vh - FORMULA_BAR_H, col_header_bg);
+        let rows = &self.rows;
+        let cols = &self.cols;
+        let cells = &self.cells;
+        let scroll_x = self.scroll_x;
+        let scroll_y = self.scroll_y;
+        let sel_bounds = self.selection.bounds();
 
-        // Grid cells, lines & text
-        for row in r_first..=r_last {
-            let ry = grid_top + (self.rows.offset_of(row) as f32 - self.scroll_y as f32);
-            let rh = self.rows.size_of(row) as f32;
-            if rh <= 0.0 || ry > vh {
-                continue;
+        let _ = r.draw(|c| {
+            // Formula bar
+            c.fill_rect(0.0, 0.0, vw, FORMULA_BAR_H, col_bg_bar, 255);
+            c.fill_rect(0.0, FORMULA_BAR_H - 1.0, vw, 1.0, col_line, 255);
+            c.fill_rect(6.0, 5.0, 74.0, FORMULA_BAR_H - 10.0, col_white, 255);
+            c.fill_rect(88.0, 5.0, (vw - 96.0).max(40.0), FORMULA_BAR_H - 10.0, col_white, 255);
+            c.draw_text(&active_label, 12.0, 22.0, 78.0, col_text);
+            c.draw_text(&fb_text, 94.0, 22.0, vw - 12.0, col_text);
+
+            // Headers background
+            c.fill_rect(0.0, FORMULA_BAR_H, vw, COL_HEADER_H, col_header_bg, 255);
+            c.fill_rect(0.0, FORMULA_BAR_H, ROW_HEADER_W, vh - FORMULA_BAR_H, col_header_bg, 255);
+
+            // Rows, horizontal lines, row headers & cell text
+            for row in r_first..=r_last {
+                let ry = grid_top + (rows.offset_of(row) as f32 - scroll_y as f32);
+                let rh = rows.size_of(row) as f32;
+                if rh <= 0.0 || ry > vh {
+                    continue;
+                }
+                c.fill_rect(0.0, ry + rh - 1.0, vw, 1.0, col_line, 255);
+                let rlabel = row.to_string();
+                c.draw_text(&rlabel, 8.0, ry + rh * 0.72, ROW_HEADER_W - 4.0, col_muted);
+
+                for col in c_first..=c_last {
+                    let cx = ROW_HEADER_W + (cols.offset_of(col) as f32 - scroll_x as f32);
+                    let cw = cols.size_of(col) as f32;
+                    if cw <= 0.0 || cx > vw {
+                        continue;
+                    }
+                    if let Some(cell) = cells.get(&(row, col)) {
+                        c.draw_text(&cell.display, cx + 6.0, ry + rh * 0.72, cx + cw - 4.0, col_text);
+                    }
+                }
             }
-            // Horizontal grid line
-            r.push_rect(&mut self.quads, 0.0, ry + rh - 1.0, vw, 1.0, col_line);
-            // Row header label
-            let rlabel = row.to_string();
-            r.push_text(&mut self.texts, &rlabel, 8.0, ry + rh * 0.72, ROW_HEADER_W - 4.0, col_muted);
 
+            // Vertical lines & column headers
             for col in c_first..=c_last {
-                let cx = ROW_HEADER_W + (self.cols.offset_of(col) as f32 - self.scroll_x as f32);
-                let cw = self.cols.size_of(col) as f32;
+                let cx = ROW_HEADER_W + (cols.offset_of(col) as f32 - scroll_x as f32);
+                let cw = cols.size_of(col) as f32;
                 if cw <= 0.0 || cx > vw {
                     continue;
                 }
-                if let Some(cell) = self.cells.get(&(row, col)) {
-                    r.push_text(&mut self.texts, &cell.display, cx + 6.0, ry + rh * 0.72, cx + cw - 4.0, col_text);
-                }
+                c.fill_rect(cx + cw - 1.0, FORMULA_BAR_H, 1.0, vh - FORMULA_BAR_H, col_line, 255);
+                let clabel = col_index_to_label(col).unwrap_or_default();
+                c.draw_text(&clabel, cx + 8.0, FORMULA_BAR_H + 17.0, cx + cw - 4.0, col_muted);
             }
-        }
 
-        // Vertical grid lines & column header labels
-        for col in c_first..=c_last {
-            let cx = ROW_HEADER_W + (self.cols.offset_of(col) as f32 - self.scroll_x as f32);
-            let cw = self.cols.size_of(col) as f32;
-            if cw <= 0.0 || cx > vw {
-                continue;
+            // Header dividers
+            c.fill_rect(0.0, grid_top - 1.0, vw, 1.0, col_line, 255);
+            c.fill_rect(ROW_HEADER_W - 1.0, FORMULA_BAR_H, 1.0, vh - FORMULA_BAR_H, col_line, 255);
+
+            // Selection rectangle
+            let (r0, c0, r1, c1) = sel_bounds;
+            let sx = ROW_HEADER_W + (cols.offset_of(c0) as f32 - scroll_x as f32);
+            let sy = grid_top + (rows.offset_of(r0) as f32 - scroll_y as f32);
+            let sw = (cols.offset_of(c1) + u64::from(cols.size_of(c1)) - cols.offset_of(c0)) as f32;
+            let sh = (rows.offset_of(r1) + u64::from(rows.size_of(r1)) - rows.offset_of(r0)) as f32;
+            if sx + sw > ROW_HEADER_W && sy + sh > grid_top {
+                c.fill_rect(sx, sy, sw, sh, col_accent, 26);
+                let b = 2.0;
+                c.fill_rect(sx, sy, sw, b, col_accent, 255);
+                c.fill_rect(sx, sy + sh - b, sw, b, col_accent, 255);
+                c.fill_rect(sx, sy, b, sh, col_accent, 255);
+                c.fill_rect(sx + sw - b, sy, b, sh, col_accent, 255);
             }
-            r.push_rect(&mut self.quads, cx + cw - 1.0, FORMULA_BAR_H, 1.0, vh - FORMULA_BAR_H, col_line);
-            let clabel = col_index_to_label(col).unwrap_or_default();
-            r.push_text(&mut self.texts, &clabel, cx + 8.0, FORMULA_BAR_H + 17.0, cx + cw - 4.0, col_muted);
-        }
-
-        // Header divider lines
-        r.push_rect(&mut self.quads, 0.0, grid_top - 1.0, vw, 1.0, col_line);
-        r.push_rect(&mut self.quads, ROW_HEADER_W - 1.0, FORMULA_BAR_H, 1.0, vh - FORMULA_BAR_H, col_line);
-
-        // Active cell selection rectangle
-        let (r0, c0, r1, c1) = self.selection.bounds();
-        let sx = ROW_HEADER_W + (self.cols.offset_of(c0) as f32 - self.scroll_x as f32);
-        let sy = grid_top + (self.rows.offset_of(r0) as f32 - self.scroll_y as f32);
-        let sw = (self.cols.offset_of(c1) + u64::from(self.cols.size_of(c1)) - self.cols.offset_of(c0)) as f32;
-        let sh = (self.rows.offset_of(r1) + u64::from(self.rows.size_of(r1)) - self.rows.offset_of(r0)) as f32;
-        if sx + sw > ROW_HEADER_W && sy + sh > grid_top {
-            r.push_rect(&mut self.quads, sx, sy, sw, sh, col_sel_fill);
-            let b = 2.0;
-            r.push_rect(&mut self.quads, sx, sy, sw, b, col_accent);
-            r.push_rect(&mut self.quads, sx, sy + sh - b, sw, b, col_accent);
-            r.push_rect(&mut self.quads, sx, sy, b, sh, col_accent);
-            r.push_rect(&mut self.quads, sx + sw - b, sy, b, sh, col_accent);
-        }
-
-        match r.render(&self.quads, &self.texts) {
-            Ok(()) => {}
-            Err(wgpu::SurfaceError::Lost) => r.resize(r.config.width, r.config.height, r.scale_factor),
-            Err(wgpu::SurfaceError::OutOfMemory) => std::process::exit(1),
-            Err(_) => {}
-        }
+        });
     }
 }
 
@@ -285,7 +275,7 @@ impl ApplicationHandler for AppState {
             .with_title("ClearGrid")
             .with_inner_size(LogicalSize::new(1100.0, 680.0));
         let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
-        let renderer = GpuRenderer::new(window.clone()).expect("init wgpu renderer");
+        let renderer = FrameRenderer::new(window.clone()).expect("init softbuffer renderer");
         self.window = Some(window.clone());
         self.renderer = Some(renderer);
         if self.bench_frames.is_some() {
@@ -397,10 +387,7 @@ impl ApplicationHandler for AppState {
                     }
                     _ => {}
                 }
-                let dims = self
-                    .renderer
-                    .as_ref()
-                    .map(|r| (r.config.width as f32 / r.scale_factor, r.config.height as f32 / r.scale_factor));
+                let dims = self.renderer.as_ref().map(|r| r.logical_size());
                 if let Some((vw, vh)) = dims {
                     self.ensure_active_visible(vw, vh);
                 }
@@ -418,7 +405,7 @@ impl ApplicationHandler for AppState {
                         let fps = self.bench_done as f64 / secs.max(1e-6);
                         let ms = (secs * 1000.0) / self.bench_done as f64;
                         println!(
-                            "[gpu-bench] frames={} elapsed={:.3}s avg_frame={:.2}ms fps={:.1}",
+                            "[desktop-bench] frames={} elapsed={:.3}s avg_frame={:.2}ms fps={:.1}",
                             self.bench_done, secs, ms, fps
                         );
                         event_loop.exit();

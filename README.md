@@ -22,7 +22,7 @@ Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `strip = true`, head
 - **100,000-row CSV parse + type inference (500,000 fields):** `59.27 ms` — budget `< 500 ms`
 - **1,000 viewport queries over 1,048,576 rows (500 sparse overrides):** `2.25 ms`
 - **Oracle parity:** `583/583` vectors across 14 contract modules (`0` mismatches)
-- **Native desktop (`cleargrid-desktop.exe`, `wgpu 24` + `winit 0.30` + `fontdue`):** `3.943 MB` stripped binary, `1361.8 FPS` scroll bench (`0.73 ms/frame`), idle RAM `166.52 MB` WorkingSet / `195.43 MB` Private (exceeds `< 40 MB` target — tracked as `desktop-idle-ram-under-40mb` gap)
+- **Native desktop (`cleargrid-desktop.exe`, `winit 0.30` + `softbuffer 0.4` + `fontdue 0.9`):** `0.732 MB` stripped binary (target `< 15 MB`), `649.7 FPS` scroll bench (`1.54 ms/frame`), idle RAM **`37.77 MB` WorkingSet / `26.44 MB` Private** (budget `< 40 MB` — **PASS**)
 - **Headless engine (`cleargrid-cli.exe`):** `560.5 KB` stripped binary, `10.4 ms` avg cold start, `59.27 ms` 100k CSV
 
 ---

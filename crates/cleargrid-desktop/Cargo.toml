@@ -9,9 +9,7 @@ engine-core = { path = "../engine-core" }
 ui-grid = { path = "../ui-grid" }
 functions-core = { path = "../functions-core" }
 winit = "0.30"
-wgpu = "24"
-pollster = "0.4"
-bytemuck = { version = "1", features = ["derive"] }
+softbuffer = "0.4"
 fontdue = "0.9"
 
 [lints]
