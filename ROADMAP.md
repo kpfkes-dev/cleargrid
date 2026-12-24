@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 8/14 — Next: `settings-engine`**
+Progress: **Completed: 9/14 — Next: `analytics-solver`**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -16,7 +16,7 @@ Progress: **Completed: 8/14 — Next: `settings-engine`**
 - [ ] gap: `xlsx-agile-encryption-xmlmaps` — ECMA-376 Agile Encryption (AES-256 / SHA-512), DEFLATE compress on write, XML Maps (`xmlMaps.xml`)
 - [x] `legacy-formats` — CSV/TSV/Fixed-Width (encoding/delimiter sniff, RFC-4180, type inference), SpreadsheetML 2003 XML, BIFF8 RK/record framing, XLSB VLQ ID/len, ODS cell value typing (`2/2 conformance tests`, `45/45 oracle vectors`, `0 mismatches`)
 - [x] `formatting-print-review` — 4-section number format engine, conditions, colors, dates/elapsed `[h]:mm:ss`, metric-compatible font fallbacks, print headers/footers & page count, protection & threaded comments (`2/2 conformance tests`, `41/41 oracle vectors`, `0 mismatches`)
-- [ ] `settings-engine` — App & workbook options (calc mode, iterative, A1/R1C1, 1900/1904, recovery, themes, keybinds)
+- [x] `settings-engine` — App & workbook options (calc mode, iterative, A1/R1C1, 1900/1904, recovery, themes, keybinds) (`3/3 conformance tests`, `40/40 oracle vectors`, `0 mismatches`)
 - [ ] `analytics-solver` — Goal Seek, Data Tables, Scenario Manager, Solver (Simplex/NLP), Analysis ToolPak
 - [ ] `auditing-views` — Precedents/dependents, Show Formulas, Evaluate Formula, Watch Window, error flags, views, status aggregates
 - [ ] `ui-grid` — Native GPU virtualized grid (60–120 FPS), ribbon UX, Command Palette, formula bar, Flash Fill, checkboxes, shortcuts
