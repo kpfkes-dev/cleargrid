@@ -32,7 +32,7 @@ jobs:
 
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Linux desktop dependencies
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -55,7 +55,7 @@ jobs:
           sha256sum "${{ matrix.cli_bin }}" "${{ matrix.desktop_bin }}" > "checksums-${{ matrix.target }}.sha256"
           cat "checksums-${{ matrix.target }}.sha256"
       - name: Upload release artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: cleargrid-${{ matrix.target }}
           path: |
