@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 4/14 — Next: `i18n-locales`**
+Progress: **Completed: 5/14 — Next: `xlsx-io`**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -11,7 +11,7 @@ Progress: **Completed: 4/14 — Next: `i18n-locales`**
 - [x] `calc-graph` — Dependency DAG, topological/parallel wave eval, cycles, iterative mode, volatility, spill (`6/6 conformance tests`, `41/41 oracle vectors`, `0 mismatches`)
 - [x] `functions-core` — Core 10-category registry (~130 built-in functions, zero stubs) (`3/3 conformance tests`, `69/69 oracle vectors`, `0 mismatches`)
 - [ ] gap: `functions-core-extended-478` — Remaining catalog to reach 478+ parity floor (Bessel, PCRE2 regex, `GROUPBY`/`PIVOTBY`, `LET`/`LAMBDA`, `FILTERXML`/`WEBSERVICE`/`IMPORT*`, full distributions & bond/coupon financial suite, Database `D*` functions)
-- [ ] `i18n-locales` — Multi-language UI, bidirectional localized formulas, RTL mirroring, CJK/IME, CLDR separators
+- [x] `i18n-locales` — Multi-language UI, bidirectional localized formulas, RTL mirroring, CJK/IME, CLDR separators (`2/2 conformance tests`, `46/46 oracle vectors`, `0 mismatches`)
 - [ ] `xlsx-io` — Lossless ECMA-376 `.xlsx`/`.xltx` round-trip, `xl/metadata.xml` (`cm`), Agile Encryption AES-256, XML Maps
 - [ ] `legacy-formats` — `[MS-XLS]` `.xls`, `[MS-XLSB]` `.xlsb`, `.ods`, XML 2003, CSV/TSV/Fixed-Width wizard
 - [ ] `formatting-print-review` — Number format engine, styles, print/PDF/A, metric-compatible fallback fonts, comments, protection

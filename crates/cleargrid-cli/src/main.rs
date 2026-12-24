@@ -9,6 +9,9 @@ use engine_core::{
 };
 use formula_parser::{parse_formula, ParseError};
 use functions_core::eval_with_core_functions;
+use i18n_locales::{
+    canonicalize_formula, format_number_locale, is_rtl, localize_formula, ui_lookup,
+};
 
 fn main() {
     let mut input = String::new();
@@ -116,6 +119,32 @@ fn main() {
                 CellValue::Image(_) => json_error("#VALUE!"),
             }
         }
+        "localize_formula" => {
+            let f = extract_json_string(trimmed, "formula").unwrap_or_default();
+            let loc = extract_json_string(trimmed, "locale").unwrap_or_else(|| "en".to_owned());
+            json_text(&localize_formula(&f, &loc))
+        }
+        "canonicalize_formula" => {
+            let f = extract_json_string(trimmed, "formula").unwrap_or_default();
+            let loc = extract_json_string(trimmed, "locale").unwrap_or_else(|| "en".to_owned());
+            json_text(&canonicalize_formula(&f, &loc))
+        }
+        "locale_direction" => {
+            let loc = extract_json_string(trimmed, "locale").unwrap_or_else(|| "en".to_owned());
+            json_text(if is_rtl(&loc) { "rtl" } else { "ltr" })
+        }
+        "ui_lookup" => {
+            let loc = extract_json_string(trimmed, "locale").unwrap_or_else(|| "en".to_owned());
+            let key = extract_json_string(trimmed, "key").unwrap_or_default();
+            json_text(ui_lookup(&loc, &key).unwrap_or(""))
+        }
+        "format_num_locale" => {
+            let val_s = extract_json_string(trimmed, "value").unwrap_or_else(|| "0".to_owned());
+            let val = val_s.parse::<f64>().unwrap_or(0.0);
+            let dec = extract_json_u32(trimmed, "decimals").unwrap_or(0) as usize;
+            let loc = extract_json_string(trimmed, "locale").unwrap_or_else(|| "en".to_owned());
+            json_text(&format_number_locale(val, dec, &loc))
+        }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };
     println!("{out}");
@@ -187,6 +216,26 @@ fn extract_json_string(json: &str, key: &str) -> Option<String> {
                 b'n' => out.push('\n'),
                 b'r' => out.push('\r'),
                 b't' => out.push('\t'),
+                b'u' => {
+                    let hex = std::str::from_utf8(bytes.get(i + 1..i + 5)?).ok()?;
+                    let code = u16::from_str_radix(hex, 16).ok()?;
+                    i += 4;
+                    if (0xD800..=0xDBFF).contains(&code)
+                        && bytes.get(i + 1) == Some(&b'\\')
+                        && bytes.get(i + 2) == Some(&b'u')
+                    {
+                        let lo_hex = std::str::from_utf8(bytes.get(i + 3..i + 7)?).ok()?;
+                        let lo = u16::from_str_radix(lo_hex, 16).ok()?;
+                        let cp = 0x10000
+                            + (((u32::from(code) - 0xD800) << 10) | (u32::from(lo) - 0xDC00));
+                        if let Some(ch) = char::from_u32(cp) {
+                            out.push(ch);
+                        }
+                        i += 6;
+                    } else if let Some(ch) = char::from_u32(u32::from(code)) {
+                        out.push(ch);
+                    }
+                }
                 _ => out.push(esc as char),
             }
             i += 1;
