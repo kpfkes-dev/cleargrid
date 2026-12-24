@@ -300,6 +300,14 @@ pub fn read_package(bytes: &[u8], limits: &ZipLimits) -> Result<WorkbookPackage,
     parts.remove("_rels/.rels");
     parts.remove("xl/_rels/workbook.xml.rels");
 
+    let shared_strings: Vec<String> = if let Some(sst_raw) = parts.remove("xl/sharedStrings.xml") {
+        let sst_xml = std::str::from_utf8(&sst_raw)
+            .map_err(|_| PackageError::CorruptXml("invalid utf8 sharedStrings.xml".to_owned()))?;
+        parse_shared_strings_xml(sst_xml)?
+    } else {
+        Vec::new()
+    };
+
     let wb_raw = parts
         .remove("xl/workbook.xml")
         .ok_or_else(|| PackageError::CorruptXml("missing xl/workbook.xml".to_owned()))?;
@@ -335,7 +343,7 @@ pub fn read_package(bytes: &[u8], limits: &ZipLimits) -> Result<WorkbookPackage,
             let s_xml = std::str::from_utf8(&s_bytes)
                 .map_err(|_| PackageError::CorruptXml(format!("invalid utf8 {sheet_path}")))?;
             validate_xml_safety(s_xml)?;
-            parse_sheet_xml(s_xml, &mut sheet)?;
+            parse_sheet_xml(s_xml, &shared_strings, &mut sheet)?;
         }
 
         pkg.sheets.push(sheet);
@@ -365,7 +373,47 @@ pub fn read_package(bytes: &[u8], limits: &ZipLimits) -> Result<WorkbookPackage,
     Ok(pkg)
 }
 
-fn parse_sheet_xml(xml: &str, sheet: &mut SheetModel) -> Result<(), PackageError> {
+/// Parses `xl/sharedStrings.xml` supporting plain `<t>`, `xml:space="preserve"`, and rich-text `<r><t>` runs.
+pub fn parse_shared_strings_xml(xml: &str) -> Result<Vec<String>, PackageError> {
+    validate_xml_safety(xml)?;
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(pos) = rest.find("<si>") {
+        let start = pos + 4;
+        let end = rest[start..]
+            .find("</si>")
+            .ok_or_else(|| PackageError::CorruptXml("unclosed <si>".to_owned()))?;
+        let si_body = &rest[start..start + end];
+        let mut combined = String::new();
+        let mut t_rest = si_body;
+        while let Some(t_pos) = t_rest.find("<t") {
+            let after_t = &t_rest[t_pos + 2..];
+            let first = after_t.chars().next().unwrap_or(' ');
+            if first != '>' && !first.is_ascii_whitespace() {
+                t_rest = after_t;
+                continue;
+            }
+            if let Some(gt) = after_t.find('>') {
+                if after_t[..gt].ends_with('/') {
+                    t_rest = &after_t[gt + 1..];
+                    continue;
+                }
+                let t_body = &after_t[gt + 1..];
+                if let Some(t_end) = t_body.find("</t>") {
+                    combined.push_str(&xml_unescape(&t_body[..t_end]));
+                    t_rest = &t_body[t_end + 4..];
+                    continue;
+                }
+            }
+            break;
+        }
+        out.push(combined);
+        rest = &rest[start + end + 5..];
+    }
+    Ok(out)
+}
+
+fn parse_sheet_xml(xml: &str, shared_strings: &[String], sheet: &mut SheetModel) -> Result<(), PackageError> {
     // Hidden columns.
     let mut col_rest = xml;
     while let Some(pos) = col_rest.find("<col ") {
@@ -445,6 +493,14 @@ fn parse_sheet_xml(xml: &str, sheet: &mut SheetModel) -> Result<(), PackageError
                         parse_error_code(&v)
                             .map(CellValue::Error)
                             .unwrap_or(CellValue::Error(CellError::Value))
+                    }
+                    Some("s") => {
+                        let idx = extract_element(body, "v")
+                            .and_then(|v| v.trim().parse::<usize>().ok());
+                        match idx.and_then(|i| shared_strings.get(i)) {
+                            Some(s) => CellValue::Text(s.clone()),
+                            None => CellValue::Error(CellError::Ref),
+                        }
                     }
                     Some("inlineStr") => {
                         let v = extract_element(body, "t").map(|s| xml_unescape(&s)).unwrap_or_default();
