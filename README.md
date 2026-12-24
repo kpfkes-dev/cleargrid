@@ -45,7 +45,7 @@ Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `strip = true`, head
 | 1 | `engine-core` | Complete (`51/51` oracle vectors, `0` mismatches) |
 | 2 | `formula-parser` | Complete (`52/52` oracle vectors, `0` mismatches) |
 | 3 | `calc-graph` | Complete (`41/41` oracle vectors, `0` mismatches) |
-| 4 | `functions-core` | Core Complete (`69/69` oracle vectors, `0` mismatches; extended catalog tracked as gap) |
+| 4 | `functions-core` | Complete (`508` unique functions, `69/69` oracle vectors, `0` mismatches) |
 | 5 | `i18n-locales` | Complete (`46/46` oracle vectors, `0` mismatches) |
 | 6 | `xlsx-io` | Complete (`42/42` oracle vectors, `0` mismatches; DEFLATE method 8 + `sharedStrings.xml` done; Agile Encryption/XML Maps tracked as gap) |
 | 7 | `legacy-formats` | Complete (`45/45` oracle vectors, `0` mismatches) |

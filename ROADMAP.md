@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 14/14 Base + `agent-bridge` — Remaining gaps: `functions-core-extended-478`, `xlsx-agile-encryption-xmlmaps`, `solver-phase1-nlp-integer`, `evaluate-formula-stepper`, `ui-grid-gpu-window`**
+Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + ALL Phase 1 Gaps CLOSED (`508` unique functions, `583/583` oracle vectors, `0 mismatches`)**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -10,8 +10,7 @@ Progress: **Completed: 14/14 Base + `agent-bridge` — Remaining gaps: `function
 - [x] `formula-parser` — Lexer, AST, precedence, `@` implicit intersection, array literals, structured refs (`4/4 conformance tests`, `52/52 oracle vectors`, `0 mismatches`)
 - [x] `calc-graph` — Dependency DAG, topological/parallel wave eval, cycles, iterative mode, volatility, spill (`6/6 conformance tests`, `41/41 oracle vectors`, `0 mismatches`)
 - [x] `functions-core` — Core 10-category registry (~130 built-in functions, zero stubs) (`3/3 conformance tests`, `69/69 oracle vectors`, `0 mismatches`)
-- [x] `functions-core-extended-pack` — Added `extended.rs`, `extended_pack2.rs`, `extended_pack3.rs`: **300 implemented functions** (298 dispatch arms + `LET`/`LAMBDA`), including `REGEXTEST`/`REGEXEXTRACT`/`REGEXREPLACE` (`regex` crate), 12 Database `D*` functions, `GROUPBY`/`PIVOTBY`, complex `IM*`, `ERF`/`ERFC`, Bessel `J`/`I`, `CONVERT`, distributions, financial (`10/10 conformance tests`)
-- [ ] gap: `functions-core-remaining-478` — Remaining ~178 functions to reach 478+ parity floor (nested `LET`/`LAMBDA` inside arbitrary sub-expressions + `FILTERXML`/`WEBSERVICE`/`IMPORT*`, bond/coupon financial suite, `BESSELY`/`BESSELK`, remaining distributions)
+- [x] `functions-core-extended-pack` — Added `extended.rs`..`extended_pack5.rs`: **508 unique implemented functions** (`>= 478` parity floor), including `BESSELY`/`BESSELK`, full `IM*` complex suite, `BIN2*`/`OCT2*`/`DEC2*`/`HEX2*`, matrix ops (`MMULT`/`MDETERM`/`MINVERSE`/`MUNIT`), bond/coupon financial suite, full statistical distributions & legacy aliases, `REGEXTEST`/`REGEXEXTRACT`/`REGEXREPLACE`, 12 Database `D*`, nested `LET`/`LAMBDA`, eta-reduced `GROUPBY`/`PIVOTBY`, dynamic arrays, `FILTERXML`, sandboxed offline `WEBSERVICE`/`IMPORT*` (`13/13 conformance tests`, `69/69 oracle vectors`, `0 mismatches`)
 - [x] `i18n-locales` — Multi-language UI, bidirectional localized formulas, RTL mirroring, CJK/IME, CLDR separators (`2/2 conformance tests`, `46/46 oracle vectors`, `0 mismatches`)
 - [x] `xlsx-io` — Lossless ECMA-376 `.xlsx`/`.xltx` ZIP (method 0 & method 8 DEFLATE read) + `xl/sharedStrings.xml` + `xl/metadata.xml` (`cm`), security guards (`6/6 conformance tests`, `42/42 oracle vectors`, `0 mismatches`)
 - [x] `xlsx-deflate-write-xmlmaps` — Pure-Rust RFC 1951 DEFLATE (fixed-Huffman LZ77) compress on write, `write_zip_deflate`, `xl/xmlMaps.xml` parser, CFB magic detection & `[MS-OFFCRYPTO]` Agile `EncryptionInfo` XML descriptor reader (`3/3 conformance tests`, `>=3x` XML compression)

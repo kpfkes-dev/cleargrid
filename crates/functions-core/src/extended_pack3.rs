@@ -452,6 +452,172 @@ fn eval_pivotby(args: &[CellValue]) -> CellValue {
     CellValue::Array { rows: total_rows, cols: total_cols, values: out }
 }
 
+/// Rewrites nested `LET(...)`, `LAMBDA(...)(...)`, and eta-reduced `GROUPBY`/`PIVOTBY`
+/// calls inside arbitrary formula expressions before passing to the standard parser/evaluator.
+pub fn rewrite_let_lambda(
+    formula: &str,
+    eval_fn: &dyn Fn(&str) -> CellValue,
+    depth: usize,
+) -> String {
+    if depth > 12 {
+        return formula.to_owned();
+    }
+    let trimmed = formula.trim();
+    let has_eq = trimmed.starts_with('=');
+    let body = trimmed.strip_prefix('=').unwrap_or(trimmed);
+
+    let mut out = String::with_capacity(body.len());
+    let mut i = 0;
+    let bytes = body.as_bytes();
+    let mut in_str = false;
+
+    while i < bytes.len() {
+        let ch = body[i..].chars().next().unwrap();
+        if ch == '"' {
+            in_str = !in_str;
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if !in_str && (ch.is_ascii_alphabetic() || ch == '_') {
+            let prev_is_ident = i > 0
+                && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_' || bytes[i - 1] == b'.');
+            if !prev_is_ident {
+                let start = i;
+                while i < bytes.len()
+                    && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'.')
+                {
+                    i += 1;
+                }
+                let ident = &body[start..i];
+                let upper = ident.to_ascii_uppercase();
+                if bytes.get(i) == Some(&b'(') && (upper == "LET" || upper == "LAMBDA") {
+                    let rest = &body[i + 1..];
+                    if let Some(close_idx) = find_matching_paren(rest) {
+                        let inner = &rest[..close_idx];
+                        let after = &rest[close_idx + 1..];
+                        if upper == "LET" {
+                            let val = eval_let_inner(inner, eval_fn, depth + 1);
+                            out.push_str(&cell_value_to_formula_lit(&val).unwrap_or_else(|| "#VALUE!".to_owned()));
+                            i = i + 1 + close_idx + 1;
+                            continue;
+                        } else {
+                            let after_trim_len = after.len() - after.trim_start().len();
+                            let after_t = after.trim_start();
+                            if after_t.starts_with('(') {
+                                if let Some(call_close) = find_matching_paren(&after_t[1..]) {
+                                    let call_inner = &after_t[1..1 + call_close];
+                                    let val = eval_lambda_call(inner, call_inner, eval_fn, depth + 1);
+                                    out.push_str(&cell_value_to_formula_lit(&val).unwrap_or_else(|| "#VALUE!".to_owned()));
+                                    i = i + 1 + close_idx + 1 + after_trim_len + 1 + call_close + 1;
+                                    continue;
+                                }
+                            }
+                            // Unapplied LAMBDA (e.g. passed to GROUPBY/PIVOTBY): emit bare string/name if simple
+                            out.push_str(ident);
+                            continue;
+                        }
+                    }
+                } else if bytes.get(i) == Some(&b'(') && (upper == "GROUPBY" || upper == "PIVOTBY") {
+                    let rest = &body[i + 1..];
+                    if let Some(close_idx) = find_matching_paren(rest) {
+                        let inner = &rest[..close_idx];
+                        let mut args = split_top_level_args(inner);
+                        let fn_idx = if upper == "GROUPBY" { 2 } else { 3 };
+                        if let Some(fn_arg) = args.get_mut(fn_idx) {
+                            let t = fn_arg.trim();
+                            let t_up = t.to_ascii_uppercase();
+                            // Eta-reduced identifier like SUM, AVERAGE, COUNT, MIN, MAX -> "SUM"
+                            if !t.starts_with('"')
+                                && !t.is_empty()
+                                && t.bytes().all(|b| b.is_ascii_alphabetic() || b == b'_' || b == b'.')
+                            {
+                                *fn_arg = format!("\"{t_up}\"");
+                            } else if t_up.starts_with("LAMBDA(") && t.ends_with(')') {
+                                // Extract inner function name from LAMBDA(x, SUM(x)) -> "SUM"
+                                let l_inner = &t[7..t.len() - 1];
+                                let parts = split_top_level_args(l_inner);
+                                if let Some(lbody) = parts.last() {
+                                    if let Some(paren) = lbody.find('(') {
+                                        let agg = lbody[..paren].trim().to_ascii_uppercase();
+                                        *fn_arg = format!("\"{agg}\"");
+                                    }
+                                }
+                            }
+                        }
+                        let rebuilt = args.join(",");
+                        out.push_str(&format!("{ident}({rebuilt})"));
+                        i = i + 1 + close_idx + 1;
+                        continue;
+                    }
+                }
+                out.push_str(ident);
+                continue;
+            }
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    if has_eq {
+        format!("={out}")
+    } else {
+        out
+    }
+}
+
+fn eval_let_inner(
+    inner: &str,
+    eval_fn: &dyn Fn(&str) -> CellValue,
+    depth: usize,
+) -> CellValue {
+    let args = split_top_level_args(inner);
+    if args.len() < 3 || args.len() % 2 == 0 {
+        return CellValue::Error(CellError::Value);
+    }
+    let mut bindings: Vec<(String, String)> = Vec::new();
+    let mut i = 0;
+    while i + 1 < args.len() {
+        let name = args[i].trim().to_owned();
+        let sub = substitute_idents(&args[i + 1], &bindings);
+        let rewritten = rewrite_let_lambda(&format!("={sub}"), eval_fn, depth);
+        let val = eval_fn(&rewritten);
+        let Some(lit) = cell_value_to_formula_lit(&val) else {
+            return CellValue::Error(CellError::Value);
+        };
+        bindings.push((name, lit));
+        i += 2;
+    }
+    let final_sub = substitute_idents(args.last().unwrap(), &bindings);
+    let final_rw = rewrite_let_lambda(&format!("={final_sub}"), eval_fn, depth);
+    eval_fn(&final_rw)
+}
+
+fn eval_lambda_call(
+    lambda_inner: &str,
+    call_inner: &str,
+    eval_fn: &dyn Fn(&str) -> CellValue,
+    depth: usize,
+) -> CellValue {
+    let l_args = split_top_level_args(lambda_inner);
+    let call_args = split_top_level_args(call_inner);
+    if l_args.len() < 2 || call_args.len() != l_args.len() - 1 {
+        return CellValue::Error(CellError::Value);
+    }
+    let mut bindings: Vec<(String, String)> = Vec::new();
+    for (param, carg) in l_args[..l_args.len() - 1].iter().zip(call_args.iter()) {
+        let rw = rewrite_let_lambda(&format!("={carg}"), eval_fn, depth);
+        let val = eval_fn(&rw);
+        let Some(lit) = cell_value_to_formula_lit(&val) else {
+            return CellValue::Error(CellError::Value);
+        };
+        bindings.push((param.trim().to_owned(), lit));
+    }
+    let final_sub = substitute_idents(l_args.last().unwrap(), &bindings);
+    let final_rw = rewrite_let_lambda(&format!("={final_sub}"), eval_fn, depth);
+    eval_fn(&final_rw)
+}
+
 /// Evaluates top-level `=LET(name1, expr1, ..., body)` and `=LAMBDA(p1, ..., body)(arg1, ...)`
 /// via lexical text substitution before delegating to the standard formula evaluator.
 pub fn try_eval_let_lambda(
@@ -461,24 +627,8 @@ pub fn try_eval_let_lambda(
     let body = formula.trim().strip_prefix('=').unwrap_or(formula.trim()).trim();
     let upper = body.to_ascii_uppercase();
     if upper.starts_with("LET(") && body.ends_with(')') {
-        let inner = &body[4..body.len() - 1];
-        let args = split_top_level_args(inner);
-        if args.len() < 3 || args.len() % 2 == 0 {
-            return Some(CellValue::Error(CellError::Value));
-        }
-        let mut bindings: Vec<(String, String)> = Vec::new();
-        let mut i = 0;
-        while i + 1 < args.len() {
-            let name = args[i].trim().to_owned();
-            let raw_expr = substitute_idents(&args[i + 1], &bindings);
-            let val = eval_fn(&format!("={raw_expr}"));
-            bindings.push((name, cell_value_to_formula_lit(&val)?));
-            i += 2;
-        }
-        let final_expr = substitute_idents(args.last()?, &bindings);
-        return Some(eval_fn(&format!("={final_expr}")));
+        return Some(eval_let_inner(&body[4..body.len() - 1], eval_fn, 0));
     }
-
     if upper.starts_with("LAMBDA(") {
         let rest = &body[7..];
         let Some(close_idx) = find_matching_paren(rest) else {
@@ -489,18 +639,12 @@ pub fn try_eval_let_lambda(
         if !(after.starts_with('(') && after.ends_with(')')) {
             return Some(CellValue::Error(CellError::Calc));
         }
-        let l_args = split_top_level_args(lambda_inner);
-        let call_args = split_top_level_args(&after[1..after.len() - 1]);
-        if l_args.len() < 2 || call_args.len() != l_args.len() - 1 {
-            return Some(CellValue::Error(CellError::Value));
-        }
-        let mut bindings: Vec<(String, String)> = Vec::new();
-        for (param, carg) in l_args[..l_args.len() - 1].iter().zip(call_args.iter()) {
-            let val = eval_fn(&format!("={carg}"));
-            bindings.push((param.trim().to_owned(), cell_value_to_formula_lit(&val)?));
-        }
-        let final_expr = substitute_idents(l_args.last()?, &bindings);
-        return Some(eval_fn(&format!("={final_expr}")));
+        return Some(eval_lambda_call(
+            lambda_inner,
+            &after[1..after.len() - 1],
+            eval_fn,
+            0,
+        ));
     }
     None
 }
