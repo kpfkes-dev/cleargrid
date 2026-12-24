@@ -22,7 +22,8 @@ Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `strip = true`, head
 - **100,000-row CSV parse + type inference (500,000 fields):** `59.27 ms` — budget `< 500 ms`
 - **1,000 viewport queries over 1,048,576 rows (500 sparse overrides):** `2.25 ms`
 - **Oracle parity:** `583/583` vectors across 14 contract modules (`0` mismatches)
-- **Native GPU window (`wgpu`/`winit`) & idle RAM / 100 MB `.xlsx`:** pending `ui-grid-gpu-window` and `xlsx-agile-encryption-xmlmaps` gaps
+- **Native desktop (`cleargrid-desktop.exe`, `wgpu 24` + `winit 0.30` + `fontdue`):** `3.943 MB` stripped binary, `1361.8 FPS` scroll bench (`0.73 ms/frame`), idle RAM `166.52 MB` WorkingSet / `195.43 MB` Private (exceeds `< 40 MB` target — tracked as `desktop-idle-ram-under-40mb` gap)
+- **Headless engine (`cleargrid-cli.exe`):** `560.5 KB` stripped binary, `10.4 ms` avg cold start, `59.27 ms` 100k CSV
 
 ---
 
