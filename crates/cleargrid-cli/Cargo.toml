@@ -17,6 +17,7 @@ settings-engine = { path = "../settings-engine" }
 analytics-solver = { path = "../analytics-solver" }
 auditing-views = { path = "../auditing-views" }
 ui-grid = { path = "../ui-grid" }
+tables-charts = { path = "../tables-charts" }
 
 [lints]
 workspace = true

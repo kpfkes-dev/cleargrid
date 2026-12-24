@@ -36,6 +36,7 @@ dependencies = [
  "i18n-locales",
  "legacy-formats",
  "settings-engine",
+ "tables-charts",
  "ui-grid",
  "xlsx-io",
 ]

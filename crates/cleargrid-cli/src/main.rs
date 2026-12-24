@@ -32,6 +32,11 @@ use settings_engine::{
     clamp_autosave_secs, clamp_font_size, clamp_sheet_count, shortcut_for, CalcMode, KeyAction,
     Platform,
 };
+use tables_charts::{
+    chart_axis_bounds, eval_cond_rules, filter_rows, pivot_aggregate, sparkline_normalize,
+    validate_cell, CondPredicate, CondRule, FilterPredicate, PivotAgg, Slicer, TableDef,
+    ValidationRule,
+};
 use ui_grid::{
     autofill_numeric, autofill_text_num, cycle_ref_abs, flash_fill_infer_apply, toggle_checkbox,
     AxisLayout, CommandRegistry, Selection,
@@ -677,6 +682,140 @@ fn main() {
             let v = extract_json_u32(trimmed, "val").unwrap_or(0) != 0;
             let out = toggle_checkbox(v);
             format!("{{\"type\":\"bool\",\"value\":{out}}}")
+        }
+        "tbl_col_idx" => {
+            let hdr_s = extract_json_string(trimmed, "headers").unwrap_or_default();
+            let col = extract_json_string(trimmed, "col").unwrap_or_default();
+            let headers: Vec<&str> = hdr_s.split(',').collect();
+            let tbl = TableDef::new("T", 1, 10, headers);
+            match tbl.column_index(&col) {
+                Some(i) => json_number(i as f64),
+                None => json_error("#REF!"),
+            }
+        }
+        "filter_rows" => {
+            let pred_s = extract_json_string(trimmed, "pred").unwrap_or_default();
+            let arg = extract_json_string(trimmed, "arg").unwrap_or_default();
+            let vals_s = extract_json_string(trimmed, "values").unwrap_or_default();
+            let vals: Vec<&str> = vals_s.split(',').collect();
+            let pred = match pred_s.as_str() {
+                "gt" => FilterPredicate::NumGt(arg.parse::<f64>().unwrap_or(0.0)),
+                "ge" => FilterPredicate::NumGe(arg.parse::<f64>().unwrap_or(0.0)),
+                "lt" => FilterPredicate::NumLt(arg.parse::<f64>().unwrap_or(0.0)),
+                "le" => FilterPredicate::NumLe(arg.parse::<f64>().unwrap_or(0.0)),
+                "contains" => FilterPredicate::TextContains(arg),
+                "in" => FilterPredicate::InList(arg.split('|').map(str::to_owned).collect()),
+                _ => FilterPredicate::TextEquals(arg),
+            };
+            let s = filter_rows(&vals, &pred)
+                .iter()
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            json_text(&s)
+        }
+        "validate" => {
+            let rule_s = extract_json_string(trimmed, "rule").unwrap_or_default();
+            let val = extract_json_string(trimmed, "val").unwrap_or_default();
+            let rule = match rule_s.as_str() {
+                "whole" => ValidationRule::WholeNumber {
+                    min: parse_f64_field(trimmed, "min", 0.0) as i64,
+                    max: parse_f64_field(trimmed, "max", 0.0) as i64,
+                },
+                "decimal" => ValidationRule::Decimal {
+                    min: parse_f64_field(trimmed, "min", 0.0),
+                    max: parse_f64_field(trimmed, "max", 0.0),
+                },
+                "list" => ValidationRule::List(
+                    extract_json_string(trimmed, "items")
+                        .unwrap_or_default()
+                        .split('|')
+                        .map(str::to_owned)
+                        .collect(),
+                ),
+                _ => ValidationRule::TextLength {
+                    min: parse_f64_field(trimmed, "min", 0.0) as usize,
+                    max: parse_f64_field(trimmed, "max", 0.0) as usize,
+                },
+            };
+            let ok = validate_cell(&rule, &val);
+            format!("{{\"type\":\"bool\",\"value\":{ok}}}")
+        }
+        "cond_fmt" => {
+            let val = extract_json_string(trimmed, "val").unwrap_or_default();
+            let scenario = extract_json_string(trimmed, "scenario").unwrap_or_default();
+            let rules = match scenario.as_str() {
+                "stop_at_p1" => vec![
+                    CondRule { priority: 2, stop_if_true: false, dxf_id: 20, pred: CondPredicate::GreaterThan(20.0) },
+                    CondRule { priority: 1, stop_if_true: true, dxf_id: 10, pred: CondPredicate::GreaterThan(50.0) },
+                ],
+                "fallthrough" => vec![
+                    CondRule { priority: 1, stop_if_true: false, dxf_id: 10, pred: CondPredicate::GreaterThan(50.0) },
+                    CondRule { priority: 2, stop_if_true: false, dxf_id: 20, pred: CondPredicate::GreaterThan(20.0) },
+                ],
+                _ => vec![
+                    CondRule { priority: 5, stop_if_true: false, dxf_id: 50, pred: CondPredicate::GreaterThan(10.0) },
+                    CondRule { priority: 1, stop_if_true: false, dxf_id: 99, pred: CondPredicate::GreaterThan(50.0) },
+                ],
+            };
+            let s = eval_cond_rules(&rules, &val)
+                .iter()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            json_text(&s)
+        }
+        "pivot" => {
+            let agg_s = extract_json_string(trimmed, "agg").unwrap_or_default();
+            let raw = extract_json_string(trimmed, "rows").unwrap_or_default();
+            let mut rows = Vec::new();
+            for pair in raw.split(',').filter(|s| !s.is_empty()) {
+                if let Some((k, v)) = pair.split_once(':') {
+                    if let Ok(n) = v.parse::<f64>() {
+                        rows.push((k, n));
+                    }
+                }
+            }
+            let agg = match agg_s.as_str() {
+                "count" => PivotAgg::Count,
+                "avg" => PivotAgg::Average,
+                "min" => PivotAgg::Min,
+                "max" => PivotAgg::Max,
+                _ => PivotAgg::Sum,
+            };
+            let s = pivot_aggregate(&rows, agg)
+                .into_iter()
+                .map(|(k, v)| {
+                    if v.fract() == 0.0 && v.abs() < 1e15 {
+                        format!("{k}={}", v as i64)
+                    } else {
+                        format!("{k}={v}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            json_text(&s)
+        }
+        "slicer" => {
+            let sel = extract_json_string(trimmed, "selected").unwrap_or_default();
+            let val = extract_json_string(trimmed, "val").unwrap_or_default();
+            let mut slc = Slicer::new();
+            for item in sel.split('|').filter(|s| !s.is_empty()) {
+                slc.select(item);
+            }
+            let ok = slc.matches(&val);
+            format!("{{\"type\":\"bool\",\"value\":{ok}}}")
+        }
+        "sparkline" => {
+            let data = parse_f64_csv(trimmed, "data");
+            json_text(&format_f64_csv(&sparkline_normalize(&data)))
+        }
+        "chart_axis" => {
+            let data = parse_f64_csv(trimmed, "data");
+            match chart_axis_bounds(&data) {
+                Some((a, b)) => json_text(&format_f64_csv(&[a, b])),
+                None => json_text(""),
+            }
         }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };

@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 12/14 — Next: `tables-charts`**
+Progress: **Completed: 13/14 — Next: `parity-hardening`**
 
 ## Phase 0 — Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -23,7 +23,7 @@ Progress: **Completed: 12/14 — Next: `tables-charts`**
 - [ ] gap: `evaluate-formula-stepper` — Step-by-step sub-expression reduction tracer for Evaluate Formula / X-Ray Debugger
 - [x] `ui-grid` — Native GPU virtualized grid (60–120 FPS), ribbon UX, Command Palette, formula bar, Flash Fill, checkboxes, shortcuts (`3/3 conformance tests`, `32/32 oracle vectors`, `0 mismatches` — headless core)
 - [ ] gap: `ui-grid-gpu-window` — Native OS window + `wgpu`/`winit` GPU text/glyph renderer, IME, HiDPI swapchain, 60–120 FPS scroll benchmark
-- [ ] `tables-charts` — Tables, AutoFilter, Data Validation, CondFmt (`priority`/`stopIfTrue`/`dxf`), Pivot Tables, Slicers, Sparklines, Charts
+- [x] `tables-charts` — Tables, AutoFilter, Data Validation, CondFmt (`priority`/`stopIfTrue`/`dxf`), Pivot Tables, Slicers, Sparklines, Charts (`3/3 conformance tests`, `33/33 oracle vectors`, `0 mismatches`)
 - [ ] `parity-hardening` — Stress/fuzz suite, 100k+ row & 100MB+ `.xlsx` benchmarks, cold-start/RAM/binary size gates, gap sweep
 
 ## Additional Modules (Integrated in Phase 1 Track)

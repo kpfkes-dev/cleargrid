@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `auditing-views`: precedents/dependents, Show Formulas, Watch Window, error flags, freeze panes, status aggregates.
 
