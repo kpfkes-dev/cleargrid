@@ -2,6 +2,9 @@
 
 //! ClearGrid `auditing-views`: precedents/dependents, Show Formulas, Watch Window, error flags, freeze panes, status aggregates.
 
+pub mod stepper;
+pub use stepper::{evaluate_formula_steps, EvalStep};
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Cycle-safe directed auditing graph for precedents and dependents.

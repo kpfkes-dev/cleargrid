@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `agent-bridge`: built-in MCP / JSON-RPC 2.0 server with `read_only` default and undoable transactional edits.
 

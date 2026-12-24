@@ -21,7 +21,7 @@ Progress: **Completed: 14/14 Base + `agent-bridge` — Remaining gaps: `function
 - [x] `analytics-solver` — Goal Seek, Data Tables, Scenario Manager, Solver (Simplex/NLP), Analysis ToolPak (`3/3 conformance tests`, `41/41 oracle vectors`, `0 mismatches`)
 - [ ] gap: `solver-phase1-nlp-integer` — Phase-I Simplex for `>=`/`=`/negative-RHS constraints, NLP/GRG nonlinear solver, integer/binary branch-and-bound
 - [x] `auditing-views` — Precedents/dependents, Show Formulas, Evaluate Formula, Watch Window, error flags, views, status aggregates (`3/3 conformance tests`, `37/37 oracle vectors`, `0 mismatches`)
-- [ ] gap: `evaluate-formula-stepper` — Step-by-step sub-expression reduction tracer for Evaluate Formula / X-Ray Debugger
+- [x] `evaluate-formula-stepper` — Step-by-step sub-expression reduction tracer for Evaluate Formula / X-Ray Debugger (`2/2 conformance tests`)
 - [x] `ui-grid` — Native GPU virtualized grid (60–120 FPS), ribbon UX, Command Palette, formula bar, Flash Fill, checkboxes, shortcuts (`3/3 conformance tests`, `32/32 oracle vectors`, `0 mismatches` — headless core)
 - [ ] gap: `ui-grid-gpu-window` — Native OS window + `wgpu`/`winit` GPU text/glyph renderer, IME, HiDPI swapchain, 60–120 FPS scroll benchmark
 - [x] `tables-charts` — Tables, AutoFilter, Data Validation, CondFmt (`priority`/`stopIfTrue`/`dxf`), Pivot Tables, Slicers, Sparklines, Charts (`3/3 conformance tests`, `33/33 oracle vectors`, `0 mismatches`)
