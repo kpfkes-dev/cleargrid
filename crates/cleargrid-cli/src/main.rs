@@ -8,6 +8,7 @@ use engine_core::{
     resolve_r1c1_ref, CellCoord, CellValue,
 };
 use formula_parser::{parse_formula, ParseError};
+use functions_core::eval_with_core_functions;
 
 fn main() {
     let mut input = String::new();
@@ -94,6 +95,18 @@ fn main() {
         "eval_expr" => {
             let f = extract_json_string(trimmed, "formula").unwrap_or_default();
             match eval_standalone_formula(&f) {
+                CellValue::Number(v) => json_number(v),
+                CellValue::Text(s) => json_text(&s),
+                CellValue::Bool(b) => format!("{{\"type\":\"bool\",\"value\":{b}}}"),
+                CellValue::Error(e) => json_error(e.as_str()),
+                CellValue::Empty => json_text(""),
+                CellValue::Array { .. } => json_error("#VALUE!"),
+                CellValue::Image(_) => json_error("#VALUE!"),
+            }
+        }
+        "eval_fn" => {
+            let f = extract_json_string(trimmed, "formula").unwrap_or_default();
+            match eval_with_core_functions(&f) {
                 CellValue::Number(v) => json_number(v),
                 CellValue::Text(s) => json_text(&s),
                 CellValue::Bool(b) => format!("{{\"type\":\"bool\",\"value\":{b}}}"),
