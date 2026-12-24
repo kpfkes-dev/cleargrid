@@ -1,0 +1,43 @@
+{
+  "module": "ui-grid",
+  "vectors": [
+    { "id": "vp_rows_top", "op": "visible_range", "count": 1000, "default_sz": 20, "scroll": 0, "viewport": 100, "formula": "rows(0,100)", "expected_type": "text", "expected_value": "1..5" },
+    { "id": "vp_rows_mid", "op": "visible_range", "count": 1000, "default_sz": 20, "scroll": 100, "viewport": 50, "formula": "rows(100,50)", "expected_type": "text", "expected_value": "6..8" },
+    { "id": "vp_rows_million", "op": "visible_range", "count": 1048576, "default_sz": 20, "scroll": 20000000, "viewport": 60, "formula": "rows(20M,60)", "expected_type": "text", "expected_value": "1000001..1000003" },
+    { "id": "vp_cols_top", "op": "visible_range", "count": 16384, "default_sz": 80, "scroll": 0, "viewport": 250, "formula": "cols(0,250)", "expected_type": "text", "expected_value": "1..4" },
+    { "id": "vp_hit_1", "op": "hit_test", "count": 1000, "default_sz": 20, "offset": 0, "formula": "hit(0)", "expected_type": "number", "expected_value": 1.0 },
+    { "id": "vp_hit_2", "op": "hit_test", "count": 1000, "default_sz": 20, "offset": 19, "formula": "hit(19)", "expected_type": "number", "expected_value": 1.0 },
+    { "id": "vp_hit_3", "op": "hit_test", "count": 1000, "default_sz": 20, "offset": 20, "formula": "hit(20)", "expected_type": "number", "expected_value": 2.0 },
+    { "id": "vp_hit_hidden", "op": "hit_test_hidden", "count": 10, "default_sz": 20, "hidden": 2, "offset": 25, "formula": "hit_hidden(25)", "expected_type": "number", "expected_value": 3.0 },
+
+    { "id": "sel_norm", "op": "sel_bounds", "r1": 5, "c1": 4, "r2": 2, "c2": 1, "formula": "bounds(5,4..2,1)", "expected_type": "text", "expected_value": "2,1,5,4" },
+    { "id": "sel_row", "op": "sel_row", "row": 7, "formula": "Shift+Space(7)", "expected_type": "text", "expected_value": "7,1,7,16384" },
+    { "id": "sel_col", "op": "sel_col", "col": 3, "formula": "Ctrl+Space(3)", "expected_type": "text", "expected_value": "1,3,1048576,3" },
+
+    { "id": "f4_1", "op": "cycle_f4", "token": "A1", "formula": "F4(A1)", "expected_type": "text", "expected_value": "$A$1" },
+    { "id": "f4_2", "op": "cycle_f4", "token": "$A$1", "formula": "F4($A$1)", "expected_type": "text", "expected_value": "A$1" },
+    { "id": "f4_3", "op": "cycle_f4", "token": "A$1", "formula": "F4(A$1)", "expected_type": "text", "expected_value": "$A1" },
+    { "id": "f4_4", "op": "cycle_f4", "token": "$A1", "formula": "F4($A1)", "expected_type": "text", "expected_value": "A1" },
+    { "id": "f4_5", "op": "cycle_f4", "token": "BC42", "formula": "F4(BC42)", "expected_type": "text", "expected_value": "$BC$42" },
+    { "id": "f4_noop", "op": "cycle_f4", "token": "SUM", "formula": "F4(SUM)", "expected_type": "text", "expected_value": "SUM" },
+
+    { "id": "fill_num_1", "op": "autofill_num", "data": "1,2", "count": 3, "formula": "fill(1,2)", "expected_type": "text", "expected_value": "3,4,5" },
+    { "id": "fill_num_2", "op": "autofill_num", "data": "10,20", "count": 3, "formula": "fill(10,20)", "expected_type": "text", "expected_value": "30,40,50" },
+    { "id": "fill_num_single", "op": "autofill_num", "data": "7", "count": 3, "formula": "fill(7)", "expected_type": "text", "expected_value": "7,7,7" },
+    { "id": "fill_txt_1", "op": "autofill_txt", "a": "Item 1", "b": "Item 2", "count": 2, "formula": "fill(Item 1, Item 2)", "expected_type": "text", "expected_value": "Item 3,Item 4" },
+    { "id": "fill_txt_q", "op": "autofill_txt", "a": "Q1", "b": "Q2", "count": 2, "formula": "fill(Q1, Q2)", "expected_type": "text", "expected_value": "Q3,Q4" },
+
+    { "id": "ff_upper", "op": "flash_fill", "ex_in": "john", "ex_out": "JOHN", "target": "mary", "formula": "ff(upper)", "expected_type": "text", "expected_value": "MARY" },
+    { "id": "ff_lower", "op": "flash_fill", "ex_in": "JOHN", "ex_out": "john", "target": "MARY", "formula": "ff(lower)", "expected_type": "text", "expected_value": "mary" },
+    { "id": "ff_first", "op": "flash_fill", "ex_in": "John Doe", "ex_out": "John", "target": "Jane Smith", "formula": "ff(first)", "expected_type": "text", "expected_value": "Jane" },
+    { "id": "ff_last", "op": "flash_fill", "ex_in": "John Doe", "ex_out": "Doe", "target": "Jane Smith", "formula": "ff(last)", "expected_type": "text", "expected_value": "Smith" },
+    { "id": "ff_none", "op": "flash_fill", "ex_in": "abc", "ex_out": "xyz", "target": "123", "formula": "ff(none)", "expected_type": "text", "expected_value": "" },
+
+    { "id": "cmd_prefix", "op": "cmd_search", "query": "sort", "formula": "search(sort)", "expected_type": "text", "expected_value": "sort_asc" },
+    { "id": "cmd_sub", "op": "cmd_search", "query": "pivot", "formula": "search(pivot)", "expected_type": "text", "expected_value": "insert_pivot" },
+    { "id": "cmd_none", "op": "cmd_search", "query": "zzzz", "formula": "search(zzzz)", "expected_type": "text", "expected_value": "" },
+
+    { "id": "chk_on", "op": "toggle_chk", "val": 0, "formula": "toggle(false)", "expected_type": "bool", "expected_value": true },
+    { "id": "chk_off", "op": "toggle_chk", "val": 1, "formula": "toggle(true)", "expected_type": "bool", "expected_value": false }
+  ]
+}

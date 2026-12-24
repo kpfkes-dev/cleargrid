@@ -16,6 +16,7 @@ formatting-print-review = { path = "../formatting-print-review" }
 settings-engine = { path = "../settings-engine" }
 analytics-solver = { path = "../analytics-solver" }
 auditing-views = { path = "../auditing-views" }
+ui-grid = { path = "../ui-grid" }
 
 [lints]
 workspace = true

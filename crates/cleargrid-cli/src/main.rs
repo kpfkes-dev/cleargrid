@@ -32,6 +32,10 @@ use settings_engine::{
     clamp_autosave_secs, clamp_font_size, clamp_sheet_count, shortcut_for, CalcMode, KeyAction,
     Platform,
 };
+use ui_grid::{
+    autofill_numeric, autofill_text_num, cycle_ref_abs, flash_fill_infer_apply, toggle_checkbox,
+    AxisLayout, CommandRegistry, Selection,
+};
 use xlsx_io::{
     check_zip_bomb, content_type_for_ext, crc32, format_cell_xml, validate_xml_safety,
     validate_zip_path, xml_escape, xml_unescape, ZipLimits,
@@ -592,6 +596,87 @@ fn main() {
                 },
                 _ => json_error("#VALUE!"),
             }
+        }
+        "visible_range" => {
+            let count = extract_json_u32(trimmed, "count").unwrap_or(0);
+            let default_sz = extract_json_u32(trimmed, "default_sz").unwrap_or(20);
+            let scroll = u64::from(extract_json_u32(trimmed, "scroll").unwrap_or(0));
+            let viewport = u64::from(extract_json_u32(trimmed, "viewport").unwrap_or(0));
+            let layout = AxisLayout::new(count, default_sz);
+            match layout.visible_range(scroll, viewport) {
+                Some((a, b)) => json_text(&format!("{a}..{b}")),
+                None => json_text(""),
+            }
+        }
+        "hit_test" => {
+            let count = extract_json_u32(trimmed, "count").unwrap_or(0);
+            let default_sz = extract_json_u32(trimmed, "default_sz").unwrap_or(20);
+            let offset = u64::from(extract_json_u32(trimmed, "offset").unwrap_or(0));
+            match AxisLayout::new(count, default_sz).hit_test(offset) {
+                Some(idx) => json_number(f64::from(idx)),
+                None => json_error("#VALUE!"),
+            }
+        }
+        "hit_test_hidden" => {
+            let count = extract_json_u32(trimmed, "count").unwrap_or(0);
+            let default_sz = extract_json_u32(trimmed, "default_sz").unwrap_or(20);
+            let hidden = extract_json_u32(trimmed, "hidden").unwrap_or(0);
+            let offset = u64::from(extract_json_u32(trimmed, "offset").unwrap_or(0));
+            let mut layout = AxisLayout::new(count, default_sz);
+            layout.set_size(hidden, 0);
+            match layout.hit_test(offset) {
+                Some(idx) => json_number(f64::from(idx)),
+                None => json_error("#VALUE!"),
+            }
+        }
+        "sel_bounds" => {
+            let r1 = extract_json_u32(trimmed, "r1").unwrap_or(1);
+            let c1 = extract_json_u32(trimmed, "c1").unwrap_or(1);
+            let r2 = extract_json_u32(trimmed, "r2").unwrap_or(1);
+            let c2 = extract_json_u32(trimmed, "c2").unwrap_or(1);
+            let (a, b, c, d) = Selection::range(r1, c1, r2, c2).bounds();
+            json_text(&format!("{a},{b},{c},{d}"))
+        }
+        "sel_row" => {
+            let row = extract_json_u32(trimmed, "row").unwrap_or(1);
+            let (a, b, c, d) = Selection::entire_row(row).bounds();
+            json_text(&format!("{a},{b},{c},{d}"))
+        }
+        "sel_col" => {
+            let col = extract_json_u32(trimmed, "col").unwrap_or(1);
+            let (a, b, c, d) = Selection::entire_col(col).bounds();
+            json_text(&format!("{a},{b},{c},{d}"))
+        }
+        "cycle_f4" => {
+            let tok = extract_json_string(trimmed, "token").unwrap_or_default();
+            json_text(&cycle_ref_abs(&tok))
+        }
+        "autofill_num" => {
+            let data = parse_f64_csv(trimmed, "data");
+            let count = extract_json_u32(trimmed, "count").unwrap_or(0) as usize;
+            json_text(&format_f64_csv(&autofill_numeric(&data, count)))
+        }
+        "autofill_txt" => {
+            let a = extract_json_string(trimmed, "a").unwrap_or_default();
+            let b = extract_json_string(trimmed, "b").unwrap_or_default();
+            let count = extract_json_u32(trimmed, "count").unwrap_or(0) as usize;
+            json_text(&autofill_text_num(&a, &b, count).join(","))
+        }
+        "flash_fill" => {
+            let ex_in = extract_json_string(trimmed, "ex_in").unwrap_or_default();
+            let ex_out = extract_json_string(trimmed, "ex_out").unwrap_or_default();
+            let target = extract_json_string(trimmed, "target").unwrap_or_default();
+            json_text(flash_fill_infer_apply(&ex_in, &ex_out, &target).as_deref().unwrap_or(""))
+        }
+        "cmd_search" => {
+            let q = extract_json_string(trimmed, "query").unwrap_or_default();
+            let reg = CommandRegistry::default_ribbon();
+            json_text(reg.search(&q).first().map(|c| c.id).unwrap_or(""))
+        }
+        "toggle_chk" => {
+            let v = extract_json_u32(trimmed, "val").unwrap_or(0) != 0;
+            let out = toggle_checkbox(v);
+            format!("{{\"type\":\"bool\",\"value\":{out}}}")
         }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };

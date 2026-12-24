@@ -1,4 +1,4 @@
-﻿#![forbid(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! ClearGrid `analytics-solver`: Goal Seek, Data Tables, Scenarios, Simplex LP Solver, Analysis ToolPak.
 
