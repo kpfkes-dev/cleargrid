@@ -846,6 +846,30 @@ fn main() {
             let s4 = session.get_cell("A1").to_owned();
             json_text(&format!("{s1}|{s2}|{s3}|{s4}"))
         }
+        "xray_formula" => {
+            let mut session = BridgeSession::new();
+            session.set_mode(PermissionMode::ReadWrite);
+            let cells_csv = extract_json_string(trimmed, "cells").unwrap_or_default();
+            for pair in cells_csv.split(';').filter(|s| !s.trim().is_empty()) {
+                if let Some((k, v)) = pair.split_once('=') {
+                    let _ = session.set_cell(k.trim(), v.trim());
+                }
+            }
+            let formula = extract_json_string(trimmed, "formula").unwrap_or_default();
+            session.xray_formula(&formula).to_json()
+        }
+        "recalc_heatmap" => {
+            let mut session = BridgeSession::new();
+            session.set_mode(PermissionMode::ReadWrite);
+            let cells_csv = extract_json_string(trimmed, "cells").unwrap_or_default();
+            for pair in cells_csv.split(';').filter(|s| !s.trim().is_empty()) {
+                if let Some((k, v)) = pair.split_once('=') {
+                    let _ = session.set_cell(k.trim(), v.trim());
+                }
+            }
+            let top_n = extract_json_u32(trimmed, "top_n").unwrap_or(10) as usize;
+            calc_graph::heatmap_to_json(&session.recalc_heatmap(top_n))
+        }
         other => json_error(&format!("UNKNOWN_OP:{other}")),
     };
     println!("{out}");

@@ -3,7 +3,9 @@
 //! ClearGrid `auditing-views`: precedents/dependents, Show Formulas, Watch Window, error flags, freeze panes, status aggregates.
 
 pub mod stepper;
+pub mod xray;
 pub use stepper::{evaluate_formula_steps, EvalStep};
+pub use xray::{xray_trace_formula, XRayNode, XRayTrace};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

@@ -12,7 +12,7 @@
     { "id": "rw_bad_ref", "op": "bridge_rpc", "mode": "rw", "method": "set_cell", "ref": "", "value": "100", "formula": "rw empty ref", "expected_type": "error", "expected_value": "INVALID_PARAMS" },
     { "id": "unknown_method", "op": "bridge_rpc", "mode": "ro", "method": "drop_db", "ref": "", "value": "", "formula": "unknown", "expected_type": "error", "expected_value": "METHOD_NOT_FOUND" },
     { "id": "init_proto", "op": "bridge_rpc", "mode": "ro", "method": "initialize", "ref": "", "value": "", "formula": "initialize", "expected_type": "text", "expected_value": "2024-11-05" },
-    { "id": "tools_count", "op": "bridge_tools_count", "formula": "tools/list count", "expected_type": "number", "expected_value": 16.0 },
+    { "id": "tools_count", "op": "bridge_tools_count", "formula": "tools/list count", "expected_type": "number", "expected_value": 18.0 },
     { "id": "tx_undo_redo", "op": "bridge_tx_demo", "formula": "set->set->undo->redo", "expected_type": "text", "expected_value": "10|20|10|20" }
   ]
 }

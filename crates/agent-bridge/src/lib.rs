@@ -126,6 +126,8 @@ impl BridgeSession {
             "accept_branch",
             "accept_branch_range",
             "reject_branch",
+            "xray_formula",
+            "recalc_heatmap",
         ]
     }
 
@@ -217,6 +219,48 @@ impl BridgeSession {
         }
         self.undo_stack.push(batch);
         Ok(true)
+    }
+
+    /// Runs X-Ray Formula Debugger on `formula` against the live cells of this session.
+    pub fn xray_formula(&self, formula: &str) -> auditing_views::XRayTrace {
+        let cells = &self.cells;
+        auditing_views::xray_trace_formula(
+            formula,
+            |r| {
+                cells
+                    .get(r)
+                    .or_else(|| cells.get(&r.to_ascii_uppercase()))
+                    .cloned()
+            },
+            |expr| format_cell_value(&functions_core::eval_with_core_functions(expr)),
+        )
+    }
+
+    /// Computes a Recalc Heatmap over all formula cells currently stored in this session.
+    pub fn recalc_heatmap(&self, top_n: usize) -> Vec<calc_graph::CellMetrics> {
+        let mut engine = calc_graph::CalcEngine::new(calc_graph::CalcConfig::default());
+        let Ok(sh) = engine.add_sheet("Sheet1") else {
+            return Vec::new();
+        };
+        for (r, v) in &self.cells {
+            let Ok(a1) = engine_core::parse_a1_ref(r) else {
+                continue;
+            };
+            let key = calc_graph::CellKey::new(sh, a1.coord);
+            if v.starts_with('=') {
+                let _ = engine.set_formula(key, v);
+            } else if let Ok(n) = v.trim().parse::<f64>() {
+                engine.set_value(key, engine_core::CellValue::number(n));
+            } else if v.eq_ignore_ascii_case("TRUE") {
+                engine.set_value(key, engine_core::CellValue::Bool(true));
+            } else if v.eq_ignore_ascii_case("FALSE") {
+                engine.set_value(key, engine_core::CellValue::Bool(false));
+            } else {
+                engine.set_value(key, engine_core::CellValue::Text(v.clone()));
+            }
+        }
+        engine.recalculate_with_handler(&functions_core::CoreFunctions);
+        engine.recalc_heatmap(top_n)
     }
 
     /// Minimal stdlib JSON-RPC 2.0 / MCP request dispatcher.
@@ -354,8 +398,51 @@ impl BridgeSession {
                     Err(e) => jsonrpc_err(id, &e),
                 }
             }
+            "xray_formula" => {
+                let formula = extract_str(trimmed, "formula").unwrap_or_default();
+                let trace = self.xray_formula(&formula);
+                format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{}}}", trace.to_json())
+            }
+            "recalc_heatmap" => {
+                let top_n = extract_u64(trimmed, "top_n").unwrap_or(10) as usize;
+                let hm = self.recalc_heatmap(top_n);
+                format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{}}}",
+                    calc_graph::heatmap_to_json(&hm)
+                )
+            }
             _ => jsonrpc_err(id, &BridgeError::MethodNotFound),
         }
+    }
+}
+
+fn format_cell_value(v: &engine_core::CellValue) -> String {
+    match v {
+        engine_core::CellValue::Number(n) => {
+            let v = if *n == 0.0 { 0.0 } else { *n };
+            if v.fract() == 0.0 && v.abs() < 1e15 {
+                format!("{}", v as i64)
+            } else {
+                format!("{v}")
+            }
+        }
+        engine_core::CellValue::Text(s) => s.clone(),
+        engine_core::CellValue::Bool(true) => "TRUE".to_owned(),
+        engine_core::CellValue::Bool(false) => "FALSE".to_owned(),
+        engine_core::CellValue::Error(e) => e.as_str().to_owned(),
+        engine_core::CellValue::Empty => "0".to_owned(),
+        engine_core::CellValue::Array { rows, cols, values } => {
+            let mut row_s = Vec::with_capacity(*rows);
+            for r in 0..*rows {
+                let mut col_s = Vec::with_capacity(*cols);
+                for c in 0..*cols {
+                    col_s.push(format_cell_value(&values[r * cols + c]));
+                }
+                row_s.push(col_s.join(","));
+            }
+            format!("{{{}}}", row_s.join(";"))
+        }
+        engine_core::CellValue::Image(img) => img.alt_text.clone(),
     }
 }
 

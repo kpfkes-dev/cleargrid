@@ -141,3 +141,19 @@ fn jsonrpc_sandbox_branch_lifecycle() {
     assert!(r4.contains("\"result\":1"));
     assert_eq!(s.get_cell("A1"), "42");
 }
+
+#[test]
+fn jsonrpc_xray_and_recalc_heatmap() {
+    let mut s = BridgeSession::new();
+    s.set_mode(PermissionMode::ReadWrite);
+    s.set_cell("A1", "10").unwrap();
+    s.set_cell("B1", "20").unwrap();
+    s.set_cell("C1", "=A1+B1").unwrap();
+    s.set_cell("D1", "=C1+NOW()").unwrap();
+
+    let xray = s.handle_jsonrpc(r#"{"jsonrpc":"2.0","id":10,"method":"xray_formula","params":{"formula":"=SUM(A1:B1)+5"}}"#);
+    assert!(xray.contains("\"final_value\":\"35\"") && xray.contains("\"error_origin\":null"));
+
+    let hm = s.handle_jsonrpc(r#"{"jsonrpc":"2.0","id":11,"method":"recalc_heatmap","params":{"top_n":2}}"#);
+    assert!(hm.contains("\"duration_us\":") && hm.contains("\"volatile\":"));
+}

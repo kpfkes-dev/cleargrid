@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::time::Instant;
 
 use engine_core::{CellCoord, CellError, CellValue, DateSystem, Workbook, MAX_COLS, MAX_ROWS};
 use formula_parser::{parse_formula, Expr, ParseError, SheetPrefix};
 
-use crate::eval::{eval_expr, EvalContext};
+use crate::eval::{eval_expr, EvalContext, FunctionHandler};
 
 /// Built-in volatile functions (ASCII case-insensitive).
 pub const VOLATILE_FUNCTIONS: &[&str] = &[
@@ -55,8 +56,42 @@ pub struct CalcReport {
     pub iterations_run: usize,
 }
 
+/// Performance and dependency metrics for a single cell (Recalc Heatmap).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CellMetrics {
+    pub key: CellKey,
+    pub cell_ref: String,
+    pub duration_us: u64,
+    pub eval_count: usize,
+    pub dependent_count: usize,
+    pub depth: usize,
+    pub is_volatile: bool,
+}
+
+/// Serializes recalc heatmap metrics to compact JSON.
+pub fn heatmap_to_json(entries: &[CellMetrics]) -> String {
+    let items = entries
+        .iter()
+        .map(|m| {
+            format!(
+                "{{\"sheet\":{},\"ref\":\"{}\",\"duration_us\":{},\"eval_count\":{},\"dependent_count\":{},\"depth\":{},\"volatile\":{}}}",
+                m.key.sheet,
+                m.cell_ref,
+                m.duration_us,
+                m.eval_count,
+                m.dependent_count,
+                m.depth,
+                m.is_volatile
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("[{items}]")
+}
+
 #[derive(Debug, Clone)]
 struct FormulaEntry {
+    raw: String,
     ast: Expr,
     is_volatile: bool,
 }
@@ -70,6 +105,7 @@ pub struct CalcEngine {
     dirty: BTreeSet<CellKey>,
     volatile_cells: BTreeSet<CellKey>,
     eval_counts: BTreeMap<CellKey, usize>,
+    eval_durations_us: BTreeMap<CellKey, u64>,
     spill_owned: BTreeMap<CellKey, Vec<CellKey>>,
     spill_owner: BTreeMap<CellKey, CellKey>,
     spill_blocked: BTreeSet<CellKey>,
@@ -77,7 +113,10 @@ pub struct CalcEngine {
 
 struct GraphEvalCtx<'a> {
     workbook: &'a Workbook,
+    formulas: &'a BTreeMap<CellKey, FormulaEntry>,
     active_sheet: usize,
+    current: CellCoord,
+    handler: Option<&'a dyn FunctionHandler>,
 }
 
 impl<'a> EvalContext for GraphEvalCtx<'a> {
@@ -94,6 +133,20 @@ impl<'a> EvalContext for GraphEvalCtx<'a> {
             .sheet(sheet)
             .map_or(CellValue::Empty, |s| s.get(coord))
     }
+
+    fn current_cell(&self) -> Option<CellCoord> {
+        Some(self.current)
+    }
+
+    fn get_cell_formula(&self, sheet: usize, coord: CellCoord) -> Option<String> {
+        self.formulas
+            .get(&CellKey::new(sheet, coord))
+            .map(|f| f.raw.clone())
+    }
+
+    fn call_function(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
+        self.handler.and_then(|h| h.call(name, args))
+    }
 }
 
 impl CalcEngine {
@@ -107,6 +160,7 @@ impl CalcEngine {
             dirty: BTreeSet::new(),
             volatile_cells: BTreeSet::new(),
             eval_counts: BTreeMap::new(),
+            eval_durations_us: BTreeMap::new(),
             spill_owned: BTreeMap::new(),
             spill_owner: BTreeMap::new(),
             spill_blocked: BTreeSet::new(),
@@ -160,7 +214,14 @@ impl CalcEngine {
         if is_volatile {
             self.volatile_cells.insert(key);
         }
-        self.formulas.insert(key, FormulaEntry { ast, is_volatile });
+        self.formulas.insert(
+            key,
+            FormulaEntry {
+                raw: formula.as_ref().to_owned(),
+                ast,
+                is_volatile,
+            },
+        );
         self.dirty.insert(key);
         self.mark_dependents_dirty(key);
         Ok(())
@@ -190,6 +251,81 @@ impl CalcEngine {
 
     pub fn reset_eval_counts(&mut self) {
         self.eval_counts.clear();
+        self.eval_durations_us.clear();
+    }
+
+    pub fn get_formula(&self, key: CellKey) -> Option<&str> {
+        self.formulas.get(&key).map(|f| f.raw.as_str())
+    }
+
+    /// Computes performance & dependency metrics for a single cell.
+    pub fn cell_metrics(&self, key: CellKey) -> CellMetrics {
+        CellMetrics {
+            key,
+            cell_ref: key.coord.format_a1(),
+            duration_us: self.eval_durations_us.get(&key).copied().unwrap_or(0),
+            eval_count: self.eval_count(key),
+            dependent_count: self.transitive_dependent_count(key),
+            depth: self.precedent_depth(key),
+            is_volatile: self.is_volatile(key),
+        }
+    }
+
+    /// Returns the top-N recalc heatmap hotspots sorted by duration, dependent count, and depth.
+    pub fn recalc_heatmap(&self, top_n: usize) -> Vec<CellMetrics> {
+        let mut list: Vec<CellMetrics> = self
+            .formulas
+            .keys()
+            .copied()
+            .map(|k| self.cell_metrics(k))
+            .collect();
+        list.sort_by(|a, b| {
+            b.duration_us
+                .cmp(&a.duration_us)
+                .then_with(|| b.dependent_count.cmp(&a.dependent_count))
+                .then_with(|| b.depth.cmp(&a.depth))
+                .then_with(|| a.key.cmp(&b.key))
+        });
+        list.truncate(top_n);
+        list
+    }
+
+    fn transitive_dependent_count(&self, origin: CellKey) -> usize {
+        let mut visited = BTreeSet::new();
+        let mut queue = VecDeque::new();
+        queue.push_back(origin);
+        while let Some(cur) = queue.pop_front() {
+            if let Some(deps) = self.dependents.get(&cur) {
+                for &d in deps {
+                    if d != origin && visited.insert(d) {
+                        queue.push_back(d);
+                    }
+                }
+            }
+        }
+        visited.len()
+    }
+
+    fn precedent_depth(&self, origin: CellKey) -> usize {
+        let mut max_d = 0usize;
+        let mut visited = BTreeSet::new();
+        let mut stack = vec![(origin, 0usize)];
+        while let Some((cur, d)) = stack.pop() {
+            if d > max_d {
+                max_d = d;
+            }
+            if !visited.insert(cur) {
+                continue;
+            }
+            if let Some(precs) = self.precedents.get(&cur) {
+                for &p in precs {
+                    if !visited.contains(&p) {
+                        stack.push((p, d + 1));
+                    }
+                }
+            }
+        }
+        max_d
     }
 
     pub fn recalculate_volatile(&mut self) -> CalcReport {
@@ -201,8 +337,16 @@ impl CalcEngine {
         self.recalculate()
     }
 
-    /// Iterative Kahn topological wave evaluation (no recursion over dependency chains).
     pub fn recalculate(&mut self) -> CalcReport {
+        self.recalculate_internal(None)
+    }
+
+    pub fn recalculate_with_handler(&mut self, handler: &dyn FunctionHandler) -> CalcReport {
+        self.recalculate_internal(Some(handler))
+    }
+
+    /// Iterative Kahn topological wave evaluation (no recursion over dependency chains).
+    fn recalculate_internal(&mut self, handler: Option<&dyn FunctionHandler>) -> CalcReport {
         let mut report = CalcReport::default();
         if self.dirty.is_empty() {
             return report;
@@ -236,7 +380,7 @@ impl CalcEngine {
         let mut processed = BTreeSet::new();
 
         while let Some(node) = wave.pop_front() {
-            self.evaluate_single_cell(node);
+            self.evaluate_single_cell(node, handler);
             report.evaluated += 1;
             processed.insert(node);
 
@@ -267,7 +411,7 @@ impl CalcEngine {
                     let mut max_delta = 0.0_f64;
                     for &node in &remaining {
                         let old = self.get_value(node);
-                        self.evaluate_single_cell(node);
+                        self.evaluate_single_cell(node, handler);
                         report.evaluated += 1;
                         let new = self.get_value(node);
                         match (&old, &new) {
@@ -292,20 +436,26 @@ impl CalcEngine {
         report
     }
 
-    fn evaluate_single_cell(&mut self, key: CellKey) {
+    fn evaluate_single_cell(&mut self, key: CellKey, handler: Option<&dyn FunctionHandler>) {
         let ast = match self.formulas.get(&key) {
             Some(entry) => entry.ast.clone(),
             None => return,
         };
         *self.eval_counts.entry(key).or_insert(0) += 1;
 
+        let t0 = Instant::now();
         let val = {
             let ctx = GraphEvalCtx {
                 workbook: &self.workbook,
+                formulas: &self.formulas,
                 active_sheet: key.sheet,
+                current: key.coord,
+                handler,
             };
             eval_expr(&ast, &ctx)
         };
+        let elapsed_us = t0.elapsed().as_micros() as u64;
+        self.eval_durations_us.insert(key, elapsed_us);
 
         self.clear_spill_for_anchor(key);
         self.spill_blocked.remove(&key);

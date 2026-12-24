@@ -33,7 +33,7 @@ Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + ALL P
 
 ## Phase 2 — Beyond Parity (Locked until Phase 1 = 100%)
 - [x] Agent Sandbox Branches & PR-style diff review (`Accept / Reject`) — `crates/agent-bridge/src/sandbox.rs` (`create_branch`, `branch_set_cell`, `branch_clear_cell`, `branch_get_cell`, `diff_branch` with formula/error/dependent/conflict tracking, atomic `accept_branch` as 1 Undo/Redo entry, `reject_branch`, `accept_branch_cells`/`accept_branch_range`, MCP JSON-RPC wired; `7/7` conformance tests, `13/13` oracle vectors, `0 mismatches`)
-- [ ] X-Ray Formula Debugger & recalc heatmap
+- [x] X-Ray Formula Debugger & recalc heatmap — `crates/auditing-views/src/xray.rs` (`xray_trace_formula` expanding live refs/ranges/nested calls/`LET`/`LAMBDA` + exact `error_origin` + JSON), `crates/calc-graph/src/graph.rs` (`CellMetrics`, `cell_metrics`, `recalc_heatmap`, `heatmap_to_json`, live `current_cell`/`get_cell_formula`), wired into `agent-bridge` (`18` MCP tools) and `cleargrid-cli` (`xray_formula`/`recalc_heatmap`)
 - [ ] Non-linear time-travel history (event-sourced `Command` log)
 - [ ] Native `SQL` sheet over million-row CSV / Parquet
 - [ ] Instant Workbook Risk X-Ray (1-second audit on open)

@@ -4,5 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[dependencies]
+auditing-views = { path = "../auditing-views" }
+calc-graph = { path = "../calc-graph" }
+engine-core = { path = "../engine-core" }
+functions-core = { path = "../functions-core" }
+
 [lints]
 workspace = true
