@@ -96,11 +96,12 @@ fn database_d_functions_and_groupby_pivotby() {
     assert_eq!(
         gb,
         CellValue::Array {
-            rows: 2,
+            rows: 3,
             cols: 2,
             values: vec![
                 CellValue::Text("A".into()), CellValue::Number(30.0),
                 CellValue::Text("B".into()), CellValue::Number(20.0),
+                CellValue::Text("Total".into()), CellValue::Number(50.0),
             ],
         }
     );
@@ -108,12 +109,13 @@ fn database_d_functions_and_groupby_pivotby() {
     assert_eq!(
         pb,
         CellValue::Array {
-            rows: 3,
-            cols: 3,
+            rows: 4,
+            cols: 4,
             values: vec![
-                CellValue::Text("".into()), CellValue::Text("Q1".into()), CellValue::Text("Q2".into()),
-                CellValue::Text("A".into()), CellValue::Number(10.0), CellValue::Number(20.0),
-                CellValue::Text("B".into()), CellValue::Number(20.0), CellValue::Number(0.0),
+                CellValue::Text("".into()), CellValue::Text("Q1".into()), CellValue::Text("Q2".into()), CellValue::Text("Total".into()),
+                CellValue::Text("A".into()), CellValue::Number(10.0), CellValue::Number(20.0), CellValue::Number(30.0),
+                CellValue::Text("B".into()), CellValue::Number(20.0), CellValue::Text("".into()), CellValue::Number(20.0),
+                CellValue::Text("Total".into()), CellValue::Number(30.0), CellValue::Number(20.0), CellValue::Number(50.0),
             ],
         }
     );

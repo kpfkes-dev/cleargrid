@@ -633,20 +633,20 @@ fn std_norm_inv(p: f64) -> Result<f64, CellError> {
 }
 
 fn bessel_j(n: u32, x: f64) -> f64 {
-    let mut sum = 0.0_f64;
+    if x == 0.0 {
+        return if n == 0 { 1.0 } else { 0.0 };
+    }
     let half = 0.5 * x;
-    for k in 0..40u32 {
-        let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
-        let log_term = ((2 * k + n) as f64) * half.abs().max(1e-300).ln()
-            - ln_gamma(k as f64 + 1.0)
-            - ln_gamma((k + n) as f64 + 1.0);
-        let term = if x == 0.0 {
-            if k == 0 && n == 0 { 1.0 } else { 0.0 }
-        } else {
-            sign * log_term.exp() * if x < 0.0 && (2 * k + n) % 2 == 1 { -1.0 } else { 1.0 }
-        };
+    let mut term = 1.0_f64;
+    for i in 1..=n {
+        term *= half / f64::from(i);
+    }
+    let mut sum = term;
+    let neg_h2 = -(half * half);
+    for k in 1..=100u32 {
+        term *= neg_h2 / (f64::from(k) * f64::from(k + n));
         sum += term;
-        if term.abs() < 1e-15 * sum.abs().max(1.0) {
+        if term.abs() <= 1e-16 * sum.abs().max(1.0) {
             break;
         }
     }

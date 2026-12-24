@@ -193,34 +193,37 @@ fn nested_let_lambda_and_eta_groupby() {
     assert_eq!(
         eval_with_core_functions("=GROUPBY({\"A\";\"B\";\"A\"},{10;5;20},SUM)"),
         CellValue::Array {
-            rows: 2,
+            rows: 3,
             cols: 2,
             values: vec![
                 CellValue::Text("A".into()), CellValue::Number(30.0),
                 CellValue::Text("B".into()), CellValue::Number(5.0),
+                CellValue::Text("Total".into()), CellValue::Number(35.0),
             ],
         }
     );
     assert_eq!(
         eval_with_core_functions("=GROUPBY({\"A\";\"B\";\"A\"},{10;5;20},LAMBDA(x,AVERAGE(x)))"),
         CellValue::Array {
-            rows: 2,
+            rows: 3,
             cols: 2,
             values: vec![
                 CellValue::Text("A".into()), CellValue::Number(15.0),
                 CellValue::Text("B".into()), CellValue::Number(5.0),
+                CellValue::Text("Total".into()), CellValue::Number(35.0 / 3.0),
             ],
         }
     );
     assert_eq!(
         eval_with_core_functions("=PIVOTBY({\"A\";\"B\";\"A\"},{\"X\";\"X\";\"Y\"},{10;5;20},SUM)"),
         CellValue::Array {
-            rows: 3,
-            cols: 3,
+            rows: 4,
+            cols: 4,
             values: vec![
-                CellValue::Text("".into()), CellValue::Text("X".into()), CellValue::Text("Y".into()),
-                CellValue::Text("A".into()), CellValue::Number(10.0), CellValue::Number(20.0),
-                CellValue::Text("B".into()), CellValue::Number(5.0), CellValue::Number(0.0),
+                CellValue::Text("".into()), CellValue::Text("X".into()), CellValue::Text("Y".into()), CellValue::Text("Total".into()),
+                CellValue::Text("A".into()), CellValue::Number(10.0), CellValue::Number(20.0), CellValue::Number(30.0),
+                CellValue::Text("B".into()), CellValue::Number(5.0), CellValue::Text("".into()), CellValue::Number(5.0),
+                CellValue::Text("Total".into()), CellValue::Number(15.0), CellValue::Number(20.0), CellValue::Number(35.0),
             ],
         }
     );

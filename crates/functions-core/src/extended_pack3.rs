@@ -374,7 +374,8 @@ fn agg_vec(vals: &[f64], fn_name: &str) -> f64 {
     }
 }
 
-/// `GROUPBY(row_fields, values, function_name)` -> sorted 2-column matrix `[key, agg]`.
+/// `GROUPBY(row_fields, values, function_name, [field_headers], [total_depth])`
+/// Returns sorted 2-column matrix `[key, agg]`, with a default `Total` row (`total_depth = 1`).
 fn eval_groupby(args: &[CellValue]) -> CellValue {
     if args.len() < 3 {
         return CellValue::Error(CellError::Value);
@@ -385,23 +386,32 @@ fn eval_groupby(args: &[CellValue]) -> CellValue {
         return CellValue::Error(CellError::Value);
     }
     let fn_name = as_text(&args[2]).unwrap_or_else(|_| "SUM".to_owned());
+    let total_depth = args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(1.0).trunc() as i32;
     let mut groups: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut all_nums: Vec<f64> = Vec::new();
     for (k, v) in keys.iter().zip(vals.iter()) {
         let key_s = as_text(k).unwrap_or_default();
         if let Ok(n) = as_number(v) {
             groups.entry(key_s).or_default().push(n);
+            all_nums.push(n);
         }
     }
-    let rows = groups.len();
+    let show_total = total_depth != 0 && !groups.is_empty();
+    let rows = groups.len() + usize::from(show_total);
     let mut out = Vec::with_capacity(rows * 2);
     for (k, vs) in groups {
         out.push(CellValue::Text(k));
         out.push(CellValue::number(agg_vec(&vs, &fn_name)));
     }
+    if show_total {
+        out.push(CellValue::Text("Total".to_owned()));
+        out.push(CellValue::number(agg_vec(&all_nums, &fn_name)));
+    }
     CellValue::Array { rows, cols: 2, values: out }
 }
 
-/// `PIVOTBY(row_fields, col_fields, values, function_name)` -> cross-tabulated matrix with headers.
+/// `PIVOTBY(row_fields, col_fields, values, function_name, [field_headers], [row_total_depth], [row_sort_order], [col_total_depth])`
+/// Returns cross-tabulated matrix with headers and default `Total` row & column.
 fn eval_pivotby(args: &[CellValue]) -> CellValue {
     if args.len() < 4 {
         return CellValue::Error(CellError::Value);
@@ -413,24 +423,34 @@ fn eval_pivotby(args: &[CellValue]) -> CellValue {
         return CellValue::Error(CellError::Value);
     }
     let fn_name = as_text(&args[3]).unwrap_or_else(|_| "SUM".to_owned());
+    let row_total_depth = args.get(5).and_then(|v| as_number(v).ok()).unwrap_or(1.0).trunc() as i32;
+    let col_total_depth = args.get(7).and_then(|v| as_number(v).ok()).unwrap_or(1.0).trunc() as i32;
 
     let mut row_set = BTreeSet::new();
     let mut col_set = BTreeSet::new();
     let mut buckets: BTreeMap<(String, String), Vec<f64>> = BTreeMap::new();
+    let mut row_nums: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut col_nums: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut all_nums: Vec<f64> = Vec::new();
     for ((rk, ck), v) in rkeys.iter().zip(ckeys.iter()).zip(vals.iter()) {
         let rs = as_text(rk).unwrap_or_default();
         let cs = as_text(ck).unwrap_or_default();
         row_set.insert(rs.clone());
         col_set.insert(cs.clone());
         if let Ok(n) = as_number(v) {
-            buckets.entry((rs, cs)).or_default().push(n);
+            buckets.entry((rs.clone(), cs.clone())).or_default().push(n);
+            row_nums.entry(rs).or_default().push(n);
+            col_nums.entry(cs).or_default().push(n);
+            all_nums.push(n);
         }
     }
 
     let rlist: Vec<String> = row_set.into_iter().collect();
     let clist: Vec<String> = col_set.into_iter().collect();
-    let total_rows = 1 + rlist.len();
-    let total_cols = 1 + clist.len();
+    let show_rtotal = row_total_depth != 0 && !rlist.is_empty();
+    let show_ctotal = col_total_depth != 0 && !clist.is_empty();
+    let total_rows = 1 + rlist.len() + usize::from(show_rtotal);
+    let total_cols = 1 + clist.len() + usize::from(show_ctotal);
     let mut out = Vec::with_capacity(total_rows * total_cols);
 
     // Header row
@@ -438,15 +458,32 @@ fn eval_pivotby(args: &[CellValue]) -> CellValue {
     for cs in &clist {
         out.push(CellValue::Text(cs.clone()));
     }
+    if show_ctotal {
+        out.push(CellValue::Text("Total".to_owned()));
+    }
     // Data rows
     for rs in &rlist {
         out.push(CellValue::Text(rs.clone()));
         for cs in &clist {
-            let v = buckets
-                .get(&(rs.clone(), cs.clone()))
-                .map(|vs| agg_vec(vs, &fn_name))
-                .unwrap_or(0.0);
-            out.push(CellValue::number(v));
+            match buckets.get(&(rs.clone(), cs.clone())) {
+                Some(vs) => out.push(CellValue::number(agg_vec(vs, &fn_name))),
+                None => out.push(CellValue::Text(String::new())),
+            }
+        }
+        if show_ctotal {
+            let rv = row_nums.get(rs).map(|vs| agg_vec(vs, &fn_name)).unwrap_or(0.0);
+            out.push(CellValue::number(rv));
+        }
+    }
+    // Total row
+    if show_rtotal {
+        out.push(CellValue::Text("Total".to_owned()));
+        for cs in &clist {
+            let cv = col_nums.get(cs).map(|vs| agg_vec(vs, &fn_name)).unwrap_or(0.0);
+            out.push(CellValue::number(cv));
+        }
+        if show_ctotal {
+            out.push(CellValue::number(agg_vec(&all_nums, &fn_name)));
         }
     }
     CellValue::Array { rows: total_rows, cols: total_cols, values: out }
