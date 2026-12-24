@@ -1,0 +1,18 @@
+[package]
+name = "cleargrid-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+engine-core = { path = "../engine-core" }
+ui-grid = { path = "../ui-grid" }
+functions-core = { path = "../functions-core" }
+winit = "0.30"
+wgpu = "24"
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
+fontdue = "0.9"
+
+[lints]
+workspace = true

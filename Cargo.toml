@@ -16,6 +16,7 @@ members = [
     "crates/tables-charts",
     "crates/agent-bridge",
     "crates/cleargrid-cli",
+    "crates/cleargrid-desktop",
 ]
 
 [workspace.package]
