@@ -1,0 +1,44 @@
+{
+  "module": "tables-charts",
+  "vectors": [
+    { "id": "tbl_col_found", "op": "tbl_col_idx", "headers": "ID,Name,Price", "col": "price", "formula": "col(price)", "expected_type": "number", "expected_value": 2.0 },
+    { "id": "tbl_col_miss", "op": "tbl_col_idx", "headers": "ID,Name,Price", "col": "Tax", "formula": "col(Tax)", "expected_type": "error", "expected_value": "#REF!" },
+
+    { "id": "flt_gt", "op": "filter_rows", "pred": "gt", "arg": "10", "values": "5,10,15,20,3", "formula": "filter(>10)", "expected_type": "text", "expected_value": "2,3" },
+    { "id": "flt_ge", "op": "filter_rows", "pred": "ge", "arg": "10", "values": "5,10,15,20,3", "formula": "filter(>=10)", "expected_type": "text", "expected_value": "1,2,3" },
+    { "id": "flt_lt", "op": "filter_rows", "pred": "lt", "arg": "10", "values": "5,10,15,20,3", "formula": "filter(<10)", "expected_type": "text", "expected_value": "0,4" },
+    { "id": "flt_contains", "op": "filter_rows", "pred": "contains", "arg": "ap", "values": "Apple,Banana,Grape,Pear", "formula": "filter(contains ap)", "expected_type": "text", "expected_value": "0,2" },
+    { "id": "flt_in", "op": "filter_rows", "pred": "in", "arg": "red|blue", "values": "red,green,blue,yellow", "formula": "filter(in red|blue)", "expected_type": "text", "expected_value": "0,2" },
+
+    { "id": "dv_int_ok", "op": "validate", "rule": "whole", "min": "1", "max": "10", "val": "5", "formula": "whole(1..10,5)", "expected_type": "bool", "expected_value": true },
+    { "id": "dv_int_frac", "op": "validate", "rule": "whole", "min": "1", "max": "10", "val": "5.5", "formula": "whole(1..10,5.5)", "expected_type": "bool", "expected_value": false },
+    { "id": "dv_int_hi", "op": "validate", "rule": "whole", "min": "1", "max": "10", "val": "11", "formula": "whole(1..10,11)", "expected_type": "bool", "expected_value": false },
+    { "id": "dv_dec_ok", "op": "validate", "rule": "decimal", "min": "0", "max": "1", "val": "0.75", "formula": "dec(0..1,0.75)", "expected_type": "bool", "expected_value": true },
+    { "id": "dv_dec_lo", "op": "validate", "rule": "decimal", "min": "0", "max": "1", "val": "-0.1", "formula": "dec(0..1,-0.1)", "expected_type": "bool", "expected_value": false },
+    { "id": "dv_list_ok", "op": "validate", "rule": "list", "items": "Yes|No|Maybe", "val": "No", "formula": "list(No)", "expected_type": "bool", "expected_value": true },
+    { "id": "dv_list_no", "op": "validate", "rule": "list", "items": "Yes|No|Maybe", "val": "Nope", "formula": "list(Nope)", "expected_type": "bool", "expected_value": false },
+    { "id": "dv_len_ok", "op": "validate", "rule": "len", "min": "2", "max": "5", "val": "abc", "formula": "len(2..5,abc)", "expected_type": "bool", "expected_value": true },
+    { "id": "dv_len_no", "op": "validate", "rule": "len", "min": "2", "max": "5", "val": "abcdef", "formula": "len(2..5,abcdef)", "expected_type": "bool", "expected_value": false },
+
+    { "id": "cf_stop", "op": "cond_fmt", "val": "100", "scenario": "stop_at_p1", "formula": "cf(100,stop)", "expected_type": "text", "expected_value": "10" },
+    { "id": "cf_fallthrough", "op": "cond_fmt", "val": "100", "scenario": "fallthrough", "formula": "cf(100,all)", "expected_type": "text", "expected_value": "10,20" },
+    { "id": "cf_only_p2", "op": "cond_fmt", "val": "30", "scenario": "stop_at_p1", "formula": "cf(30,p2)", "expected_type": "text", "expected_value": "20" },
+    { "id": "cf_none", "op": "cond_fmt", "val": "5", "scenario": "stop_at_p1", "formula": "cf(5,none)", "expected_type": "text", "expected_value": "" },
+    { "id": "cf_priority_order", "op": "cond_fmt", "val": "60", "scenario": "unordered_prio", "formula": "cf(60,prio)", "expected_type": "text", "expected_value": "99,50" },
+
+    { "id": "piv_sum", "op": "pivot", "agg": "sum", "rows": "A:10,B:5,A:20,B:15", "formula": "pivot.sum", "expected_type": "text", "expected_value": "A=30,B=20" },
+    { "id": "piv_count", "op": "pivot", "agg": "count", "rows": "A:10,B:5,A:20,B:15", "formula": "pivot.count", "expected_type": "text", "expected_value": "A=2,B=2" },
+    { "id": "piv_avg", "op": "pivot", "agg": "avg", "rows": "A:10,B:5,A:20,B:15", "formula": "pivot.avg", "expected_type": "text", "expected_value": "A=15,B=10" },
+    { "id": "piv_min", "op": "pivot", "agg": "min", "rows": "A:10,B:5,A:20,B:15", "formula": "pivot.min", "expected_type": "text", "expected_value": "A=10,B=5" },
+    { "id": "piv_max", "op": "pivot", "agg": "max", "rows": "A:10,B:5,A:20,B:15", "formula": "pivot.max", "expected_type": "text", "expected_value": "A=20,B=15" },
+
+    { "id": "slc_empty", "op": "slicer", "selected": "", "val": "North", "formula": "slicer(all)", "expected_type": "bool", "expected_value": true },
+    { "id": "slc_hit", "op": "slicer", "selected": "North|South", "val": "North", "formula": "slicer(hit)", "expected_type": "bool", "expected_value": true },
+    { "id": "slc_miss", "op": "slicer", "selected": "North|South", "val": "West", "formula": "slicer(miss)", "expected_type": "bool", "expected_value": false },
+
+    { "id": "spk_norm", "op": "sparkline", "data": "10,20,30", "formula": "spark(10,20,30)", "expected_type": "text", "expected_value": "0,0.5,1" },
+    { "id": "spk_const", "op": "sparkline", "data": "5,5,5", "formula": "spark(5,5,5)", "expected_type": "text", "expected_value": "0.5,0.5,0.5" },
+    { "id": "axis_norm", "op": "chart_axis", "data": "2,10,4", "formula": "axis(2,10,4)", "expected_type": "text", "expected_value": "2,10" },
+    { "id": "axis_flat", "op": "chart_axis", "data": "7,7", "formula": "axis(7,7)", "expected_type": "text", "expected_value": "6,8" }
+  ]
+}
