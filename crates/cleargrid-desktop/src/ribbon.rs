@@ -74,7 +74,7 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     ui.label(
-                        egui::RichText::new("ClearGrid v1.2.0 • Esc to return")
+                        egui::RichText::new("ClearGrid v1.3.0 • Esc to return")
                             .size(10.0)
                             .color(Color32::from_rgba_unmultiplied(255, 255, 255, 190)),
                     );
@@ -360,44 +360,38 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
         // 2. Ribbon tabs + unified dense grouped ribbon body
         let tabs = widgets::ribbon_tabs();
         TopBottomPanel::top("ribbon_tabs")
-            .exact_height(24.0)
-            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(8, 0)))
+            .exact_height(32.0)
+            .frame(Frame::new().fill(t.bg_window).inner_margin(Margin { left: 12, right: 12, top: 2, bottom: 0 }))
             .show(ctx, |ui| {
-                let bar_r = ui.max_rect();
-                ui.painter().line_segment(
-                    [Pos2::new(bar_r.left() - 8.0, bar_r.bottom()), Pos2::new(bar_r.right() + 8.0, bar_r.bottom())],
-                    Stroke::new(1.0, t.border),
-                );
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for (idx, (name, _)) in tabs.iter().enumerate() {
                         let active = app.active_ribbon_tab == idx;
-                        let tab_w = if name.len() > 8 { 98.0 } else { 72.0 };
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 23.0), Sense::click());
-                        let bg = if resp.hovered() && !active {
-                            t.bg_hover
+                        let font = if active {
+                            cell_font_id(13.5, true, false)
                         } else {
-                            Color32::TRANSPARENT
+                            FontId::proportional(13.5)
                         };
-                        ui.painter().rect_filled(rect, 2.0, bg);
-                        if active {
-                            // Crisp modern 2px bottom accent underline (no grey box border)
-                            ui.painter().line_segment(
-                                [Pos2::new(rect.left() + 8.0, rect.bottom() - 1.0), Pos2::new(rect.right() - 8.0, rect.bottom() - 1.0)],
-                                Stroke::new(2.0, t.accent),
-                            );
+                        let tw = ui.painter().layout_no_wrap((*name).to_owned(), font.clone(), t.text_primary).size().x;
+                        let tab_w = (tw + 20.0).max(48.0);
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 28.0), Sense::click());
+                        if resp.hovered() && !active {
+                            ui.painter().rect_filled(rect.shrink2(Vec2::new(2.0, 3.0)), 5.0, t.bg_hover);
                         }
                         ui.painter().text(
                             rect.center(),
                             Align2::CENTER_CENTER,
                             *name,
-                            if active {
-                                cell_font_id(12.0, true, false)
-                            } else {
-                                FontId::proportional(12.0)
-                            },
+                            font,
                             if active { t.text_primary } else { t.text_secondary },
                         );
+                        if active {
+                            let bar = Rect::from_center_size(
+                                Pos2::new(rect.center().x, rect.bottom() - 2.0),
+                                Vec2::new(tw.clamp(20.0, 42.0), 3.0),
+                            );
+                            ui.painter().rect_filled(bar, 1.5, t.accent);
+                        }
                         if resp.clicked() {
                             if idx == 0 {
                                 app.screen = Screen::Backstage;
@@ -415,18 +409,18 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
             .unwrap_or(&[]);
 
         TopBottomPanel::top("ribbon_body")
-            .exact_height(92.0)
+            .exact_height(94.0)
             .frame(
                 Frame::new()
-                    .fill(t.bg_ribbon)
-                    .inner_margin(Margin::symmetric(8, 4)),
+                    .fill(t.bg_window)
+                    .inner_margin(Margin { left: 10, right: 10, top: 2, bottom: 4 }),
             )
             .show(ctx, |ui| {
-                let body_r = ui.max_rect();
-                ui.painter().line_segment(
-                    [Pos2::new(body_r.left() - 8.0, body_r.bottom() + 4.0), Pos2::new(body_r.right() + 8.0, body_r.bottom() + 4.0)],
-                    Stroke::new(1.0, t.border),
-                );
+                let card = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 88.0));
+                ui.painter().rect_filled(card, 10.0, t.bg_ribbon);
+                ui.painter().rect_stroke(card, 10.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                let inner = card.shrink2(Vec2::new(10.0, 6.0));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                 if app.active_ribbon_tab == 1 {
                     draw_dense_home_ribbon(app, ctx, ui);
                     return;
@@ -625,6 +619,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                 if let Some(cmd) = fired {
                     let _ = app.run_command(ctx, cmd, "");
                 }
+                });
             });
 }
 
@@ -685,8 +680,8 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
             // 2. Font group (with working ComboBoxes, color bars + palettes, and dialog launcher)
             let (_, font_launch) = widgets::ribbon_group_launched(ui, &t, "Font", |ui| {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
-                    ui.add_space(4.0);
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.add_space(2.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         let fams = ["Segoe UI", "Sans", "Mono"];

@@ -9,8 +9,8 @@ use crate::icons::{self, Icon};
 use crate::theme::Tokens;
 
 pub const BIG_BTN_W: f32 = 50.0;
-pub const BIG_BTN_H: f32 = 66.0;
-pub const SMALL_BTN_H: f32 = 22.0;
+pub const BIG_BTN_H: f32 = 60.0;
+pub const SMALL_BTN_H: f32 = 20.0;
 pub const SPLIT_CHEVRON_W: f32 = 14.0;
 #[allow(dead_code)]
 pub const RIBBON_GAP: f32 = 3.0;
@@ -129,14 +129,14 @@ pub fn big_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, active:
         } else {
             egui::Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, 2.0, bg);
+        ui.painter().rect_filled(rect, 4.0, bg);
         let icon_rect = Rect::from_center_size(
-            egui::Pos2::new(rect.center().x, rect.top() + 22.0),
+            egui::Pos2::new(rect.center().x, rect.top() + 20.0),
             Vec2::splat(22.0),
         );
         icons::draw_semantic(ui.painter(), icon, icon_rect, tokens);
         ui.painter().text(
-            egui::Pos2::new(rect.center().x, rect.bottom() - 12.0),
+            egui::Pos2::new(rect.center().x, rect.bottom() - 10.0),
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(10.5),
@@ -270,14 +270,14 @@ fn ribbon_group_inner<R>(
     let mut out = None;
     let mut launched = false;
     ui.vertical(|ui| {
-        ui.set_min_height(82.0);
+        ui.set_min_height(74.0);
         ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
         let body = ui.horizontal(|ui| {
-            ui.set_min_height(66.0);
+            ui.set_min_height(60.0);
             out = Some(add_contents(ui));
         });
         let w = body.response.rect.width().max(40.0);
-        let (lbl_r, _) = ui.allocate_exact_size(Vec2::new(w, 14.0), Sense::hover());
+        let (lbl_r, _) = ui.allocate_exact_size(Vec2::new(w, 13.0), Sense::hover());
         let text_cx = if show_launcher { lbl_r.center().x - 5.0 } else { lbl_r.center().x };
         ui.painter().text(
             egui::Pos2::new(text_cx, lbl_r.center().y + 1.0),
@@ -288,7 +288,7 @@ fn ribbon_group_inner<R>(
         );
         if show_launcher {
             let lr = Rect::from_min_size(
-                egui::Pos2::new(lbl_r.right() - 12.0, lbl_r.top() + 1.0),
+                egui::Pos2::new(lbl_r.right() - 12.0, lbl_r.top()),
                 Vec2::splat(12.0),
             );
             let lresp = ui.interact(lr, ui.id().with(("dlg_launch", label)), Sense::click());
@@ -315,11 +315,11 @@ fn ribbon_group_inner<R>(
             }
         }
     });
-    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(7.0, 80.0), Sense::hover());
+    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(9.0, 72.0), Sense::hover());
     ui.painter().line_segment(
         [
-            egui::Pos2::new(sep_r.center().x, sep_r.top() + 3.0),
-            egui::Pos2::new(sep_r.center().x, sep_r.bottom() - 3.0),
+            egui::Pos2::new(sep_r.center().x, sep_r.top() + 4.0),
+            egui::Pos2::new(sep_r.center().x, sep_r.bottom() - 4.0),
         ],
         Stroke::new(1.0, tokens.border),
     );
@@ -329,7 +329,7 @@ fn ribbon_group_inner<R>(
 /// Compact square text/symbol button for dense ribbon rows (`B`, `I`, `U`, `$`, `%`, `,`, etc.).
 /// Flat and borderless at rest; soft highlight only on hover/active.
 pub fn mini_btn(ui: &mut Ui, tokens: &Tokens, text: &str, width: f32, active: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let bg = if active {
             tokens.accent
@@ -352,7 +352,7 @@ pub fn mini_btn(ui: &mut Ui, tokens: &Tokens, text: &str, width: f32, active: bo
 
 /// Compact flat icon-only button for dense ribbon rows (borders, alignment bars).
 pub fn mini_icon_btn(ui: &mut Ui, tokens: &Tokens, icon: Icon, width: f32, active: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let bg = if active {
             tokens.bg_active

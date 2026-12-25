@@ -351,6 +351,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
         if sel_rect.right() > grid_origin.x && sel_rect.bottom() > grid_origin.y {
             painter.rect_filled(sel_rect, 0.0, t.accent_soft);
             painter.rect_stroke(sel_rect, 0.0, Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+            painter.rect_filled(fill_handle.expand(1.0), 0.0, Color32::WHITE);
             painter.rect_filled(fill_handle, 0.0, t.accent);
         }
 

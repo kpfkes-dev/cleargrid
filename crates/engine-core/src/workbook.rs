@@ -89,6 +89,21 @@ impl Sheet {
     pub fn tile_count(&self) -> usize {
         self.tiles.len()
     }
+
+    /// Iterates all non-empty cells stored in this sheet.
+    pub fn iter_cells(&self) -> Vec<(CellCoord, CellValue)> {
+        let mut out = Vec::new();
+        for (&(tr, tc), tile) in &self.tiles {
+            for (&(lr, lc), val) in &tile.cells {
+                let row = tr * TILE_ROWS + u32::from(lr) + 1;
+                let col = tc * TILE_COLS + u32::from(lc) + 1;
+                if let Ok(coord) = CellCoord::new(row, col) {
+                    out.push((coord, val.clone()));
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Workbook- or sheet-scoped named range definition.

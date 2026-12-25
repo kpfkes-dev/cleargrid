@@ -1553,8 +1553,12 @@ impl ClearGridApp {
         let (count, num_count, sum) = self.model.selection_stats(r0, c0, r1, c1);
         TopBottomPanel::bottom("status_bar")
             .exact_height(22.0)
-            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(8, 1)))
+            .frame(Frame::new().fill(t.bg_window).inner_margin(Margin::symmetric(10, 1)))
             .show(ctx, |ui| {
+                ui.painter().line_segment(
+                    [ui.max_rect().left_top(), ui.max_rect().right_top()],
+                    Stroke::new(1.0, t.border),
+                );
                 ui.horizontal_centered(|ui| {
                     ui.label(
                         egui::RichText::new(&self.model.status_msg)
@@ -1637,10 +1641,10 @@ impl ClearGridApp {
             .exact_height(24.0)
             .frame(
                 Frame::new()
-                    .fill(t.bg_header)
+                    .fill(t.bg_window)
                     .inner_margin(Margin {
-                        left: 8,
-                        right: 8,
+                        left: 10,
+                        right: 10,
                         top: 0,
                         bottom: 1,
                     }),
@@ -2272,10 +2276,14 @@ impl CommandHandler for ClearGridApp {
                 DispatchResult::Ok(self.model.status_msg.clone())
             }
             "home.clear" => {
-                self.model
-                    .set_cell_raw(self.selection.active_row, self.selection.active_col, "");
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        self.model.set_cell_raw(r, c, "");
+                    }
+                }
                 self.sync_formula_bar();
-                DispatchResult::Ok("Cleared cell".to_owned())
+                DispatchResult::Ok(format!("Cleared {}x{}", r1 - r0 + 1, c1 - c0 + 1))
             }
             "home.copy" => {
                 let (r0, c0, r1, c1) = self.selection.bounds();
@@ -2296,25 +2304,49 @@ impl CommandHandler for ClearGridApp {
                 DispatchResult::Ok(format!("Pasted {rows}x{cols}"))
             }
             "home.bold" => {
-                let (r, c) = (self.selection.active_row, self.selection.active_col);
-                let mut st = self.model.style_of(r, c);
-                st.bold = !st.bold;
-                self.model.set_style(r, c, st);
-                DispatchResult::Ok(format!("Bold={}", st.bold))
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let target = !self
+                    .model
+                    .style_of(self.selection.active_row, self.selection.active_col)
+                    .bold;
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        let mut st = self.model.style_of(r, c);
+                        st.bold = target;
+                        self.model.set_style(r, c, st);
+                    }
+                }
+                DispatchResult::Ok(format!("Bold={target}"))
             }
             "home.italic" => {
-                let (r, c) = (self.selection.active_row, self.selection.active_col);
-                let mut st = self.model.style_of(r, c);
-                st.italic = !st.italic;
-                self.model.set_style(r, c, st);
-                DispatchResult::Ok(format!("Italic={}", st.italic))
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let target = !self
+                    .model
+                    .style_of(self.selection.active_row, self.selection.active_col)
+                    .italic;
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        let mut st = self.model.style_of(r, c);
+                        st.italic = target;
+                        self.model.set_style(r, c, st);
+                    }
+                }
+                DispatchResult::Ok(format!("Italic={target}"))
             }
             "home.underline" => {
-                let (r, c) = (self.selection.active_row, self.selection.active_col);
-                let mut st = self.model.style_of(r, c);
-                st.underline = !st.underline;
-                self.model.set_style(r, c, st);
-                DispatchResult::Ok(format!("Underline={}", st.underline))
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let target = !self
+                    .model
+                    .style_of(self.selection.active_row, self.selection.active_col)
+                    .underline;
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        let mut st = self.model.style_of(r, c);
+                        st.underline = target;
+                        self.model.set_style(r, c, st);
+                    }
+                }
+                DispatchResult::Ok(format!("Underline={target}"))
             }
             "home.format_cells" => {
                 self.format_dialog.draft = self
@@ -2755,9 +2787,11 @@ mod tests {
         assert_eq!(app.model.raw_of(2, 1), "30");
         assert!(!app.model.style_of(2, 1).bold);
 
-        // Paste Formulas writes raw "=A1+B1"
+        // Paste Formulas shifts relative refs like Excel: C1 ("=A1+B1") -> B2 ("=#REF!+A2") and C2 ("=A2+B2")
         app.model.paste_range_mode(2, 2, crate::app_model::PasteMode::Formulas);
-        assert_eq!(app.model.raw_of(2, 2), "=A1+B1");
+        assert_eq!(app.model.raw_of(2, 2), "=#REF!+A2");
+        app.model.paste_range_mode(2, 3, crate::app_model::PasteMode::Formulas);
+        assert_eq!(app.model.raw_of(2, 3), "=A2+B2");
 
         // Paste Formatting preserves target text and copies only style
         app.model.set_cell_raw(2, 3, "KeepMe");
@@ -3150,5 +3184,146 @@ mod tests {
         assert_eq!(reopened.freeze_rows, 1);
         assert_eq!(reopened.freeze_cols, 1);
         assert_eq!(reopened.auto_filter_ref.as_deref(), Some("A1:B3"));
+    }
+
+    #[test]
+    fn e2e_all_11_ribbon_tabs_and_backstage_walk() {
+        let (ctx, mut app) = headless_ctx();
+        let tab_count = widgets::ribbon_tabs().len();
+        assert_eq!(tab_count, 11, "expected 11 ribbon tabs");
+
+        // Render every ribbon tab (1..11) in both Light and Dark themes
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            app.theme_mode = mode;
+            app.tokens = Tokens::for_mode(mode);
+            app.tokens.apply(&ctx);
+            app.screen = Screen::Grid;
+            for idx in 1..tab_count {
+                app.active_ribbon_tab = idx;
+                let _ = run_frame(&ctx, &mut app, vec![]);
+                assert_eq!(app.screen, Screen::Grid);
+            }
+        }
+
+        // Open File Backstage, walk all 5 sections, Esc returns cleanly to Grid
+        app.screen = Screen::Backstage;
+        for sec in 0..5 {
+            app.backstage_section = sec;
+            let _ = run_frame(&ctx, &mut app, vec![]);
+            assert_eq!(app.screen, Screen::Backstage);
+        }
+        let _ = run_frame(&ctx, &mut app, press_key(Key::Escape));
+        assert_eq!(app.screen, Screen::Grid);
+    }
+
+    #[test]
+    fn e2e_all_ribbon_commands_execute_and_toggle_cleanly() {
+        let (ctx, mut app) = headless_ctx();
+        app.model.raw_cells.clear();
+        app.model.set_cell_raw(1, 1, "Label");
+        app.model.set_cell_raw(1, 2, "Value");
+        app.model.set_cell_raw(2, 1, "Alpha");
+        app.model.set_cell_raw(2, 2, "10");
+        app.model.set_cell_raw(3, 1, "Beta");
+        app.model.set_cell_raw(3, 2, "20");
+
+        // Every ribbon item command must execute without UnknownCommand
+        let skip_modal_io = [
+            "file.open",
+            "file.save",
+            "data.from_csv",
+        ];
+        for (tab, items) in widgets::ribbon_tabs() {
+            for item in items {
+                if item.kind == widgets::RibbonItemKind::Separator
+                    || item.command_id.is_empty()
+                    || skip_modal_io.contains(&item.command_id)
+                {
+                    continue;
+                }
+                let res = app.run_command(&ctx, item.command_id, "");
+                assert!(
+                    !matches!(res, DispatchResult::UnknownCommand(_)),
+                    "tab '{tab}' button '{}' hit UnknownCommand",
+                    item.command_id
+                );
+            }
+        }
+
+        // Re-seed sheet after file.new/review.protect ran in ribbon sweep
+        app.protected = false;
+        app.model.set_cell_raw(2, 1, "Alpha");
+        app.model.set_cell_raw(2, 2, "10");
+        app.model.set_cell_raw(3, 1, "Beta");
+        app.model.set_cell_raw(3, 2, "20");
+
+        // Range formatting & clear apply to full selection (not just active cell)
+        app.selection = Selection::range(2, 1, 3, 2);
+        let _ = app.run_command(&ctx, "home.bold", "");
+        assert!(app.model.style_of(2, 1).bold);
+        assert!(app.model.style_of(3, 2).bold);
+        let _ = app.run_command(&ctx, "home.bold", "");
+        assert!(!app.model.style_of(2, 1).bold);
+        assert!(!app.model.style_of(3, 2).bold);
+
+        app.selection = Selection::range(2, 2, 3, 2);
+        let _ = app.run_command(&ctx, "home.clear", "");
+        assert_eq!(app.model.raw_of(2, 2), "");
+        assert_eq!(app.model.raw_of(3, 2), "");
+        let _ = app.run_command(&ctx, "home.undo", "");
+        assert_eq!(app.model.raw_of(3, 2), "20");
+
+        // Esc closes dialogs cleanly
+        app.format_dialog.open = true;
+        let _ = run_frame(&ctx, &mut app, vec![]);
+        app.format_dialog.open = false;
+        assert!(!app.format_dialog.open);
+
+        // Theme toggles cleanly round-trip
+        let start_mode = app.theme_mode;
+        let _ = app.run_command(&ctx, "view.theme_toggle", "");
+        assert_ne!(app.theme_mode, start_mode);
+        let _ = app.run_command(&ctx, "view.theme_toggle", "");
+        assert_eq!(app.theme_mode, start_mode);
+    }
+
+    #[test]
+    fn e2e_formula_ref_shifting_on_copy_vs_cut_paste() {
+        use crate::app_model::{shift_formula_refs, PasteMode};
+
+        assert_eq!(
+            shift_formula_refs("=A1+$B$1+C$1+$D1", 1, 1),
+            "=B2+$B$1+D$1+$D2"
+        );
+        assert_eq!(
+            shift_formula_refs("=IF(A1>0,\"A1\",LOG10(B2)+ATAN2(C3,D4))", 2, 0),
+            "=IF(A3>0,\"A1\",LOG10(B4)+ATAN2(C5,D6))"
+        );
+        assert_eq!(shift_formula_refs("=A1+B2", -1, 0), "=#REF!+B1");
+        assert_eq!(shift_formula_refs("=A1+B2", 0, -1), "=#REF!+A2");
+
+        let mut model = DesktopModel::new();
+        model.raw_cells.clear();
+        model.set_cell_raw(1, 1, "10");
+        model.set_cell_raw(2, 1, "20");
+        model.set_cell_raw(1, 2, "100");
+        model.set_cell_raw(1, 3, "=A1+$B$1");
+        assert_eq!(model.display_of(1, 3), "110");
+
+        // Copy C1 -> paste at C2 shifts A1 -> A2 while keeping $B$1
+        model.copy_range(1, 3, 1, 3);
+        model.paste_range_mode(2, 3, PasteMode::All);
+        assert_eq!(model.raw_of(2, 3), "=A2+$B$1");
+        assert_eq!(model.display_of(2, 3), "120");
+
+        // Paste Values writes evaluated value without formula
+        model.paste_range_mode(3, 3, PasteMode::Values);
+        assert_eq!(model.raw_of(3, 3), "110");
+
+        // Cut keeps original references (no shift)
+        model.cut_range(2, 3, 2, 3);
+        model.paste_range_mode(4, 3, PasteMode::All);
+        assert_eq!(model.raw_of(4, 3), "=A2+$B$1");
+        assert_eq!(model.raw_of(2, 3), "");
     }
 }

@@ -271,6 +271,8 @@ pub struct DesktopModel {
     pub clip_raw: Vec<Vec<String>>,
     pub clip_val: Vec<Vec<String>>,
     pub clip_style: Vec<Vec<CellStyle>>,
+    pub clip_origin: (u32, u32),
+    pub clip_is_cut: bool,
     pub column_filters: BTreeMap<u32, std::collections::BTreeSet<String>>,
     pub recorded_actions: Vec<(String, String)>,
     pub status_msg: String,
@@ -343,6 +345,8 @@ impl DesktopModel {
             clip_raw: Vec::new(),
             clip_val: Vec::new(),
             clip_style: Vec::new(),
+            clip_origin: (1, 1),
+            clip_is_cut: false,
             column_filters: BTreeMap::new(),
             recorded_actions: Vec::new(),
             status_msg: "Ready".to_owned(),
@@ -910,8 +914,14 @@ impl DesktopModel {
     }
 
     fn sync_calc_from_workbook(&mut self) {
-        let prev_keys: Vec<(u32, u32)> = self.raw_cells.keys().copied().collect();
-        for (r, c) in prev_keys {
+        let mut keys: std::collections::BTreeSet<(u32, u32)> =
+            self.raw_cells.keys().copied().collect();
+        if let Some(sheet) = self.workbook.sheet(self.sheet_idx) {
+            for (coord, _) in sheet.iter_cells() {
+                keys.insert((coord.row, coord.col));
+            }
+        }
+        for (r, c) in keys {
             let coord = CellCoord::new(r, c).expect("valid coord");
             let v = self
                 .workbook
@@ -1024,12 +1034,15 @@ impl DesktopModel {
         self.clip_raw = raw_mat;
         self.clip_val = val_mat;
         self.clip_style = sty_mat;
+        self.clip_origin = (r0, c0);
+        self.clip_is_cut = false;
         self.clipboard = lines.join("\n");
         ((r1 - r0 + 1) as usize, (c1 - c0 + 1) as usize)
     }
 
     pub fn cut_range(&mut self, r0: u32, c0: u32, r1: u32, c1: u32) -> (usize, usize) {
         let dims = self.copy_range(r0, c0, r1, c1);
+        self.clip_is_cut = true;
         for r in r0..=r1 {
             for c in c0..=c1 {
                 if !self.raw_of(r, c).is_empty() {
@@ -1061,6 +1074,9 @@ impl DesktopModel {
             return (rows.len(), max_cols);
         }
         let rows = self.clip_raw.len();
+        let drow = start_r as i64 - self.clip_origin.0 as i64;
+        let dcol = start_c as i64 - self.clip_origin.1 as i64;
+        let should_shift = !self.clip_is_cut && (drow != 0 || dcol != 0);
         let mut max_cols = 0usize;
         for dr in 0..rows {
             let cols = self.clip_raw[dr].len();
@@ -1071,7 +1087,12 @@ impl DesktopModel {
                 match mode {
                     PasteMode::All => {
                         let raw = self.clip_raw[dr][dc].clone();
-                        self.set_cell_raw(tr, tc, &raw);
+                        let val = if should_shift && raw.starts_with('=') {
+                            shift_formula_refs(&raw, drow, dcol)
+                        } else {
+                            raw
+                        };
+                        self.set_cell_raw(tr, tc, &val);
                         self.set_style(tr, tc, self.clip_style[dr][dc]);
                     }
                     PasteMode::Values => {
@@ -1080,7 +1101,12 @@ impl DesktopModel {
                     }
                     PasteMode::Formulas => {
                         let raw = self.clip_raw[dr][dc].clone();
-                        self.set_cell_raw(tr, tc, &raw);
+                        let val = if should_shift && raw.starts_with('=') {
+                            shift_formula_refs(&raw, drow, dcol)
+                        } else {
+                            raw
+                        };
+                        self.set_cell_raw(tr, tc, &val);
                     }
                     PasteMode::Formatting => {
                         self.set_style(tr, tc, self.clip_style[dr][dc]);
@@ -1884,4 +1910,113 @@ fn parse_range_bounds(sqref: &str) -> Option<(u32, u32, u32, u32)> {
         ra.coord.row.max(rb.coord.row),
         ra.coord.col.max(rb.coord.col),
     ))
+}
+
+/// Shift relative A1 cell references in a formula by `(drow, dcol)` while preserving
+/// `$` absolute anchors, string literals, function names, and sheet prefixes.
+/// Out-of-bounds relative references (< row 1 or < col 1) become `#REF!`, matching Excel.
+pub fn shift_formula_refs(formula: &str, drow: i64, dcol: i64) -> String {
+    let bytes = formula.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len + 8);
+    let mut i = 0usize;
+    let mut in_str = false;
+
+    while i < len {
+        let ch = bytes[i];
+        if ch == b'"' {
+            in_str = !in_str;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if in_str {
+            let s = &formula[i..];
+            let c = s.chars().next().unwrap();
+            out.push(c);
+            i += c.len_utf8();
+            continue;
+        }
+
+        // Only consider starting a cell ref when preceded by a non-identifier char (or '!').
+        let prev_ok = i == 0 || !{
+            let p = bytes[i - 1];
+            p.is_ascii_alphanumeric() || p == b'_' || p == b'.'
+        };
+        if prev_ok && (ch == b'$' || ch.is_ascii_alphabetic()) {
+            let start = i;
+            let mut j = i;
+            let abs_col = if j < len && bytes[j] == b'$' {
+                j += 1;
+                true
+            } else {
+                false
+            };
+            let col_start = j;
+            while j < len && bytes[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+            let col_len = j - col_start;
+            let abs_row = if j < len && bytes[j] == b'$' {
+                j += 1;
+                true
+            } else {
+                false
+            };
+            let row_start = j;
+            while j < len && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            let row_len = j - row_start;
+            let next_ok = j == len || !{
+                let n = bytes[j];
+                n.is_ascii_alphanumeric() || n == b'_' || n == b'(' || n == b'!' || n == b'.'
+            };
+            if col_len > 0 && col_len <= 3 && row_len > 0 && next_ok {
+                let col_str = &formula[col_start..col_start + col_len];
+                let row_str = &formula[row_start..row_start + row_len];
+                if let (Ok(col_u), Ok(row_u)) = (
+                    engine_core::col_label_to_index(col_str),
+                    row_str.parse::<u32>(),
+                ) {
+                    if col_u >= 1 && col_u <= 16_384 && row_u >= 1 && row_u <= 1_048_576 {
+                        let new_col = if abs_col {
+                            col_u as i64
+                        } else {
+                            col_u as i64 + dcol
+                        };
+                        let new_row = if abs_row {
+                            row_u as i64
+                        } else {
+                            row_u as i64 + drow
+                        };
+                        if new_col < 1 || new_col > 16_384 || new_row < 1 || new_row > 1_048_576 {
+                            out.push_str("#REF!");
+                        } else if let Ok(new_col_lbl) =
+                            engine_core::col_index_to_label(new_col as u32)
+                        {
+                            if abs_col {
+                                out.push('$');
+                            }
+                            out.push_str(&new_col_lbl);
+                            if abs_row {
+                                out.push('$');
+                            }
+                            out.push_str(&new_row.to_string());
+                        } else {
+                            out.push_str(&formula[start..j]);
+                        }
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        let s = &formula[i..];
+        let c = s.chars().next().unwrap();
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
 }

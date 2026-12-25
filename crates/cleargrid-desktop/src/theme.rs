@@ -65,30 +65,30 @@ impl Tokens {
     pub const fn light() -> Self {
         Self {
             mode: ThemeMode::Light,
-            bg_window: Color32::from_rgb(0xF3, 0xF5, 0xF8),
-            bg_panel: Color32::from_rgb(0xEB, 0xEE, 0xF3),
-            bg_ribbon: Color32::from_rgb(0xF8, 0xF9, 0xFB),
+            bg_window: Color32::from_rgb(0xF3, 0xF3, 0xF3),
+            bg_panel: Color32::from_rgb(0xF3, 0xF3, 0xF3),
+            bg_ribbon: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             bg_input: Color32::from_rgb(0xFF, 0xFF, 0xFF),
             bg_grid: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            bg_header: Color32::from_rgb(0xED, 0xF0, 0xF4),
-            bg_hover: Color32::from_rgb(0xE1, 0xE6, 0xEE),
-            bg_active: Color32::from_rgb(0xD3, 0xE8, 0xDF),
+            bg_header: Color32::from_rgb(0xF7, 0xF7, 0xF7),
+            bg_hover: Color32::from_rgb(0xEB, 0xEB, 0xEB),
+            bg_active: Color32::from_rgb(0xDF, 0xF0, 0xE6),
             bg_card: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            border: Color32::from_rgb(0xCE, 0xD4, 0xDD),
-            grid_line: Color32::from_rgb(0xE1, 0xE5, 0xEB),
-            text_primary: Color32::from_rgb(0x1B, 0x20, 0x28),
-            text_secondary: Color32::from_rgb(0x4A, 0x54, 0x62),
-            text_grid: Color32::from_rgb(0x1B, 0x20, 0x28),
+            border: Color32::from_rgb(0xDC, 0xDC, 0xDC),
+            grid_line: Color32::from_rgb(0xE1, 0xE3, 0xE6),
+            text_primary: Color32::from_rgb(0x20, 0x22, 0x25),
+            text_secondary: Color32::from_rgb(0x55, 0x5B, 0x63),
+            text_grid: Color32::from_rgb(0x1B, 0x1D, 0x20),
             text_on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            icon_primary: Color32::from_rgb(0x2B, 0x33, 0x40),
-            icon_muted: Color32::from_rgb(0x5B, 0x65, 0x73),
-            icon_blue: Color32::from_rgb(0x1D, 0x5F, 0xA8),
+            icon_primary: Color32::from_rgb(0x2C, 0x31, 0x37),
+            icon_muted: Color32::from_rgb(0x5E, 0x65, 0x6E),
+            icon_blue: Color32::from_rgb(0x1A, 0x5E, 0xAE),
             icon_amber: Color32::from_rgb(0x9E, 0x62, 0x00),
-            icon_danger: Color32::from_rgb(0xB3, 0x26, 0x1E),
-            accent: Color32::from_rgb(0x0E, 0x6E, 0x48),
-            accent_hover: Color32::from_rgb(0x0B, 0x5A, 0x3B),
-            accent_soft: Color32::from_rgba_premultiplied(1, 12, 8, 28),
-            danger: Color32::from_rgb(0xB3, 0x26, 0x1E),
+            icon_danger: Color32::from_rgb(0xB8, 0x28, 0x1E),
+            accent: Color32::from_rgb(0x10, 0x74, 0x3E),
+            accent_hover: Color32::from_rgb(0x0B, 0x5D, 0x31),
+            accent_soft: Color32::from_rgba_premultiplied(1, 10, 5, 22),
+            danger: Color32::from_rgb(0xB8, 0x28, 0x1E),
             warning: Color32::from_rgb(0x9A, 0x57, 0x00),
         }
     }
@@ -96,29 +96,29 @@ impl Tokens {
     pub const fn dark() -> Self {
         Self {
             mode: ThemeMode::Dark,
-            bg_window: Color32::from_rgb(0x14, 0x17, 0x1C),
-            bg_panel: Color32::from_rgb(0x1C, 0x20, 0x27),
-            bg_ribbon: Color32::from_rgb(0x1A, 0x1E, 0x25),
-            bg_input: Color32::from_rgb(0x11, 0x14, 0x18),
+            bg_window: Color32::from_rgb(0x1C, 0x1E, 0x22),
+            bg_panel: Color32::from_rgb(0x1C, 0x1E, 0x22),
+            bg_ribbon: Color32::from_rgb(0x2B, 0x2E, 0x33),
+            bg_input: Color32::from_rgb(0x16, 0x18, 0x1B),
             bg_grid: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            bg_header: Color32::from_rgb(0x21, 0x26, 0x2E),
-            bg_hover: Color32::from_rgb(0x2A, 0x31, 0x3B),
-            bg_active: Color32::from_rgb(0x1E, 0x3D, 0x31),
-            bg_card: Color32::from_rgb(0x1E, 0x23, 0x2B),
-            border: Color32::from_rgb(0x36, 0x3E, 0x4A),
+            bg_header: Color32::from_rgb(0x26, 0x29, 0x2E),
+            bg_hover: Color32::from_rgb(0x3A, 0x3E, 0x45),
+            bg_active: Color32::from_rgb(0x1F, 0x40, 0x30),
+            bg_card: Color32::from_rgb(0x27, 0x2A, 0x2F),
+            border: Color32::from_rgb(0x3F, 0x43, 0x4B),
             grid_line: Color32::from_rgb(0xDC, 0xE1, 0xE8),
-            text_primary: Color32::from_rgb(0xEC, 0xF0, 0xF5),
-            text_secondary: Color32::from_rgb(0xB2, 0xBC, 0xC9),
-            text_grid: Color32::from_rgb(0x1B, 0x20, 0x28),
+            text_primary: Color32::from_rgb(0xF0, 0xF2, 0xF5),
+            text_secondary: Color32::from_rgb(0xB4, 0xBA, 0xC4),
+            text_grid: Color32::from_rgb(0x1B, 0x1D, 0x20),
             text_on_accent: Color32::from_rgb(0xFF, 0xFF, 0xFF),
-            icon_primary: Color32::from_rgb(0xD8, 0xDF, 0xE8),
-            icon_muted: Color32::from_rgb(0x98, 0xA4, 0xB3),
-            icon_blue: Color32::from_rgb(0x63, 0xA4, 0xF0),
-            icon_amber: Color32::from_rgb(0xE8, 0xA8, 0x38),
-            icon_danger: Color32::from_rgb(0xE8, 0x68, 0x60),
-            accent: Color32::from_rgb(0x16, 0x7A, 0x52),
-            accent_hover: Color32::from_rgb(0x1B, 0x8F, 0x61),
-            accent_soft: Color32::from_rgba_premultiplied(4, 25, 17, 52),
+            icon_primary: Color32::from_rgb(0xDD, 0xE2, 0xE9),
+            icon_muted: Color32::from_rgb(0x9E, 0xA6, 0xB2),
+            icon_blue: Color32::from_rgb(0x6B, 0xAA, 0xF5),
+            icon_amber: Color32::from_rgb(0xEC, 0xAE, 0x3C),
+            icon_danger: Color32::from_rgb(0xEC, 0x6E, 0x66),
+            accent: Color32::from_rgb(0x16, 0x7A, 0x46),
+            accent_hover: Color32::from_rgb(0x1C, 0x8E, 0x52),
+            accent_soft: Color32::from_rgba_premultiplied(2, 14, 8, 34),
             danger: Color32::from_rgb(0xC6, 0x2E, 0x26),
             warning: Color32::from_rgb(0x9E, 0x5C, 0x00),
         }
@@ -137,43 +137,44 @@ impl Tokens {
             ThemeMode::Light => egui::Visuals::light(),
             ThemeMode::Dark => egui::Visuals::dark(),
         };
-        visuals.window_fill = self.bg_window;
+        visuals.window_fill = self.bg_card;
         visuals.window_stroke = egui::Stroke::new(1.0, self.border);
+        visuals.window_corner_radius = 8.0.into();
         visuals.window_shadow = egui::Shadow {
-            offset: [0, 2],
-            blur: 8,
+            offset: [0, 3],
+            blur: 10,
             spread: 0,
-            color: Color32::from_black_alpha(if matches!(self.mode, ThemeMode::Light) { 28 } else { 80 }),
+            color: Color32::from_black_alpha(if matches!(self.mode, ThemeMode::Light) { 20 } else { 64 }),
         };
         visuals.popup_shadow = egui::Shadow {
             offset: [0, 2],
             blur: 6,
             spread: 0,
-            color: Color32::from_black_alpha(if matches!(self.mode, ThemeMode::Light) { 24 } else { 64 }),
+            color: Color32::from_black_alpha(if matches!(self.mode, ThemeMode::Light) { 18 } else { 52 }),
         };
-        visuals.panel_fill = self.bg_panel;
+        visuals.panel_fill = self.bg_window;
         visuals.faint_bg_color = self.bg_ribbon;
         visuals.extreme_bg_color = self.bg_input;
         visuals.selection.bg_fill = self.accent;
         visuals.selection.stroke = egui::Stroke::new(1.0, self.text_on_accent);
-        visuals.widgets.noninteractive.bg_fill = self.bg_panel;
+        visuals.widgets.noninteractive.bg_fill = self.bg_window;
         visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
         visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, self.border);
-        visuals.widgets.noninteractive.corner_radius = 2.0.into();
+        visuals.widgets.noninteractive.corner_radius = 4.0.into();
         visuals.widgets.inactive.bg_fill = self.bg_ribbon;
         visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
         visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, self.border);
-        visuals.widgets.inactive.corner_radius = 2.0.into();
+        visuals.widgets.inactive.corner_radius = 4.0.into();
         visuals.widgets.inactive.expansion = 0.0;
         visuals.widgets.hovered.bg_fill = self.bg_hover;
         visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
-        visuals.widgets.hovered.corner_radius = 2.0.into();
+        visuals.widgets.hovered.corner_radius = 4.0.into();
         visuals.widgets.hovered.expansion = 0.0;
         visuals.widgets.active.bg_fill = self.bg_active;
         visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
-        visuals.widgets.active.corner_radius = 2.0.into();
+        visuals.widgets.active.corner_radius = 4.0.into();
         visuals.widgets.active.expansion = 0.0;
-        visuals.widgets.open.corner_radius = 2.0.into();
+        visuals.widgets.open.corner_radius = 4.0.into();
         visuals.widgets.open.expansion = 0.0;
         ctx.set_visuals(visuals);
     }

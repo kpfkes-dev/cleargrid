@@ -55,12 +55,12 @@ pub fn show(app: &mut ClearGridApp, ctx: &Context) {
         .exact_height(h)
         .frame(
             Frame::new()
-                .fill(t.bg_panel)
+                .fill(t.bg_window)
                 .inner_margin(Margin {
-                    left: 6,
-                    right: 6,
+                    left: 10,
+                    right: 10,
                     top: 2,
-                    bottom: 3,
+                    bottom: 4,
                 }),
         )
         .show(ctx, |ui| {
@@ -90,10 +90,10 @@ pub fn show(app: &mut ClearGridApp, ctx: &Context) {
                 let field_w = (ui.available_width() - 24.0).max(60.0);
                 let field_h = (ui.available_height()).max(20.0);
                 let field_rect = Rect::from_min_size(ui.cursor().min, Vec2::new(field_w, field_h));
-                ui.painter().rect_filled(field_rect, 2.0, t.bg_input);
+                ui.painter().rect_filled(field_rect, 4.0, t.bg_input);
                 ui.painter().rect_stroke(
                     field_rect,
-                    2.0,
+                    4.0,
                     Stroke::new(1.0, if is_editing { t.accent } else { t.border }),
                     egui::StrokeKind::Inside,
                 );
@@ -167,7 +167,7 @@ fn draw_name_box(app: &ClearGridApp, ui: &mut egui::Ui) {
     Frame::new()
         .fill(t.bg_input)
         .stroke(Stroke::new(1.0, t.border))
-        .corner_radius(2.0)
+        .corner_radius(4.0)
         .inner_margin(Margin::symmetric(6, 1))
         .show(ui, |ui| {
             ui.set_min_width(52.0);
