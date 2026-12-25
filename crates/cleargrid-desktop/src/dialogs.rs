@@ -592,6 +592,21 @@ pub fn show_command_palette(
 }
 
 pub const SETTINGS_CATEGORIES: &[&str] = &[
+    "General",
+    "Formulas",
+    "Data",
+    "Proofing",
+    "Save",
+    "Language",
+    "Accessibility",
+    "Advanced",
+    "Customize Ribbon",
+    "Quick Access Toolbar",
+    "Add-ins",
+    "Trust Center",
+];
+
+pub const SETTINGS_CATEGORIES_RU: &[&str] = &[
     "Общие",
     "Формулы",
     "Данные",
@@ -644,7 +659,9 @@ pub fn show_settings_dialog(
     }
     let mut accepted = false;
     let mut open = state.open;
-    Window::new("Параметры")
+    let is_ru = state.app.locale == "ru";
+    let cats = if is_ru { SETTINGS_CATEGORIES_RU } else { SETTINGS_CATEGORIES };
+    Window::new(if is_ru { "Параметры" } else { "Options" })
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -663,7 +680,7 @@ pub fn show_settings_dialog(
                         ui.set_min_height(352.0);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
-                            for (idx, cat) in SETTINGS_CATEGORIES.iter().enumerate() {
+                            for (idx, cat) in cats.iter().enumerate() {
                                 let active = state.category == idx;
                                 let (rect, resp) = ui.allocate_exact_size(
                                     Vec2::new(192.0, 26.0),
@@ -701,7 +718,7 @@ pub fn show_settings_dialog(
                 ui.vertical(|ui| {
                     ui.set_min_width(430.0);
                     ui.set_min_height(352.0);
-                    let heading = SETTINGS_CATEGORIES.get(state.category).copied().unwrap_or("Общие");
+                    let heading = cats.get(state.category).copied().unwrap_or(cats[0]);
                     ui.label(
                         egui::RichText::new(heading)
                             .size(15.0)
@@ -714,73 +731,73 @@ pub fn show_settings_dialog(
                     egui::ScrollArea::vertical().max_height(312.0).show(ui, |ui| {
                         match state.category {
                             0 => {
-                                ui.label(egui::RichText::new("Тема оформления").strong());
+                                ui.label(egui::RichText::new(if is_ru { "Тема оформления" } else { "Theme" }).strong());
                                 ui.horizontal(|ui| {
-                                    ui.selectable_value(&mut state.app.theme, PrefTheme::System, "Системная");
-                                    ui.selectable_value(&mut state.app.theme, PrefTheme::Light, "Светлая");
-                                    ui.selectable_value(&mut state.app.theme, PrefTheme::Dark, "Тёмная");
+                                    ui.selectable_value(&mut state.app.theme, PrefTheme::System, if is_ru { "Системная" } else { "System" });
+                                    ui.selectable_value(&mut state.app.theme, PrefTheme::Light, if is_ru { "Светлая" } else { "Light" });
+                                    ui.selectable_value(&mut state.app.theme, PrefTheme::Dark, if is_ru { "Тёмная" } else { "Dark" });
                                 });
                                 ui.add_space(8.0);
-                                ui.label(egui::RichText::new("Шрифт по умолчанию").strong());
+                                ui.label(egui::RichText::new(if is_ru { "Шрифт по умолчанию" } else { "Default Font" }).strong());
                                 ui.horizontal(|ui| {
                                     ui.add(egui::TextEdit::singleline(&mut state.app.default_font).desired_width(170.0));
-                                    ui.label("Размер:");
+                                    ui.label(if is_ru { "Размер:" } else { "Size:" });
                                     let mut sz = state.app.default_font_size as u32;
                                     if ui.add(egui::DragValue::new(&mut sz).range(6..=72)).changed() {
                                         state.app.default_font_size = settings_engine::clamp_font_size(sz);
                                     }
                                 });
                                 ui.add_space(8.0);
-                                ui.label(egui::RichText::new("Листов в новой книге").strong());
+                                ui.label(egui::RichText::new(if is_ru { "Листов в новой книге" } else { "Sheets in new workbook" }).strong());
                                 let mut sc = state.app.default_sheet_count as u32;
                                 if ui.add(egui::DragValue::new(&mut sc).range(1..=32)).changed() {
                                     state.app.default_sheet_count = settings_engine::clamp_sheet_count(sc);
                                 }
                             }
                             1 => {
-                                ui.label(egui::RichText::new("Режим вычислений").strong());
+                                ui.label(egui::RichText::new(if is_ru { "Режим вычислений" } else { "Calculation Mode" }).strong());
                                 ui.horizontal(|ui| {
-                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::Automatic, "Автоматически");
-                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::AutomaticExceptTables, "Кроме таблиц");
-                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::Manual, "Вручную");
+                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::Automatic, if is_ru { "Автоматически" } else { "Automatic" });
+                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::AutomaticExceptTables, if is_ru { "Кроме таблиц" } else { "Except Tables" });
+                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::Manual, if is_ru { "Вручную" } else { "Manual" });
                                 });
                                 ui.add_space(8.0);
-                                ui.checkbox(&mut state.wb.iterative, "Включить итеративные вычисления");
+                                ui.checkbox(&mut state.wb.iterative, if is_ru { "Включить итеративные вычисления" } else { "Enable iterative calculation" });
                                 ui.horizontal(|ui| {
-                                    ui.label("Макс. итераций:");
+                                    ui.label(if is_ru { "Макс. итераций:" } else { "Max iterations:" });
                                     ui.add(egui::DragValue::new(&mut state.wb.max_iter).range(1..=10000));
                                 });
                                 ui.horizontal(|ui| {
-                                    ui.label("Точность (delta):");
+                                    ui.label(if is_ru { "Точность (delta):" } else { "Max change (delta):" });
                                     ui.add(egui::DragValue::new(&mut state.wb.max_change).speed(0.0001));
                                 });
                                 ui.add_space(8.0);
-                                ui.label(egui::RichText::new("Стиль ссылок").strong());
+                                ui.label(egui::RichText::new(if is_ru { "Стиль ссылок" } else { "Reference Style" }).strong());
                                 ui.horizontal(|ui| {
                                     ui.selectable_value(&mut state.wb.ref_style, RefStyle::A1, "A1");
                                     ui.selectable_value(&mut state.wb.ref_style, RefStyle::R1C1, "R1C1");
                                 });
                             }
                             2 => {
-                                ui.checkbox(&mut state.wb.precision_as_displayed, "Точность как на экране");
+                                ui.checkbox(&mut state.wb.precision_as_displayed, if is_ru { "Точность как на экране" } else { "Set precision as displayed" });
                                 ui.label(
-                                    egui::RichText::new("Импорт CSV/TSV и Data Validation работают в offline-sandbox без внешних сетевых запросов.")
+                                    egui::RichText::new("CSV/TSV import and Data Validation run in an offline sandbox without network requests.")
                                         .size(11.5)
                                         .color(tokens.text_secondary),
                                 );
                             }
                             3 => {
-                                ui.checkbox(&mut state.spell_check, "Проверять орфографию при вводе");
+                                ui.checkbox(&mut state.spell_check, if is_ru { "Проверять орфографию при вводе" } else { "Check spelling while typing" });
                                 ui.label(
-                                    egui::RichText::new("Словарь следует выбранному языку интерфейса.")
+                                    egui::RichText::new("Dictionary follows the selected interface language.")
                                         .size(11.5)
                                         .color(tokens.text_secondary),
                                 );
                             }
                             4 => {
-                                ui.checkbox(&mut state.app.autosave_enabled, "Включить автосохранение");
+                                ui.checkbox(&mut state.app.autosave_enabled, if is_ru { "Включить автосохранение" } else { "Enable AutoSave" });
                                 ui.horizontal(|ui| {
-                                    ui.label("Интервал (сек):");
+                                    ui.label(if is_ru { "Интервал (сек):" } else { "Interval (sec):" });
                                     let mut iv = state.app.autosave_interval_secs;
                                     if ui.add(egui::DragValue::new(&mut iv).range(10..=3600)).changed() {
                                         state.app.autosave_interval_secs = settings_engine::clamp_autosave_secs(iv);
@@ -788,57 +805,57 @@ pub fn show_settings_dialog(
                                 });
                             }
                             5 => {
-                                ui.label(egui::RichText::new("Язык интерфейса (i18n-locales)").strong());
-                                for (code, name) in [("ru", "Русский (ru)"), ("en", "English (en)"), ("uk", "Українська (uk)")] {
+                                ui.label(egui::RichText::new(if is_ru { "Язык интерфейса (i18n-locales)" } else { "Interface Language (i18n-locales)" }).strong());
+                                for (code, name) in [("en", "English (en)"), ("ru", "Русский (ru)"), ("uk", "Українська (uk)")] {
                                     ui.selectable_value(&mut state.app.locale, code.to_owned(), name);
                                 }
                             }
                             6 => {
-                                ui.checkbox(&mut state.a11y_hints, "Показывать подсказки клавиш и фокуса (WCAG 2.x AA)");
+                                ui.checkbox(&mut state.a11y_hints, if is_ru { "Показывать подсказки клавиш и фокуса (WCAG 2.x AA)" } else { "Show keyboard and focus hints (WCAG 2.x AA)" });
                                 ui.label(
-                                    egui::RichText::new("Контрастность текста ≥ 4.5:1 и иконок ≥ 3.0:1 проверяется автотестами.")
+                                    egui::RichText::new("Text contrast >= 4.5:1 and icon contrast >= 3.0:1 are enforced by automated tests.")
                                         .size(11.5)
                                         .color(tokens.text_secondary),
                                 );
                             }
                             7 => {
                                 ui.label(
-                                    egui::RichText::new("Движок: native Rust, #![forbid(unsafe_code)], виртуализация 1,048,576 × 16,384.")
+                                    egui::RichText::new("Engine: native Rust, #![forbid(unsafe_code)], virtualized 1,048,576 x 16,384 grid.")
                                         .size(11.5)
                                         .color(tokens.text_secondary),
                                 );
                                 ui.label(
-                                    egui::RichText::new("Бюджеты: desktop RAM < 100 MB, core/CLI < 40 MB, бинарник < 25 MB.")
+                                    egui::RichText::new("Budgets: desktop RAM < 100 MB, core/CLI < 40 MB, binary < 25 MB.")
                                         .size(11.5)
                                         .color(tokens.text_secondary),
                                 );
                             }
                             8 | 9 => {
                                 ui.label(
-                                    egui::RichText::new("Все команды привязаны к единому каталогу agent-bridge::commands (UI / CLI / MCP).")
+                                    egui::RichText::new("All commands route through the unified agent-bridge::commands catalog (UI / CLI / MCP).")
                                         .size(11.5)
                                         .color(tokens.text_secondary),
                                 );
                                 ui.label(
-                                    egui::RichText::new("Быстрый доступ: AutoSave, Save, Undo, Redo, Command Search (Ctrl+K).")
+                                    egui::RichText::new("Quick Access: AutoSave, Save, Undo, Redo, Command Search (Ctrl+K).")
                                         .size(11.5)
                                         .color(tokens.text_secondary),
                                 );
                             }
                             10 => {
-                                ui.checkbox(&mut state.allow_plugins, "Разрешить локальные WASM-плагины (sandbox)");
+                                ui.checkbox(&mut state.allow_plugins, if is_ru { "Разрешить локальные WASM-плагины (sandbox)" } else { "Allow local WASM plugins (sandbox)" });
                                 ui.label(
-                                    egui::RichText::new("Плагины проходят проверку заголовка WASM и блокировку WASI-доступа.")
+                                    egui::RichText::new("Plugins pass WASM header validation with WASI access blocked.")
                                         .size(11.5)
                                         .color(tokens.text_secondary),
                                 );
                             }
                             11 => {
-                                ui.label(egui::RichText::new("Безопасность макросов и надстроек").strong());
-                                ui.checkbox(&mut state.allow_vba, "Разрешить безопасное исполнение VBA-скриптов");
-                                ui.checkbox(&mut state.allow_plugins, "Разрешить доверенные UDF-надстройки");
+                                ui.label(egui::RichText::new(if is_ru { "Безопасность макросов и надстроек" } else { "Macro & Add-in Security" }).strong());
+                                ui.checkbox(&mut state.allow_vba, if is_ru { "Разрешить безопасное исполнение VBA-скриптов" } else { "Allow sandboxed VBA script execution" });
+                                ui.checkbox(&mut state.allow_plugins, if is_ru { "Разрешить доверенные UDF-надстройки" } else { "Allow trusted UDF add-ins" });
                                 ui.label(
-                                    egui::RichText::new("По умолчанию VBA отключён; сетевые формулы работают в fail-closed offline-sandbox.")
+                                    egui::RichText::new("VBA is disabled by default; network formulas run in a fail-closed offline sandbox.")
                                         .size(11.5)
                                         .color(tokens.text_secondary),
                                 );
@@ -852,7 +869,7 @@ pub fn show_settings_dialog(
             ui.separator();
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Отмена").clicked() {
+                    if ui.button(if is_ru { "Отмена" } else { "Cancel" }).clicked() {
                         state.open = false;
                     }
                     if ui.button("OK").clicked() {
@@ -1306,7 +1323,8 @@ pub fn show_chart_builder_dialog(
                 }
             });
             ui.separator();
-            let (canvas, _) = ui.allocate_exact_size(Vec2::new(474.0, 240.0), egui::Sense::hover());
+            let cw = ui.available_width().max(240.0);
+            let (canvas, _) = ui.allocate_exact_size(Vec2::new(cw, 240.0), egui::Sense::hover());
             let p = ui.painter_at(canvas);
             p.rect_filled(canvas, 4.0, tokens.bg_grid);
             p.rect_stroke(canvas, 4.0, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
@@ -1425,12 +1443,36 @@ pub fn show_chart_builder_dialog(
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct PivotPaneState {
     pub open: bool,
     pub row_col: usize,
     pub val_col: usize,
     pub agg: usize, // 0=Sum, 1=Count, 2=Avg
+}
+
+impl Default for PivotPaneState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            row_col: 0,
+            val_col: 1,
+            agg: 0,
+        }
+    }
+}
+
+impl PivotPaneState {
+    pub fn auto_pick_value_col(&mut self, model: &DesktopModel) {
+        let max_r = model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
+        for c in 1..=6u32 {
+            let has_num = (2..=max_r).any(|r| model.display_of(r, c).trim().parse::<f64>().is_ok());
+            if has_num {
+                self.val_col = (c - 1) as usize;
+                return;
+            }
+        }
+    }
 }
 
 /// Interactive PivotTable field picker side panel.

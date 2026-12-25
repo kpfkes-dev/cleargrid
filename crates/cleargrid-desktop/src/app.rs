@@ -307,7 +307,10 @@ impl ClearGridApp {
                     app.selection = Selection::range(2, 2, 4, 2);
                     app.chart_dialog.open = true;
                 }
-                "pivot" => app.pivot_pane.open = true,
+                "pivot" => {
+                    app.pivot_pane.auto_pick_value_col(&app.model);
+                    app.pivot_pane.open = true;
+                }
                 "print" => app.print_dialog.open = true,
                 "freeze" => {
                     app.freeze_panes = true;
@@ -819,6 +822,7 @@ impl ClearGridApp {
 
     fn draw_start_screen(&mut self, ctx: &Context) {
         let t = self.tokens;
+        let is_ru = self.model.app_settings.locale == "ru";
         egui::SidePanel::left("start_sidebar")
             .exact_width(214.0)
             .resizable(false)
@@ -845,21 +849,21 @@ impl ClearGridApp {
                 });
                 ui.add_space(22.0);
 
-                if widgets::toggle_button(ui, &t, Icon::Recent, "Главная", 180.0, true).clicked() {
+                if widgets::toggle_button(ui, &t, Icon::Recent, if is_ru { "Главная" } else { "Home" }, 180.0, true).clicked() {
                     self.screen = Screen::Start;
                 }
                 ui.add_space(4.0);
-                if widgets::small_button(ui, &t, Icon::NewFile, "Создать", 180.0).clicked() {
+                if widgets::small_button(ui, &t, Icon::NewFile, if is_ru { "Создать" } else { "New" }, 180.0).clicked() {
                     let _ = self.run_command(ctx, "file.new", "");
                 }
                 ui.add_space(4.0);
-                if widgets::small_button(ui, &t, Icon::Open, "Открыть", 180.0).clicked() {
+                if widgets::small_button(ui, &t, Icon::Open, if is_ru { "Открыть" } else { "Open" }, 180.0).clicked() {
                     let _ = self.run_command(ctx, "file.open", "");
                 }
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     ui.label(
-                        egui::RichText::new("ECMA-376 • 502 fn")
+                        egui::RichText::new("ECMA-376 • 505 fn")
                             .size(10.0)
                             .color(t.text_secondary),
                     );
@@ -868,9 +872,11 @@ impl ClearGridApp {
                         ui,
                         &t,
                         Icon::SunMoon,
-                        match self.theme_mode {
-                            ThemeMode::Light => "Тёмная тема",
-                            ThemeMode::Dark => "Светлая тема",
+                        match (self.theme_mode, is_ru) {
+                            (ThemeMode::Light, true) => "Тёмная тема",
+                            (ThemeMode::Dark, true) => "Светлая тема",
+                            (ThemeMode::Light, false) => "Dark Theme",
+                            (ThemeMode::Dark, false) => "Light Theme",
                         },
                         180.0,
                     )
@@ -879,7 +885,7 @@ impl ClearGridApp {
                         let _ = self.run_command(ctx, "view.theme_toggle", "");
                     }
                     ui.add_space(4.0);
-                    if widgets::small_button(ui, &t, Icon::Palette, "Параметры", 180.0).clicked() {
+                    if widgets::small_button(ui, &t, Icon::Palette, if is_ru { "Параметры" } else { "Options" }, 180.0).clicked() {
                         self.open_settings_dialog();
                     }
                 });
@@ -889,21 +895,21 @@ impl ClearGridApp {
             .frame(Frame::new().fill(t.bg_window).inner_margin(Margin::same(26)))
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new("Добро пожаловать")
+                    egui::RichText::new(if is_ru { "Добро пожаловать" } else { "Welcome" })
                         .size(24.0)
                         .strong()
                         .color(t.text_primary),
                 );
                 ui.add_space(2.0);
                 ui.label(
-                    egui::RichText::new("Создайте таблицу из шаблона или откройте .xlsx / .cgrid")
+                    egui::RichText::new(if is_ru { "Создайте таблицу из шаблона или откройте .xlsx / .cgrid" } else { "Create a workbook from a template or open .xlsx / .cgrid" })
                         .size(12.5)
                         .color(t.text_secondary),
                 );
                 ui.add_space(16.0);
 
                 ui.label(
-                    egui::RichText::new("Шаблоны")
+                    egui::RichText::new(if is_ru { "Шаблоны" } else { "Templates" })
                         .size(13.0)
                         .strong()
                         .color(t.text_primary),
@@ -911,23 +917,47 @@ impl ClearGridApp {
                 ui.add_space(8.0);
 
                 ui.horizontal(|ui| {
-                    if self.start_card(ui, Icon::NewFile, "Пустая книга", "Чистый лист 1M × 16k", true) {
+                    if self.start_card(
+                        ui,
+                        Icon::NewFile,
+                        if is_ru { "Пустая книга" } else { "Blank Workbook" },
+                        if is_ru { "Чистый лист 1M × 16k" } else { "Clean sheet 1M x 16k" },
+                        true,
+                    ) {
                         let _ = self.run_command(ctx, "file.new", "");
                     }
                     ui.add_space(10.0);
-                    if self.start_card(ui, Icon::Table, "Бюджет", "План / Факт / Отклонение", false) {
+                    if self.start_card(
+                        ui,
+                        Icon::Table,
+                        if is_ru { "Бюджет" } else { "Budget" },
+                        if is_ru { "План / Факт / Отклонение" } else { "Plan / Actual / Variance" },
+                        false,
+                    ) {
                         self.model.load_template("budget");
                         self.screen = Screen::Grid;
                         self.sync_formula_bar();
                     }
                     ui.add_space(10.0);
-                    if self.start_card(ui, Icon::CondFmt, "Трекер задач", "Владелец и прогресс", false) {
+                    if self.start_card(
+                        ui,
+                        Icon::CondFmt,
+                        if is_ru { "Трекер задач" } else { "Task Tracker" },
+                        if is_ru { "Владелец и прогресс" } else { "Owner and progress" },
+                        false,
+                    ) {
                         self.model.load_template("tracker");
                         self.screen = Screen::Grid;
                         self.sync_formula_bar();
                     }
                     ui.add_space(10.0);
-                    if self.start_card(ui, Icon::StylePreset, "Календарь", "Этапы и длительность", false) {
+                    if self.start_card(
+                        ui,
+                        Icon::StylePreset,
+                        if is_ru { "Календарь" } else { "Schedule" },
+                        if is_ru { "Этапы и длительность" } else { "Phases and duration" },
+                        false,
+                    ) {
                         self.model.load_template("schedule");
                         self.screen = Screen::Grid;
                         self.sync_formula_bar();
@@ -936,7 +966,8 @@ impl ClearGridApp {
 
                 ui.add_space(22.0);
                 ui.horizontal(|ui| {
-                    for (idx, lbl) in ["Недавние", "Избранное"].iter().enumerate() {
+                    let tab_lbls = if is_ru { ["Недавние", "Избранное"] } else { ["Recent", "Pinned"] };
+                    for (idx, lbl) in tab_lbls.iter().enumerate() {
                         let active = self.start_tab == idx;
                         let (r, resp) = ui.allocate_exact_size(Vec2::new(88.0, 26.0), Sense::click());
                         if resp.hovered() && !active {
@@ -963,7 +994,7 @@ impl ClearGridApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.start_search)
                                 .desired_width(240.0)
-                                .hint_text("Поиск файла..."),
+                                .hint_text(if is_ru { "Поиск файла..." } else { "Search files..." }),
                         );
                     });
                 });
@@ -995,15 +1026,16 @@ impl ClearGridApp {
                         if indices.is_empty() {
                             ui.vertical_centered(|ui| {
                                 ui.add_space(52.0);
-                                let msg = if self.start_tab == 1 {
-                                    "В избранном пока нет закреплённых файлов"
-                                } else {
-                                    "Недавних файлов пока нет"
+                                let msg = match (self.start_tab == 1, is_ru) {
+                                    (true, true) => "В избранном пока нет закреплённых файлов",
+                                    (false, true) => "Недавних файлов пока нет",
+                                    (true, false) => "No pinned files yet",
+                                    (false, false) => "No recent files yet",
                                 };
                                 ui.label(egui::RichText::new(msg).size(13.5).color(t.text_primary));
                                 ui.add_space(4.0);
                                 ui.label(
-                                    egui::RichText::new("Откройте .xlsx или .cgrid — он появится здесь с кнопкой Pin")
+                                    egui::RichText::new(if is_ru { "Откройте .xlsx или .cgrid — он появится здесь с кнопкой Pin" } else { "Open an .xlsx or .cgrid workbook and pin your favorites here" })
                                         .size(11.5)
                                         .color(t.text_secondary),
                                 );
@@ -2949,6 +2981,9 @@ impl CommandHandler for ClearGridApp {
                 DispatchResult::Ok("Chart Builder".to_owned())
             }
             "insert.pivot" => {
+                if !self.pivot_pane.open {
+                    self.pivot_pane.auto_pick_value_col(&self.model);
+                }
                 self.pivot_pane.open = !self.pivot_pane.open;
                 DispatchResult::Ok(if self.pivot_pane.open { "PivotTable pane opened".to_owned() } else { "PivotTable pane closed".to_owned() })
             }

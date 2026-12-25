@@ -281,7 +281,7 @@ pub fn mini_btn(ui: &mut Ui, tokens: &Tokens, text: &str, width: f32, active: bo
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let bg = if active {
-            tokens.bg_active
+            tokens.accent
         } else if resp.hovered() {
             tokens.bg_hover
         } else {
@@ -293,7 +293,7 @@ pub fn mini_btn(ui: &mut Ui, tokens: &Tokens, text: &str, width: f32, active: bo
             Align2::CENTER_CENTER,
             text,
             FontId::proportional(11.5),
-            if active { tokens.accent } else { tokens.text_primary },
+            if active { tokens.text_on_accent } else { tokens.text_primary },
         );
     }
     resp
