@@ -52,6 +52,11 @@
     xrayTab: "trace",
     modal: null, // "format" | "fn" | "palette" | "find" | "comment" | "link" | "symbol" | "condfmt" | "names" | "goalseek" | "textcols" | "help" | "paste_special"
     editing: null, // { row, col, text }
+    tabAnchorCol: null,
+    draggingSel: null, // { r0, c0, r1, c1 }
+    copyRange: null, // { sheet, r0, c0, r1, c1 }
+    formulaFocused: false,
+    fnAc: null, // { items, idx, sig, x, y }
     ctxMenu: null, // { x, y }
     colorPop: null, // { kind: "bg"|"fg", x, y }
     filterPop: null, // { col, x, y }
@@ -74,6 +79,161 @@
     let s = "", c = col + 1;
     while (c > 0) { const rem = (c - 1) % 26; s = String.fromCharCode(65 + rem) + s; c = Math.floor((c - 1) / 26); }
     return s;
+  }
+
+  function parseRefToken(tok) {
+    const clean = tok.replace(/\$/g, "");
+    const parts = clean.split(":");
+    const p1 = parts[0].match(/^([A-Za-z]+)(\d+)$/);
+    if (!p1) return null;
+    const toCol = (s) => { let c = 0; for (const ch of s.toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64); return c - 1; };
+    const r0 = Number(p1[2]) - 1, c0 = toCol(p1[1]);
+    if (parts[1]) {
+      const p2 = parts[1].match(/^([A-Za-z]+)(\d+)$/);
+      if (p2) return { r0: Math.min(r0, Number(p2[2]) - 1), c0: Math.min(c0, toCol(p2[1])), r1: Math.max(r0, Number(p2[2]) - 1), c1: Math.max(c0, toCol(p2[1])) };
+    }
+    return { r0, c0, r1: r0, c1: c0 };
+  }
+
+  function activeFormulaHighlightText() {
+    if (state.editing && String(state.editing.text || "").startsWith("=")) return state.editing.text;
+    if (state.formulaFocused && state.snap && String(state.snap.activeFormula || "").startsWith("=")) return state.snap.activeFormula;
+    return "";
+  }
+
+  function extractFormulaRefRanges(text) {
+    if (!text || !text.startsWith("=")) return [];
+    const re = /\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?/g;
+    const out = [];
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      const rng = parseRefToken(m[0]);
+      if (rng) out.push({ token: m[0], idx: out.length % 6, ...rng });
+    }
+    return out;
+  }
+
+  function highlightFormulaHtml(text) {
+    if (!text || !text.startsWith("=")) return esc(text || "");
+    const re = /\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?/g;
+    let html = "", last = 0, idx = 0, m;
+    while ((m = re.exec(text)) !== null) {
+      html += esc(text.slice(last, m.index));
+      html += `<span class="ref-tok-${idx % 6}">${esc(m[0])}</span>`;
+      last = m.index + m[0].length;
+      idx++;
+    }
+    html += esc(text.slice(last));
+    return html;
+  }
+
+  function updateRefHighlightsOnGrid(text) {
+    document.querySelectorAll("td.cell[class*='ref-hl-']").forEach((td) => {
+      for (let i = 0; i < 6; i++) td.classList.remove(`ref-hl-${i}`);
+    });
+    const ranges = extractFormulaRefRanges(text);
+    ranges.forEach((rg) => {
+      for (let r = rg.r0; r <= rg.r1; r++) {
+        for (let c = rg.c0; c <= rg.c1; c++) {
+          const td = document.querySelector(`td.cell[data-r="${r}"][data-c="${c}"]`);
+          if (td) td.classList.add(`ref-hl-${rg.idx}`);
+        }
+      }
+    });
+  }
+
+  let fnAcTimer = null;
+  function updateFnAutocomplete(inputEl, text) {
+    clearTimeout(fnAcTimer);
+    if (!inputEl || !text || !text.startsWith("=")) {
+      if (state.fnAc) { state.fnAc = null; renderFnAc(); }
+      return;
+    }
+    const pos = inputEl.selectionStart != null ? inputEl.selectionStart : text.length;
+    const before = text.slice(0, pos);
+    const rect = inputEl.getBoundingClientRect();
+
+    // Case 1: inside an open function call like =SUM( -> show signature tooltip
+    const openMatch = before.match(/([A-Za-z][A-Za-z0-9_.]*)\([^()]*$/);
+    if (openMatch) {
+      const fnName = openMatch[1].toUpperCase();
+      invoke("search_functions", { query: fnName, category: "All", limit: 6 }).then((res) => {
+        const hit = (res || []).find((f) => f.name.toUpperCase() === fnName) || (res && res[0]);
+        if (hit) {
+          state.fnAc = { items: [], idx: 0, sig: hit.signature, desc: hit.description, x: rect.left, y: rect.bottom + 4, inputId: inputEl.id };
+          renderFnAc();
+        }
+      }).catch(() => {});
+      return;
+    }
+
+    // Case 2: typing function prefix like =SU -> show autocomplete dropdown
+    const prefMatch = before.match(/(?:^|[=+\-*/(,;\s])([A-Za-z][A-Za-z0-9_.]*)$/);
+    if (!prefMatch) {
+      if (state.fnAc) { state.fnAc = null; renderFnAc(); }
+      return;
+    }
+    const pref = prefMatch[1].toUpperCase();
+    fnAcTimer = setTimeout(() => {
+      invoke("search_functions", { query: pref, category: "All", limit: 8 }).then((res) => {
+        const items = (res || []).filter((f) => f.name.toUpperCase().startsWith(pref)).slice(0, 8);
+        if (items.length) {
+          state.fnAc = { items, idx: 0, prefix: pref, sig: items[0].signature, desc: items[0].description, x: rect.left, y: rect.bottom + 4, inputId: inputEl.id };
+        } else {
+          state.fnAc = null;
+        }
+        renderFnAc();
+      }).catch(() => {});
+    }, 40);
+  }
+
+  function renderFnAc() {
+    let box = document.getElementById("fn-ac-box");
+    if (!state.fnAc) {
+      if (box) box.remove();
+      return;
+    }
+    if (!box) {
+      box = document.createElement("div");
+      box.id = "fn-ac-box";
+      box.className = "fn-autocomplete";
+      document.body.appendChild(box);
+    }
+    const ac = state.fnAc;
+    box.style.left = `${Math.min(ac.x, window.innerWidth - 360)}px`;
+    box.style.top = `${Math.min(ac.y, window.innerHeight - 240)}px`;
+    if (ac.items && ac.items.length) {
+      box.innerHTML = ac.items.map((f, i) => `<button type="button" class="fn-ac-item ${i === ac.idx ? "active" : ""}" data-ac-name="${esc(f.name)}"><b>${esc(f.name)}</b><span style="font-size:10.5px;color:var(--text-muted)">${esc(f.category)}</span></button>`).join("") +
+        (ac.sig ? `<div class="fn-ac-sig" style="margin-top:4px">${esc(ac.sig)}</div>` : "");
+      box.querySelectorAll("[data-ac-name]").forEach((btn) => {
+        btn.onmousedown = (e) => {
+          e.preventDefault();
+          applyFnAutocomplete(btn.dataset.acName);
+        };
+      });
+    } else if (ac.sig) {
+      box.innerHTML = `<div class="fn-ac-sig">${esc(ac.sig)}</div>${ac.desc ? `<div style="padding:4px 8px;font-size:11px;color:var(--text-muted)">${esc(ac.desc)}</div>` : ""}`;
+    }
+  }
+
+  function applyFnAutocomplete(fnName) {
+    const ac = state.fnAc;
+    if (!ac) return;
+    const inp = document.getElementById(ac.inputId);
+    if (!inp) return;
+    const val = inp.value;
+    const pos = inp.selectionStart != null ? inp.selectionStart : val.length;
+    const before = val.slice(0, pos);
+    const after = val.slice(pos);
+    const nextBefore = before.replace(/([A-Za-z][A-Za-z0-9_.]*)$/, `${fnName}(`);
+    inp.value = nextBefore + after;
+    inp.focus();
+    inp.setSelectionRange(nextBefore.length, nextBefore.length);
+    if (state.editing) state.editing.text = inp.value;
+    state.fnAc = null;
+    renderFnAc();
+    updateFnAutocomplete(inp, inp.value);
+    updateRefHighlightsOnGrid(inp.value);
   }
 
   function showToast(msg) {
@@ -528,6 +688,7 @@
     }
 
     let tbody = "";
+    const hlRanges = extractFormulaRefRanges(activeFormulaHighlightText());
     for (let r = 0; r < numRows; r++) {
       if (hiddenRows.has(r)) continue;
       const rh = Math.round((s.rowHeights[r] || 20) * scale);
@@ -540,9 +701,21 @@
         const cell = map.get(`${r}:${c}`);
         const isAct = r === s.activeRow && c === s.activeCol;
         const inSel = r >= s.selR0 && r <= s.selR1 && c >= s.selC0 && c <= s.selC1;
+        const multiSel = s.selR1 > s.selR0 || s.selC1 > s.selC0;
         const classes = ["cell"];
         if (inSel && !isAct) classes.push("in-sel");
+        if (inSel && multiSel) {
+          if (r === s.selR0) classes.push("sel-top");
+          if (r === s.selR1) classes.push("sel-bot");
+          if (c === s.selC0) classes.push("sel-left");
+          if (c === s.selC1) classes.push("sel-right");
+        }
         if (isAct) classes.push("active-cell");
+        for (const rg of hlRanges) {
+          if (r >= rg.r0 && r <= rg.r1 && c >= rg.c0 && c <= rg.c1) {
+            classes.push(`ref-hl-${rg.idx}`);
+          }
+        }
         if (cell) {
           if (cell.wrap) classes.push("wrap");
           if (cell.isError) classes.push("is-error");
@@ -936,7 +1109,10 @@
             <button class="fx-btn ok" title="${esc(t("commit_edit_tip"))}" id="fx-ok">${ic("check")}</button>
             <button class="fx-btn fx" title="${esc(t("insert_fn_tip"))}" data-open-modal="fn">fx</button>
           </div>
-          <input class="formula-input" id="formula-input" value="${esc(s.activeFormula)}" placeholder="${esc(t("formula_placeholder"))}">
+          <div class="formula-hl-wrap ${state.formulaFocused && String(s.activeFormula || "").startsWith("=") ? "hl-active" : ""}" id="formula-hl-wrap">
+            <div class="formula-hl-mirror" id="formula-hl-mirror">${highlightFormulaHtml(s.activeFormula || "")}</div>
+            <input class="formula-input" id="formula-input" value="${esc(s.activeFormula)}" placeholder="${esc(t("formula_placeholder"))}">
+          </div>
           ${state.drawer === "xray" ? `<span class="eval-badge">${s.activeEvalMs.toFixed(2)} ms</span>` : ""}
           ${s.prBranch && s.prBranch.conflicts > 0 && state.drawer === "pr" ? `<span class="pr-conflict-tag">${esc(t("pr_conflict_tag"))}</span>` : ""}
         </div>` : ""}
@@ -1080,9 +1256,36 @@
     // Formula bar & Name box
     const fInp = q("formula-input");
     if (fInp) {
+      const fWrap = q("formula-hl-wrap");
+      const fMirror = q("formula-hl-mirror");
+      const syncFormulaHl = () => {
+        const isFormula = fInp.value.startsWith("=");
+        if (fWrap) fWrap.classList.toggle("hl-active", state.formulaFocused && isFormula);
+        if (fMirror) fMirror.innerHTML = highlightFormulaHtml(fInp.value);
+        updateRefHighlightsOnGrid(state.formulaFocused ? fInp.value : activeFormulaHighlightText());
+      };
+      fInp.onfocus = () => { state.formulaFocused = true; syncFormulaHl(); };
+      fInp.onblur = () => {
+        setTimeout(() => {
+          state.formulaFocused = false;
+          state.fnAc = null;
+          renderFnAc();
+          syncFormulaHl();
+        }, 120);
+      };
+      fInp.oninput = () => {
+        syncFormulaHl();
+        updateFnAutocomplete(fInp, fInp.value);
+      };
       fInp.onkeydown = (e) => {
-        if (e.key === "Enter") { e.preventDefault(); runCmd("cell.set", { row: state.snap.activeRow, col: state.snap.activeCol, value: fInp.value }); }
-        else if (e.key === "Escape") { fInp.value = state.snap.activeFormula; fInp.blur(); }
+        if (state.fnAc && state.fnAc.items && state.fnAc.items.length) {
+          if (e.key === "ArrowDown") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx + 1) % state.fnAc.items.length; renderFnAc(); return; }
+          if (e.key === "ArrowUp") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx - 1 + state.fnAc.items.length) % state.fnAc.items.length; renderFnAc(); return; }
+          if (e.key === "Tab" || e.key === "Enter") { e.preventDefault(); applyFnAutocomplete(state.fnAc.items[state.fnAc.idx].name); return; }
+          if (e.key === "Escape") { e.preventDefault(); state.fnAc = null; renderFnAc(); return; }
+        }
+        if (e.key === "Enter") { e.preventDefault(); state.fnAc = null; renderFnAc(); state.formulaFocused = false; runCmd("cell.set", { row: state.snap.activeRow, col: state.snap.activeCol, value: fInp.value }); }
+        else if (e.key === "Escape") { state.fnAc = null; renderFnAc(); state.formulaFocused = false; fInp.value = state.snap.activeFormula; fInp.blur(); }
       };
     }
     if (q("fx-ok") && fInp) q("fx-ok").onclick = () => runCmd("cell.set", { row: state.snap.activeRow, col: state.snap.activeCol, value: fInp.value });
@@ -1098,15 +1301,41 @@
       }
     };
 
-    // Grid interactions
+    // Grid interactions (click, mouse-drag range selection, double-click edit, context menu)
     document.querySelectorAll("td.cell").forEach((td) => {
       const r = Number(td.dataset.r), c = Number(td.dataset.c);
-      td.onclick = (e) => {
-        if (e.target.closest("[data-filter-col]") || e.target.closest("[data-cb-cell]")) return;
+      td.onmousedown = (e) => {
+        if (e.button !== 0) return;
+        if (e.target.closest("[data-filter-col]") || e.target.closest("[data-cb-cell]") || e.target.closest("#inline-editor")) return;
         state.ctxMenu = null; state.colorPop = null; state.filterPop = null; state.sheetListOpen = false;
         if (e.shiftKey) {
           runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: r, colEnd: c }, { silent: true });
         } else {
+          state.editing = null;
+          state.tabAnchorCol = null;
+          state.draggingSel = { r0: r, c0: c, r1: r, c1: c };
+        }
+      };
+      td.onmouseenter = () => {
+        if (!state.draggingSel) return;
+        state.draggingSel.r1 = r;
+        state.draggingSel.c1 = c;
+        const sr0 = Math.min(state.draggingSel.r0, r), sr1 = Math.max(state.draggingSel.r0, r);
+        const sc0 = Math.min(state.draggingSel.c0, c), sc1 = Math.max(state.draggingSel.c0, c);
+        document.querySelectorAll("td.cell").forEach((el) => {
+          const er = Number(el.dataset.r), ec = Number(el.dataset.c);
+          const inside = er >= sr0 && er <= sr1 && ec >= sc0 && ec <= sc1;
+          el.classList.toggle("in-sel", inside && !(er === state.draggingSel.r0 && ec === state.draggingSel.c0));
+          el.classList.toggle("sel-top", inside && er === sr0);
+          el.classList.toggle("sel-bot", inside && er === sr1);
+          el.classList.toggle("sel-left", inside && ec === sc0);
+          el.classList.toggle("sel-right", inside && ec === sc1);
+        });
+      };
+      td.onclick = (e) => {
+        if (e.target.closest("[data-filter-col]") || e.target.closest("[data-cb-cell]") || e.target.closest("#inline-editor")) return;
+        if (state.draggingSel && (state.draggingSel.r0 !== state.draggingSel.r1 || state.draggingSel.c0 !== state.draggingSel.c1)) return;
+        if (!e.shiftKey) {
           state.editing = null;
           runCmd("cell.select", { row: r, col: c }, { silent: true });
         }
@@ -1116,7 +1345,7 @@
         state.editing = { row: r, col: c, text: cell ? cell.raw : "" };
         render();
         const ed = q("inline-editor");
-        if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); }
+        if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); updateRefHighlightsOnGrid(ed.value); }
       };
       td.oncontextmenu = (e) => {
         e.preventDefault();
@@ -1126,6 +1355,15 @@
         });
       };
     });
+    window.onmouseup = () => {
+      if (state.draggingSel) {
+        const d = state.draggingSel;
+        state.draggingSel = null;
+        if (d.r0 !== d.r1 || d.c0 !== d.c1) {
+          runCmd("cell.select", { row: d.r0, col: d.c0, rowEnd: d.r1, colEnd: d.c1 }, { silent: true });
+        }
+      }
+    };
 
     document.querySelectorAll("[data-cb-cell]").forEach((cb) => {
       cb.onchange = (e) => {
@@ -1136,39 +1374,82 @@
 
     const ed = q("inline-editor");
     if (ed) {
+      ed.oninput = () => {
+        if (state.editing) state.editing.text = ed.value;
+        updateFnAutocomplete(ed, ed.value);
+        updateRefHighlightsOnGrid(ed.value);
+      };
       ed.onkeydown = async (e) => {
         e.stopPropagation();
+        if (state.fnAc && state.fnAc.items && state.fnAc.items.length) {
+          if (e.key === "ArrowDown") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx + 1) % state.fnAc.items.length; renderFnAc(); return; }
+          if (e.key === "ArrowUp") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx - 1 + state.fnAc.items.length) % state.fnAc.items.length; renderFnAc(); return; }
+          if (e.key === "Tab" || e.key === "Enter") { e.preventDefault(); applyFnAutocomplete(state.fnAc.items[state.fnAc.idx].name); return; }
+          if (e.key === "Escape") { e.preventDefault(); state.fnAc = null; renderFnAc(); return; }
+        }
         if (e.key === "Enter") {
           const { row, col } = state.editing;
           const val = ed.value;
+          const nextCol = e.shiftKey ? col : (state.tabAnchorCol != null ? state.tabAnchorCol : col);
+          const nextRow = e.shiftKey ? Math.max(0, row - 1) : row + 1;
+          state.tabAnchorCol = null;
           state.editing = null;
+          state.fnAc = null; renderFnAc();
           await runCmd("cell.set", { row, col, value: val });
-          await runCmd("cell.select", { row: row + 1, col }, { silent: true });
+          await runCmd("cell.select", { row: nextRow, col: nextCol }, { silent: true });
         } else if (e.key === "Tab") {
           e.preventDefault();
           const { row, col } = state.editing;
           const val = ed.value;
+          if (state.tabAnchorCol == null) state.tabAnchorCol = col;
+          const nextCol = e.shiftKey ? Math.max(0, col - 1) : col + 1;
           state.editing = null;
+          state.fnAc = null; renderFnAc();
           await runCmd("cell.set", { row, col, value: val });
-          await runCmd("cell.select", { row, col: col + 1 }, { silent: true });
+          await runCmd("cell.select", { row, col: nextCol }, { silent: true });
         } else if (e.key === "Escape") {
           state.editing = null;
+          state.fnAc = null; renderFnAc();
           render();
         }
       };
       ed.onblur = () => {
-        if (state.editing) {
-          const { row, col } = state.editing;
-          const val = ed.value;
-          state.editing = null;
-          runCmd("cell.set", { row, col, value: val });
-        }
+        setTimeout(() => {
+          state.fnAc = null; renderFnAc();
+          if (state.editing) {
+            const { row, col } = state.editing;
+            const val = ed.value;
+            state.editing = null;
+            runCmd("cell.set", { row, col, value: val });
+          }
+        }, 120);
       };
     }
 
-    // Column autofit on double-click
+    // Column drag-to-resize + double-click AutoFit (UX5)
     document.querySelectorAll("[data-resize-col]").forEach((el) => {
-      el.ondblclick = (e) => { e.stopPropagation(); runCmd("home.autofit_col", { col: Number(el.dataset.resizeCol) }); };
+      const col = Number(el.dataset.resizeCol);
+      el.ondblclick = (e) => { e.stopPropagation(); runCmd("home.autofit_col", { col }); };
+      el.onmousedown = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const startX = e.clientX;
+        const startW = state.snap.colWidths[col] || 96;
+        const cols = document.querySelectorAll(".grid-table colgroup col");
+        const colEl = cols[col + 1];
+        let lastW = startW;
+        const mv = (ev) => {
+          lastW = Math.max(42, Math.min(480, Math.round(startW + (ev.clientX - startX))));
+          if (colEl) colEl.style.width = `${lastW}px`;
+        };
+        const up = () => {
+          window.removeEventListener("mousemove", mv);
+          window.removeEventListener("mouseup", up);
+          if (lastW !== startW) runCmd("home.set_col_width", { col, width: lastW }, { silent: true });
+        };
+        window.addEventListener("mousemove", mv);
+        window.addEventListener("mouseup", up);
+      };
     });
 
     // Sheet tabs
@@ -1397,7 +1678,8 @@
     if (!svg || !gs || !state.snap) return;
     const precs = state.snap.tracePrecedents || [];
     const deps = state.snap.traceDependents || [];
-    if (!precs.length && !deps.length) {
+    const cr = state.copyRange && state.copyRange.sheet === state.snap.activeSheet ? state.copyRange : null;
+    if (!precs.length && !deps.length && !cr) {
       svg.innerHTML = "";
       return;
     }
@@ -1421,27 +1703,39 @@
       const b = td.getBoundingClientRect();
       return [b.left - gRect.left + sl + b.width / 2, b.top - gRect.top + st + b.height / 2];
     };
-    const act = centerOf(state.snap.activeRow, state.snap.activeCol);
-    if (!act) return;
-
     let out = `<defs>
       <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2563EB"/></marker>
       <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7C3AED"/></marker>
     </defs>`;
-    precs.forEach((a) => {
-      const rc = parseAddr(a);
-      const pt = rc && centerOf(rc[0], rc[1]);
-      if (!pt) return;
-      out += `<circle cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="3.5" fill="#2563EB"/>`;
-      out += `<line x1="${pt[0].toFixed(1)}" y1="${pt[1].toFixed(1)}" x2="${act[0].toFixed(1)}" y2="${act[1].toFixed(1)}" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>`;
-    });
-    deps.forEach((a) => {
-      const rc = parseAddr(a);
-      const pt = rc && centerOf(rc[0], rc[1]);
-      if (!pt) return;
-      out += `<circle cx="${act[0].toFixed(1)}" cy="${act[1].toFixed(1)}" r="3.5" fill="#7C3AED"/>`;
-      out += `<line x1="${act[0].toFixed(1)}" y1="${act[1].toFixed(1)}" x2="${pt[0].toFixed(1)}" y2="${pt[1].toFixed(1)}" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-purple)"/>`;
-    });
+    if (cr) {
+      const tl = gs.querySelector(`td.cell[data-r="${cr.r0}"][data-c="${cr.c0}"]`);
+      const br = gs.querySelector(`td.cell[data-r="${cr.r1}"][data-c="${cr.c1}"]`);
+      if (tl && br) {
+        const b1 = tl.getBoundingClientRect(), b2 = br.getBoundingClientRect();
+        const x = b1.left - gRect.left + sl + 1;
+        const y = b1.top - gRect.top + st + 1;
+        const w = b2.right - b1.left - 2;
+        const h = b2.bottom - b1.top - 2;
+        out += `<rect class="marching-ants-rect" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"/>`;
+      }
+    }
+    const act = (precs.length || deps.length) ? centerOf(state.snap.activeRow, state.snap.activeCol) : null;
+    if (act) {
+      precs.forEach((a) => {
+        const rc = parseAddr(a);
+        const pt = rc && centerOf(rc[0], rc[1]);
+        if (!pt) return;
+        out += `<circle cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="3.5" fill="#2563EB"/>`;
+        out += `<line x1="${pt[0].toFixed(1)}" y1="${pt[1].toFixed(1)}" x2="${act[0].toFixed(1)}" y2="${act[1].toFixed(1)}" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>`;
+      });
+      deps.forEach((a) => {
+        const rc = parseAddr(a);
+        const pt = rc && centerOf(rc[0], rc[1]);
+        if (!pt) return;
+        out += `<circle cx="${act[0].toFixed(1)}" cy="${act[1].toFixed(1)}" r="3.5" fill="#7C3AED"/>`;
+        out += `<line x1="${act[0].toFixed(1)}" y1="${act[1].toFixed(1)}" x2="${pt[0].toFixed(1)}" y2="${pt[1].toFixed(1)}" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-purple)"/>`;
+      });
+    }
     svg.innerHTML = out;
   }
 
@@ -1460,6 +1754,8 @@
   // Global keyboard shortcuts
   window.addEventListener("keydown", async (e) => {
     if (e.key === "Escape") {
+      if (state.fnAc) { state.fnAc = null; renderFnAc(); return; }
+      if (state.copyRange) { state.copyRange = null; drawTraceArrows(); return; }
       if (state.ctxMenu || state.colorPop || state.filterPop || state.sheetListOpen) { state.ctxMenu = null; state.colorPop = null; state.filterPop = null; state.sheetListOpen = false; render(); return; }
       if (state.modal) { state.modal = null; render(); return; }
       if (state.backstage) { state.backstage = false; render(); return; }
@@ -1470,13 +1766,33 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); state.modal = "palette"; state.commands = await invoke("list_commands"); render(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); state.modal = "find"; render(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key === "1") { e.preventDefault(); state.modal = "format"; render(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      runCmd("cell.select", { row: 0, col: 0, rowEnd: 31, colEnd: 15 }, { silent: true });
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); runCmd("file.save", {}); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); runCmd("file.open", {}); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); runCmd("home.undo", {}); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); runCmd("home.redo", {}); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") { e.preventDefault(); runCmd("home.copy", {}); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") { e.preventDefault(); runCmd("home.cut", {}); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") { e.preventDefault(); runCmd("home.paste", {}); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+      e.preventDefault();
+      state.copyRange = { sheet: state.snap.activeSheet, r0: state.snap.selR0, c0: state.snap.selC0, r1: state.snap.selR1, c1: state.snap.selC1 };
+      runCmd("home.copy", {});
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
+      e.preventDefault();
+      state.copyRange = { sheet: state.snap.activeSheet, r0: state.snap.selR0, c0: state.snap.selC0, r1: state.snap.selR1, c1: state.snap.selC1 };
+      runCmd("home.cut", {});
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+      e.preventDefault();
+      state.copyRange = null;
+      runCmd("home.paste", {});
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); runCmd("home.bold", {}); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") { e.preventDefault(); runCmd("home.italic", {}); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "u") { e.preventDefault(); runCmd("home.underline", {}); return; }
@@ -1486,20 +1802,42 @@
       state.editing = { row: state.snap.activeRow, col: state.snap.activeCol, text: ac ? ac.raw : "" };
       render();
       const ed = document.getElementById("inline-editor");
-      if (ed) ed.focus();
+      if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); updateRefHighlightsOnGrid(ed.value); }
       return;
     }
     if (e.key === "F9") { e.preventDefault(); openXray("trace"); return; }
     if (e.key === "Delete") { e.preventDefault(); runCmd("home.clear_contents", {}); return; }
-    if (e.key === "ArrowDown") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow + 1, col: state.snap.activeCol }, { silent: true }); return; }
-    if (e.key === "ArrowUp") { e.preventDefault(); runCmd("cell.select", { row: Math.max(0, state.snap.activeRow - 1), col: state.snap.activeCol }, { silent: true }); return; }
-    if (e.key === "ArrowRight") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol + 1 }, { silent: true }); return; }
-    if (e.key === "ArrowLeft") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: Math.max(0, state.snap.activeCol - 1) }, { silent: true }); return; }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const nextRow = e.shiftKey ? Math.max(0, state.snap.activeRow - 1) : state.snap.activeRow + 1;
+      const nextCol = e.shiftKey ? state.snap.activeCol : (state.tabAnchorCol != null ? state.tabAnchorCol : state.snap.activeCol);
+      state.tabAnchorCol = null;
+      runCmd("cell.select", { row: nextRow, col: nextCol }, { silent: true });
+      return;
+    }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      if (state.tabAnchorCol == null) state.tabAnchorCol = state.snap.activeCol;
+      const nextCol = e.shiftKey ? Math.max(0, state.snap.activeCol - 1) : state.snap.activeCol + 1;
+      runCmd("cell.select", { row: state.snap.activeRow, col: nextCol }, { silent: true });
+      return;
+    }
+    if (e.key === "Home") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: e.ctrlKey ? 0 : state.snap.activeRow, col: 0 }, { silent: true }); return; }
+    if (e.key === "End") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: state.snap.activeRow, col: 15 }, { silent: true }); return; }
+    if (e.shiftKey && e.key === "ArrowDown") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: Math.min(31, state.snap.selR1 + 1), colEnd: state.snap.selC1 }, { silent: true }); return; }
+    if (e.shiftKey && e.key === "ArrowUp") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: Math.max(0, state.snap.selR1 - 1), colEnd: state.snap.selC1 }, { silent: true }); return; }
+    if (e.shiftKey && e.key === "ArrowRight") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: Math.min(15, state.snap.selC1 + 1) }, { silent: true }); return; }
+    if (e.shiftKey && e.key === "ArrowLeft") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: Math.max(0, state.snap.selC1 - 1) }, { silent: true }); return; }
+    if (e.key === "ArrowDown") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: state.snap.activeRow + 1, col: state.snap.activeCol }, { silent: true }); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: Math.max(0, state.snap.activeRow - 1), col: state.snap.activeCol }, { silent: true }); return; }
+    if (e.key === "ArrowRight") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol + 1 }, { silent: true }); return; }
+    if (e.key === "ArrowLeft") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: state.snap.activeRow, col: Math.max(0, state.snap.activeCol - 1) }, { silent: true }); return; }
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
       state.editing = { row: state.snap.activeRow, col: state.snap.activeCol, text: e.key };
       render();
       const ed = document.getElementById("inline-editor");
-      if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); }
+      if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); updateFnAutocomplete(ed, ed.value); }
     }
   });
 

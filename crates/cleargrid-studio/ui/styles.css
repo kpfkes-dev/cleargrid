@@ -329,9 +329,60 @@ td.cell {
 td.cell.wrap { white-space: normal; word-break: break-word; line-height: 1.25; }
 td.cell.in-sel { background: rgba(15, 118, 67, 0.08); }
 html.dark td.cell.in-sel { background: rgba(22, 163, 74, 0.16); }
+td.cell.sel-top { border-top: 2px solid var(--accent) !important; }
+td.cell.sel-bot { border-bottom: 2px solid var(--accent) !important; }
+td.cell.sel-left { border-left: 2px solid var(--accent) !important; }
+td.cell.sel-right { border-right: 2px solid var(--accent) !important; }
 td.cell.active-cell {
   outline: 2px solid var(--accent); outline-offset: -2px; z-index: 5;
   background: var(--grid-bg);
+}
+/* Formula reference paired color highlights (UX2) */
+td.cell.ref-hl-0 { box-shadow: inset 0 0 0 2px #2563EB; background: rgba(37, 99, 235, 0.09); }
+td.cell.ref-hl-1 { box-shadow: inset 0 0 0 2px #DC2626; background: rgba(220, 38, 38, 0.09); }
+td.cell.ref-hl-2 { box-shadow: inset 0 0 0 2px #7C3AED; background: rgba(124, 58, 237, 0.09); }
+td.cell.ref-hl-3 { box-shadow: inset 0 0 0 2px #D97706; background: rgba(217, 119, 6, 0.09); }
+td.cell.ref-hl-4 { box-shadow: inset 0 0 0 2px #0D9488; background: rgba(13, 148, 136, 0.09); }
+td.cell.ref-hl-5 { box-shadow: inset 0 0 0 2px #DB2777; background: rgba(219, 39, 119, 0.09); }
+.formula-hl-wrap { position: relative; flex: 1; display: flex; align-items: center; min-width: 0; }
+.formula-hl-wrap .formula-input { width: 100%; }
+.formula-hl-mirror {
+  position: absolute; inset: 0; pointer-events: none;
+  padding: 0 9px; display: flex; align-items: center;
+  font-family: var(--font-mono); font-size: 11.5px;
+  white-space: pre; overflow: hidden; color: var(--text);
+}
+.formula-hl-wrap.hl-active .formula-input { color: transparent; caret-color: var(--text); }
+.ref-tok-0 { color: #2563EB; font-weight: 700; }
+.ref-tok-1 { color: #DC2626; font-weight: 700; }
+.ref-tok-2 { color: #7C3AED; font-weight: 700; }
+.ref-tok-3 { color: #D97706; font-weight: 700; }
+.ref-tok-4 { color: #0D9488; font-weight: 700; }
+.ref-tok-5 { color: #DB2777; font-weight: 700; }
+/* Marching ants copy/cut range border (UX3) */
+@keyframes cg-marching-ants {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -12; }
+}
+.marching-ants-rect {
+  fill: none; stroke: var(--accent); stroke-width: 2;
+  stroke-dasharray: 4 2; animation: cg-marching-ants 0.45s linear infinite;
+}
+/* Formula autocomplete dropdown & arg tooltip (UX1) */
+.fn-autocomplete {
+  position: fixed; z-index: 98; min-width: 260px; max-width: 360px;
+  background: var(--ribbon-bg); border: 1px solid var(--ribbon-border);
+  border-radius: 7px; box-shadow: var(--shadow-pop); padding: 4px;
+}
+.fn-ac-item {
+  width: 100%; padding: 5px 8px; border-radius: 4px;
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  font-size: 11.5px; text-align: left;
+}
+.fn-ac-item.active, .fn-ac-item:hover { background: var(--accent-soft); color: var(--accent); }
+.fn-ac-sig {
+  padding: 5px 8px; font-family: var(--font-mono); font-size: 11px;
+  color: var(--accent); background: var(--accent-soft); border-radius: 4px;
 }
 td.cell.trace-prec { box-shadow: inset 0 0 0 2px var(--blue); }
 td.cell.trace-dep { box-shadow: inset 0 0 0 2px var(--purple); }
