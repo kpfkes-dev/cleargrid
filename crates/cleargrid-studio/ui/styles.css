@@ -337,6 +337,11 @@ td.cell.active-cell {
   outline: 2px solid var(--accent); outline-offset: -2px; z-index: 5;
   background: var(--grid-bg);
 }
+td.cell.fill-preview {
+  background: rgba(15, 118, 67, 0.12);
+  outline: 1px dashed var(--accent);
+  outline-offset: -1px;
+}
 /* Formula reference paired color highlights (UX2) */
 td.cell.ref-hl-0 { box-shadow: inset 0 0 0 2px #2563EB; background: rgba(37, 99, 235, 0.09); }
 td.cell.ref-hl-1 { box-shadow: inset 0 0 0 2px #DC2626; background: rgba(220, 38, 38, 0.09); }

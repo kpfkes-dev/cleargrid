@@ -74,6 +74,195 @@ impl Default for CellMeta {
     }
 }
 
+fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, is_row: bool, at: u32, delta: i64) -> String {
+    let bytes = formula.as_bytes();
+    let mut out = String::with_capacity(formula.len() + 8);
+    let mut i = 0usize;
+    let mut in_str = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            in_str = !in_str;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if in_str {
+            out.push(b as char);
+            i += 1;
+            continue;
+        }
+
+        // Check for optional sheet prefix: Name! or 'Name'!
+        let mut ref_start = i;
+        let mut apply_here = is_same_sheet;
+        let mut prefix_len = 0usize;
+        if let Some(excl) = formula[i..].find('!') {
+            let cand = &formula[i..i + excl];
+            let valid_unquoted = !cand.is_empty() && cand.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.');
+            let valid_quoted = cand.len() >= 2 && cand.starts_with('\'') && cand.ends_with('\'');
+            if valid_unquoted || valid_quoted {
+                let clean = cand.trim_matches('\'');
+                apply_here = clean.eq_ignore_ascii_case(target_sheet);
+                prefix_len = excl + 1;
+                ref_start = i + prefix_len;
+            }
+        }
+
+        // Try parsing a cell reference or range at ref_start
+        if let Some((r1, c1, ar1, ac1, len1)) = parse_single_ref(&formula[ref_start..]) {
+            // Make sure it's not part of a longer identifier before it (unless preceded by !)
+            let prev_ok = if prefix_len > 0 {
+                true
+            } else if i == 0 {
+                true
+            } else {
+                let pb = bytes[i - 1];
+                !pb.is_ascii_alphanumeric() && pb != b'_'
+            };
+            if prev_ok && apply_here {
+                let after1 = ref_start + len1;
+                if bytes.get(after1) == Some(&b':') {
+                    if let Some((r2, c2, ar2, ac2, len2)) = parse_single_ref(&formula[after1 + 1..]) {
+                        let end_pos = after1 + 1 + len2;
+                        let next_ok = bytes.get(end_pos).map_or(true, |c| !c.is_ascii_alphanumeric() && *c != b'_');
+                        if next_ok {
+                            if prefix_len > 0 {
+                                out.push_str(&formula[i..ref_start]);
+                            }
+                            let (nr1, nc1, nr2, nc2) = shift_range_bounds(r1, c1, r2, c2, is_row, at, delta);
+                            out.push_str(&fmt_ref(nr1, nc1, ar1, ac1));
+                            out.push(':');
+                            out.push_str(&fmt_ref(nr2, nc2, ar2, ac2));
+                            i = end_pos;
+                            continue;
+                        }
+                    }
+                } else {
+                    let next_ok = bytes.get(after1).map_or(true, |c| !c.is_ascii_alphanumeric() && *c != b'_' && *c != b'(');
+                    if next_ok {
+                        if prefix_len > 0 {
+                            out.push_str(&formula[i..ref_start]);
+                        }
+                        if let Some((nr, nc)) = shift_single_coord(r1, c1, is_row, at, delta) {
+                            out.push_str(&fmt_ref(nr, nc, ar1, ac1));
+                        } else {
+                            out.push_str("#REF!");
+                        }
+                        i = after1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        out.push(b as char);
+        i += 1;
+    }
+    out
+}
+
+fn parse_single_ref(s: &str) -> Option<(u32, u32, bool, bool, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let abs_col = if bytes.get(i) == Some(&b'$') { i += 1; true } else { false };
+    let col_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    if i == col_start || i - col_start > 3 {
+        return None;
+    }
+    let abs_row = if bytes.get(i) == Some(&b'$') { i += 1; true } else { false };
+    let row_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == row_start {
+        return None;
+    }
+    let col_str = &s[col_start..col_start + (i - col_start).min(if abs_row { row_start - 1 - col_start } else { row_start - col_start })];
+    let mut col_idx: u32 = 0;
+    for ch in col_str.bytes() {
+        col_idx = col_idx * 26 + u32::from(ch.to_ascii_uppercase() - b'A' + 1);
+    }
+    let row_num: u32 = s[row_start..i].parse().ok()?;
+    if row_num == 0 || col_idx == 0 {
+        return None;
+    }
+    Some((row_num - 1, col_idx - 1, abs_row, abs_col, i))
+}
+
+fn shift_single_coord(r: u32, c: u32, is_row: bool, at: u32, delta: i64) -> Option<(u32, u32)> {
+    if is_row {
+        if delta > 0 && r >= at {
+            Some((r + delta as u32, c))
+        } else if delta < 0 && r == at {
+            None
+        } else if delta < 0 && r > at {
+            Some((r.saturating_sub((-delta) as u32), c))
+        } else {
+            Some((r, c))
+        }
+    } else if delta > 0 && c >= at {
+        Some((r, c + delta as u32))
+    } else if delta < 0 && c == at {
+        None
+    } else if delta < 0 && c > at {
+        Some((r, c.saturating_sub((-delta) as u32)))
+    } else {
+        Some((r, c))
+    }
+}
+
+fn shift_range_bounds(r1: u32, c1: u32, r2: u32, c2: u32, is_row: bool, at: u32, delta: i64) -> (u32, u32, u32, u32) {
+    if is_row {
+        let lo = r1.min(r2);
+        let hi = r1.max(r2);
+        let (nlo, nhi) = if delta > 0 {
+            let d = delta as u32;
+            if at <= lo { (lo + d, hi + d) }
+            else if at <= hi { (lo, hi + d) }
+            else { (lo, hi) }
+        } else {
+            let d = (-delta) as u32;
+            if at < lo { (lo.saturating_sub(d), hi.saturating_sub(d)) }
+            else if at <= hi { (lo, hi.saturating_sub(d).max(lo)) }
+            else { (lo, hi) }
+        };
+        (nlo, c1, nhi, c2)
+    } else {
+        let lo = c1.min(c2);
+        let hi = c1.max(c2);
+        let (nlo, nhi) = if delta > 0 {
+            let d = delta as u32;
+            if at <= lo { (lo + d, hi + d) }
+            else if at <= hi { (lo, hi + d) }
+            else { (lo, hi) }
+        } else {
+            let d = (-delta) as u32;
+            if at < lo { (lo.saturating_sub(d), hi.saturating_sub(d)) }
+            else if at <= hi { (lo, hi.saturating_sub(d).max(lo)) }
+            else { (lo, hi) }
+        };
+        (r1, nlo, r2, nhi)
+    }
+}
+
+fn fmt_ref(r: u32, c: u32, abs_row: bool, abs_col: bool) -> String {
+    let mut s = String::new();
+    if abs_col {
+        s.push('$');
+    }
+    s.push_str(&col_to_letters(c));
+    if abs_row {
+        s.push('$');
+    }
+    s.push_str(&(r + 1).to_string());
+    s
+}
+
 #[derive(Debug, Clone)]
 pub struct SheetExtra {
     pub raw_cells: BTreeMap<(u32, u32), String>,
@@ -115,6 +304,195 @@ impl Default for SheetExtra {
             eval_us: BTreeMap::new(),
         }
     }
+}
+
+fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, is_row: bool, at: u32, delta: i64) -> String {
+    let bytes = formula.as_bytes();
+    let mut out = String::with_capacity(formula.len() + 8);
+    let mut i = 0usize;
+    let mut in_str = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            in_str = !in_str;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if in_str {
+            out.push(b as char);
+            i += 1;
+            continue;
+        }
+
+        // Check for optional sheet prefix: Name! or 'Name'!
+        let mut ref_start = i;
+        let mut apply_here = is_same_sheet;
+        let mut prefix_len = 0usize;
+        if let Some(excl) = formula[i..].find('!') {
+            let cand = &formula[i..i + excl];
+            let valid_unquoted = !cand.is_empty() && cand.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.');
+            let valid_quoted = cand.len() >= 2 && cand.starts_with('\'') && cand.ends_with('\'');
+            if valid_unquoted || valid_quoted {
+                let clean = cand.trim_matches('\'');
+                apply_here = clean.eq_ignore_ascii_case(target_sheet);
+                prefix_len = excl + 1;
+                ref_start = i + prefix_len;
+            }
+        }
+
+        // Try parsing a cell reference or range at ref_start
+        if let Some((r1, c1, ar1, ac1, len1)) = parse_single_ref(&formula[ref_start..]) {
+            // Make sure it's not part of a longer identifier before it (unless preceded by !)
+            let prev_ok = if prefix_len > 0 {
+                true
+            } else if i == 0 {
+                true
+            } else {
+                let pb = bytes[i - 1];
+                !pb.is_ascii_alphanumeric() && pb != b'_'
+            };
+            if prev_ok && apply_here {
+                let after1 = ref_start + len1;
+                if bytes.get(after1) == Some(&b':') {
+                    if let Some((r2, c2, ar2, ac2, len2)) = parse_single_ref(&formula[after1 + 1..]) {
+                        let end_pos = after1 + 1 + len2;
+                        let next_ok = bytes.get(end_pos).map_or(true, |c| !c.is_ascii_alphanumeric() && *c != b'_');
+                        if next_ok {
+                            if prefix_len > 0 {
+                                out.push_str(&formula[i..ref_start]);
+                            }
+                            let (nr1, nc1, nr2, nc2) = shift_range_bounds(r1, c1, r2, c2, is_row, at, delta);
+                            out.push_str(&fmt_ref(nr1, nc1, ar1, ac1));
+                            out.push(':');
+                            out.push_str(&fmt_ref(nr2, nc2, ar2, ac2));
+                            i = end_pos;
+                            continue;
+                        }
+                    }
+                } else {
+                    let next_ok = bytes.get(after1).map_or(true, |c| !c.is_ascii_alphanumeric() && *c != b'_' && *c != b'(');
+                    if next_ok {
+                        if prefix_len > 0 {
+                            out.push_str(&formula[i..ref_start]);
+                        }
+                        if let Some((nr, nc)) = shift_single_coord(r1, c1, is_row, at, delta) {
+                            out.push_str(&fmt_ref(nr, nc, ar1, ac1));
+                        } else {
+                            out.push_str("#REF!");
+                        }
+                        i = after1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        out.push(b as char);
+        i += 1;
+    }
+    out
+}
+
+fn parse_single_ref(s: &str) -> Option<(u32, u32, bool, bool, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let abs_col = if bytes.get(i) == Some(&b'$') { i += 1; true } else { false };
+    let col_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    if i == col_start || i - col_start > 3 {
+        return None;
+    }
+    let abs_row = if bytes.get(i) == Some(&b'$') { i += 1; true } else { false };
+    let row_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == row_start {
+        return None;
+    }
+    let col_str = &s[col_start..col_start + (i - col_start).min(if abs_row { row_start - 1 - col_start } else { row_start - col_start })];
+    let mut col_idx: u32 = 0;
+    for ch in col_str.bytes() {
+        col_idx = col_idx * 26 + u32::from(ch.to_ascii_uppercase() - b'A' + 1);
+    }
+    let row_num: u32 = s[row_start..i].parse().ok()?;
+    if row_num == 0 || col_idx == 0 {
+        return None;
+    }
+    Some((row_num - 1, col_idx - 1, abs_row, abs_col, i))
+}
+
+fn shift_single_coord(r: u32, c: u32, is_row: bool, at: u32, delta: i64) -> Option<(u32, u32)> {
+    if is_row {
+        if delta > 0 && r >= at {
+            Some((r + delta as u32, c))
+        } else if delta < 0 && r == at {
+            None
+        } else if delta < 0 && r > at {
+            Some((r.saturating_sub((-delta) as u32), c))
+        } else {
+            Some((r, c))
+        }
+    } else if delta > 0 && c >= at {
+        Some((r, c + delta as u32))
+    } else if delta < 0 && c == at {
+        None
+    } else if delta < 0 && c > at {
+        Some((r, c.saturating_sub((-delta) as u32)))
+    } else {
+        Some((r, c))
+    }
+}
+
+fn shift_range_bounds(r1: u32, c1: u32, r2: u32, c2: u32, is_row: bool, at: u32, delta: i64) -> (u32, u32, u32, u32) {
+    if is_row {
+        let lo = r1.min(r2);
+        let hi = r1.max(r2);
+        let (nlo, nhi) = if delta > 0 {
+            let d = delta as u32;
+            if at <= lo { (lo + d, hi + d) }
+            else if at <= hi { (lo, hi + d) }
+            else { (lo, hi) }
+        } else {
+            let d = (-delta) as u32;
+            if at < lo { (lo.saturating_sub(d), hi.saturating_sub(d)) }
+            else if at <= hi { (lo, hi.saturating_sub(d).max(lo)) }
+            else { (lo, hi) }
+        };
+        (nlo, c1, nhi, c2)
+    } else {
+        let lo = c1.min(c2);
+        let hi = c1.max(c2);
+        let (nlo, nhi) = if delta > 0 {
+            let d = delta as u32;
+            if at <= lo { (lo + d, hi + d) }
+            else if at <= hi { (lo, hi + d) }
+            else { (lo, hi) }
+        } else {
+            let d = (-delta) as u32;
+            if at < lo { (lo.saturating_sub(d), hi.saturating_sub(d)) }
+            else if at <= hi { (lo, hi.saturating_sub(d).max(lo)) }
+            else { (lo, hi) }
+        };
+        (r1, nlo, r2, nhi)
+    }
+}
+
+fn fmt_ref(r: u32, c: u32, abs_row: bool, abs_col: bool) -> String {
+    let mut s = String::new();
+    if abs_col {
+        s.push('$');
+    }
+    s.push_str(&col_to_letters(c));
+    if abs_row {
+        s.push('$');
+    }
+    s.push_str(&(r + 1).to_string());
+    s
 }
 
 #[derive(Debug, Clone)]
@@ -281,7 +659,7 @@ impl StudioState {
             page_margins: "normal".to_owned(),
             print_area: String::new(),
             page_scale: 100,
-            header_text: "Q4 Budget 2026 — ClearGrid Studio".to_owned(),
+            header_text: "Q4 Budget 2026 вЂ” ClearGrid Studio".to_owned(),
             footer_text: "Page &P of &N".to_owned(),
             macro_recording: false,
             recorded_steps: Vec::new(),
@@ -583,7 +961,7 @@ impl StudioState {
     fn seed_demo_pr_branch(&mut self) {
         self.pr_branch = Some(PrBranchInternal {
             name: "pr-42-q4-forecast".to_owned(),
-            title: "PR #42 · Q4 Forecast Update".to_owned(),
+            title: "PR #42 В· Q4 Forecast Update".to_owned(),
             diffs: vec![
                 PrCellDiffDto {
                     addr: "C5".to_owned(),
@@ -716,9 +1094,50 @@ impl StudioState {
         }
     }
 
+    fn eval_subtotal_respecting_hidden(&self, sheet_idx: usize, formula: &str) -> Option<CellValue> {
+        let up = formula.trim().to_ascii_uppercase();
+        if !up.starts_with("=SUBTOTAL(") || !up.ends_with(')') {
+            return None;
+        }
+        let inner = &formula.trim()[10..formula.trim().len() - 1];
+        let (fn_num_s, rng_s) = inner.split_once(',')?;
+        let fn_num = fn_num_s.trim().parse::<u32>().ok()?;
+        let (r0, c0, r1, c1) = parse_range(rng_s.trim())?;
+        let sheet_name = self.sheets_order.get(sheet_idx)?;
+        let ex = self.extras.get(sheet_name)?;
+        let cache = self.calc_cache.get(sheet_name)?;
+        let skip_hidden = fn_num >= 100 || ex.filter_range.is_some();
+        let base_fn = if fn_num >= 100 { fn_num - 100 } else { fn_num };
+        let mut vals = Vec::new();
+        for r in r0..=r1 {
+            if skip_hidden && ex.hidden_rows.contains(&r) {
+                continue;
+            }
+            for c in c0..=c1 {
+                if let Some(CellValue::Number(n)) = cache.get(&(r, c)) {
+                    if n.is_finite() {
+                        vals.push(*n);
+                    }
+                }
+            }
+        }
+        let out = match base_fn {
+            1 => if vals.is_empty() { 0.0 } else { vals.iter().sum::<f64>() / vals.len() as f64 },
+            2 | 3 => vals.len() as f64,
+            4 => vals.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            5 => vals.iter().copied().fold(f64::INFINITY, f64::min),
+            9 => vals.iter().sum::<f64>(),
+            _ => return None,
+        };
+        Some(if out.is_finite() { CellValue::Number(out) } else { CellValue::Number(0.0) })
+    }
+
     fn eval_formula_in_sheet(&self, sheet_idx: usize, formula: &str) -> CellValue {
         let stripped = formula.trim();
         let body = stripped.strip_prefix('=').unwrap_or(stripped);
+        if let Some(sub) = self.eval_subtotal_respecting_hidden(sheet_idx, stripped) {
+            return sub;
+        }
         let ctx = CalcCtx {
             state: self,
             sheet_idx,
@@ -1782,7 +2201,7 @@ impl StudioState {
                 } else {
                     let cur = self.active_extra().meta.get(&(self.active_row, self.active_col)).cloned().unwrap_or_default();
                     self.format_painter = Some(cur);
-                    msg = "Format Painter active — select target cell and click again".to_owned();
+                    msg = "Format Painter active вЂ” select target cell and click again".to_owned();
                 }
             }
 
@@ -2028,6 +2447,7 @@ impl StudioState {
             "home.insert_row" => {
                 self.push_undo();
                 let at = self.active_row;
+                let active = self.active_sheet.clone();
                 let ex = self.active_extra_mut();
                 let moved_raw: BTreeMap<_, _> = std::mem::take(&mut ex.raw_cells)
                     .into_iter()
@@ -2039,6 +2459,7 @@ impl StudioState {
                     .collect();
                 ex.raw_cells = moved_raw;
                 ex.meta = moved_meta;
+                self.rewrite_formulas_structural(&active, true, at, 1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Inserted row {}", at + 1);
@@ -2046,6 +2467,7 @@ impl StudioState {
             "home.delete_row" => {
                 self.push_undo();
                 let at = self.active_row;
+                let active = self.active_sheet.clone();
                 let ex = self.active_extra_mut();
                 let moved_raw: BTreeMap<_, _> = std::mem::take(&mut ex.raw_cells)
                     .into_iter()
@@ -2059,6 +2481,7 @@ impl StudioState {
                     .collect();
                 ex.raw_cells = moved_raw;
                 ex.meta = moved_meta;
+                self.rewrite_formulas_structural(&active, true, at, -1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Deleted row {}", at + 1);
@@ -2066,6 +2489,7 @@ impl StudioState {
             "home.insert_col" => {
                 self.push_undo();
                 let at = self.active_col;
+                let active = self.active_sheet.clone();
                 let ex = self.active_extra_mut();
                 let moved_raw: BTreeMap<_, _> = std::mem::take(&mut ex.raw_cells)
                     .into_iter()
@@ -2077,6 +2501,7 @@ impl StudioState {
                     .collect();
                 ex.raw_cells = moved_raw;
                 ex.meta = moved_meta;
+                self.rewrite_formulas_structural(&active, false, at, 1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Inserted column {}", col_to_letters(at));
@@ -2084,6 +2509,7 @@ impl StudioState {
             "home.delete_col" => {
                 self.push_undo();
                 let at = self.active_col;
+                let active = self.active_sheet.clone();
                 let ex = self.active_extra_mut();
                 let moved_raw: BTreeMap<_, _> = std::mem::take(&mut ex.raw_cells)
                     .into_iter()
@@ -2097,6 +2523,7 @@ impl StudioState {
                     .collect();
                 ex.raw_cells = moved_raw;
                 ex.meta = moved_meta;
+                self.rewrite_formulas_structural(&active, false, at, -1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Deleted column {}", col_to_letters(at));
@@ -2118,6 +2545,66 @@ impl StudioState {
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Cleared {}", range_a1(r0, c0, r1, c1));
+            }
+            "home.fill_series" => {
+                let sr0 = payload.get("sr0").and_then(Value::as_u64).unwrap_or(self.sel_r0 as u64) as u32;
+                let sc0 = payload.get("sc0").and_then(Value::as_u64).unwrap_or(self.sel_c0 as u64) as u32;
+                let sr1 = payload.get("sr1").and_then(Value::as_u64).unwrap_or(self.sel_r1 as u64) as u32;
+                let sc1 = payload.get("sc1").and_then(Value::as_u64).unwrap_or(self.sel_c1 as u64) as u32;
+                let tr1 = payload.get("tr1").and_then(Value::as_u64).unwrap_or(sr1 as u64) as u32;
+                let tc1 = payload.get("tc1").and_then(Value::as_u64).unwrap_or(sc1 as u64) as u32;
+                if tr1 > sr1 {
+                    self.push_undo();
+                    for c in sc0..=sc1 {
+                        let seed_count = (sr1 - sr0 + 1) as usize;
+                        let seeds: Vec<String> = (sr0..=sr1)
+                            .map(|r| self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default())
+                            .collect();
+                        let nums: Vec<f64> = seeds.iter().filter_map(|s| s.trim().parse::<f64>().ok()).collect();
+                        let is_linear = nums.len() == seed_count && seed_count >= 2;
+                        let step = if is_linear { nums[1] - nums[0] } else { 0.0 };
+                        for r in (sr1 + 1)..=tr1 {
+                            let val = if is_linear {
+                                let n = nums[nums.len() - 1] + step * ((r - sr1) as f64);
+                                if (n - n.round()).abs() < 1e-12 { format!("{}", n.round() as i64) } else { format!("{n}") }
+                            } else {
+                                let idx = ((r - sr1 - 1) as usize) % seed_count;
+                                let src = &seeds[idx];
+                                if src.starts_with('=') {
+                                    shift_formula_refs(src, (r - (sr0 + idx as u32)) as i64, 0)
+                                } else {
+                                    src.clone()
+                                }
+                            };
+                            self.active_extra_mut().raw_cells.insert((r, c), val);
+                        }
+                    }
+                    self.sel_r0 = sr0;
+                    self.sel_c0 = sc0;
+                    self.sel_r1 = tr1;
+                    self.sel_c1 = sc1;
+                    self.dirty = true;
+                    self.recalc_all();
+                    msg = format!("Filled series {}", range_a1(sr0, sc0, tr1, sc1));
+                } else if tc1 > sc1 {
+                    self.push_undo();
+                    for r in sr0..=sr1 {
+                        let src = self.active_extra().raw_cells.get(&(r, sc1)).cloned().unwrap_or_default();
+                        for c in (sc1 + 1)..=tc1 {
+                            let v = if src.starts_with('=') { shift_formula_refs(&src, 0, (c - sc1) as i64) } else { src.clone() };
+                            self.active_extra_mut().raw_cells.insert((r, c), v);
+                        }
+                    }
+                    self.sel_r0 = sr0;
+                    self.sel_c0 = sc0;
+                    self.sel_r1 = sr1;
+                    self.sel_c1 = tc1;
+                    self.dirty = true;
+                    self.recalc_all();
+                    msg = format!("Filled right {}", range_a1(sr0, sc0, sr1, tc1));
+                } else {
+                    msg = "Nothing to fill".to_owned();
+                }
             }
             "home.fill_down" => {
                 let (r0, c0, r1, c1) = self.selection_bounds();
@@ -2270,7 +2757,7 @@ impl StudioState {
                     .get("title")
                     .and_then(Value::as_str)
                     .map(str::to_owned)
-                    .unwrap_or_else(|| format!("{} — {}", self.active_sheet, match ctype { "line" => "Trend", "pie" => "Share", _ => "Comparison" }));
+                    .unwrap_or_else(|| format!("{} вЂ” {}", self.active_sheet, match ctype { "line" => "Trend", "pie" => "Share", _ => "Comparison" }));
                 self.push_undo();
                 let id = self.next_id;
                 self.next_id += 1;
@@ -2345,7 +2832,7 @@ impl StudioState {
                 msg = format!("Inserted link {}", url);
             }
             "insert.symbol" => {
-                let sym = payload.get("symbol").and_then(Value::as_str).unwrap_or("±");
+                let sym = payload.get("symbol").and_then(Value::as_str).unwrap_or("В±");
                 let (r, c) = (self.active_row, self.active_col);
                 self.push_undo();
                 let cur = self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default();
@@ -2594,7 +3081,7 @@ impl StudioState {
                 }
                 self.dirty = true;
                 self.recalc_all();
-                msg = format!("Sorted {} {}", col_to_letters(sort_col), if asc { "A→Z" } else { "Z→A" });
+                msg = format!("Sorted {} {}", col_to_letters(sort_col), if asc { "Aв†’Z" } else { "Zв†’A" });
             }
             "data.filter_toggle" => {
                 if self.active_extra().filter_range.is_some() {
@@ -3698,6 +4185,9 @@ impl StudioState {
                     font_size: if m.font_size == 11 { 0 } else { m.font_size },
                     bold: m.bold,
                     italic: m.italic,
+                    underline: m.underline,
+                    strikethrough: m.strikethrough,
+                    border: if m.border == "none" { String::new() } else { m.border.clone() },
                     font_color: m.fg_color.clone(),
                     fill_color: m.bg_color.clone(),
                     h_align: ha,
@@ -3782,6 +4272,11 @@ impl StudioState {
                 }
                 m.bold = st.bold;
                 m.italic = st.italic;
+                m.underline = st.underline;
+                m.strikethrough = st.strikethrough;
+                if !st.border.is_empty() {
+                    m.border = st.border.clone();
+                }
                 if !st.font_color.is_empty() {
                     let fc = st.font_color.trim_start_matches('#');
                     let rgb = if fc.len() == 8 { &fc[2..] } else { fc };
@@ -4060,6 +4555,50 @@ impl StudioState {
         }
     }
 
+    fn rewrite_formulas_structural(&mut self, target_sheet: &str, is_row: bool, at: u32, delta: i64) {
+        let sheets: Vec<String> = self.sheets_order.clone();
+        for sh in sheets {
+            let is_same_sheet = sh.eq_ignore_ascii_case(target_sheet);
+            let Some(ex) = self.extras.get_mut(&sh) else { continue };
+            let keys: Vec<(u32, u32)> = ex
+                .raw_cells
+                .iter()
+                .filter(|(_, v)| v.starts_with('='))
+                .map(|(&k, _)| k)
+                .collect();
+            for k in keys {
+                if let Some(raw) = ex.raw_cells.get(&k).cloned() {
+                    let updated = rewrite_formula_refs(&raw, target_sheet, is_same_sheet, is_row, at, delta);
+                    if updated != raw {
+                        ex.raw_cells.insert(k, updated);
+                    }
+                }
+            }
+        }
+    }
+
+    fn rewrite_formulas_structural(&mut self, target_sheet: &str, is_row: bool, at: u32, delta: i64) {
+        let sheets: Vec<String> = self.sheets_order.clone();
+        for sh in sheets {
+            let is_same_sheet = sh.eq_ignore_ascii_case(target_sheet);
+            let Some(ex) = self.extras.get_mut(&sh) else { continue };
+            let keys: Vec<(u32, u32)> = ex
+                .raw_cells
+                .iter()
+                .filter(|(_, v)| v.starts_with('='))
+                .map(|(&k, _)| k)
+                .collect();
+            for k in keys {
+                if let Some(raw) = ex.raw_cells.get(&k).cloned() {
+                    let updated = rewrite_formula_refs(&raw, target_sheet, is_same_sheet, is_row, at, delta);
+                    if updated != raw {
+                        ex.raw_cells.insert(k, updated);
+                    }
+                }
+            }
+        }
+    }
+
     fn persist_recent_files(&self) {
         #[cfg(test)]
         {
@@ -4079,4 +4618,382 @@ impl StudioState {
             let _ = std::fs::write(p, body);
         }
     }
+}
+
+fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, is_row: bool, at: u32, delta: i64) -> String {
+    let bytes = formula.as_bytes();
+    let mut out = String::with_capacity(formula.len() + 8);
+    let mut i = 0usize;
+    let mut in_str = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            in_str = !in_str;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if in_str {
+            out.push(b as char);
+            i += 1;
+            continue;
+        }
+
+        // Check for optional sheet prefix: Name! or 'Name'!
+        let mut ref_start = i;
+        let mut apply_here = is_same_sheet;
+        let mut prefix_len = 0usize;
+        if let Some(excl) = formula[i..].find('!') {
+            let cand = &formula[i..i + excl];
+            let valid_unquoted = !cand.is_empty() && cand.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.');
+            let valid_quoted = cand.len() >= 2 && cand.starts_with('\'') && cand.ends_with('\'');
+            if valid_unquoted || valid_quoted {
+                let clean = cand.trim_matches('\'');
+                apply_here = clean.eq_ignore_ascii_case(target_sheet);
+                prefix_len = excl + 1;
+                ref_start = i + prefix_len;
+            }
+        }
+
+        // Try parsing a cell reference or range at ref_start
+        if let Some((r1, c1, ar1, ac1, len1)) = parse_single_ref(&formula[ref_start..]) {
+            // Make sure it's not part of a longer identifier before it (unless preceded by !)
+            let prev_ok = if prefix_len > 0 {
+                true
+            } else if i == 0 {
+                true
+            } else {
+                let pb = bytes[i - 1];
+                !pb.is_ascii_alphanumeric() && pb != b'_'
+            };
+            if prev_ok && apply_here {
+                let after1 = ref_start + len1;
+                if bytes.get(after1) == Some(&b':') {
+                    if let Some((r2, c2, ar2, ac2, len2)) = parse_single_ref(&formula[after1 + 1..]) {
+                        let end_pos = after1 + 1 + len2;
+                        let next_ok = bytes.get(end_pos).map_or(true, |c| !c.is_ascii_alphanumeric() && *c != b'_');
+                        if next_ok {
+                            if prefix_len > 0 {
+                                out.push_str(&formula[i..ref_start]);
+                            }
+                            let (nr1, nc1, nr2, nc2) = shift_range_bounds(r1, c1, r2, c2, is_row, at, delta);
+                            out.push_str(&fmt_ref(nr1, nc1, ar1, ac1));
+                            out.push(':');
+                            out.push_str(&fmt_ref(nr2, nc2, ar2, ac2));
+                            i = end_pos;
+                            continue;
+                        }
+                    }
+                } else {
+                    let next_ok = bytes.get(after1).map_or(true, |c| !c.is_ascii_alphanumeric() && *c != b'_' && *c != b'(');
+                    if next_ok {
+                        if prefix_len > 0 {
+                            out.push_str(&formula[i..ref_start]);
+                        }
+                        if let Some((nr, nc)) = shift_single_coord(r1, c1, is_row, at, delta) {
+                            out.push_str(&fmt_ref(nr, nc, ar1, ac1));
+                        } else {
+                            out.push_str("#REF!");
+                        }
+                        i = after1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        out.push(b as char);
+        i += 1;
+    }
+    out
+}
+
+fn parse_single_ref(s: &str) -> Option<(u32, u32, bool, bool, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let abs_col = if bytes.get(i) == Some(&b'$') { i += 1; true } else { false };
+    let col_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    if i == col_start || i - col_start > 3 {
+        return None;
+    }
+    let abs_row = if bytes.get(i) == Some(&b'$') { i += 1; true } else { false };
+    let row_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == row_start {
+        return None;
+    }
+    let col_str = &s[col_start..col_start + (i - col_start).min(if abs_row { row_start - 1 - col_start } else { row_start - col_start })];
+    let mut col_idx: u32 = 0;
+    for ch in col_str.bytes() {
+        col_idx = col_idx * 26 + u32::from(ch.to_ascii_uppercase() - b'A' + 1);
+    }
+    let row_num: u32 = s[row_start..i].parse().ok()?;
+    if row_num == 0 || col_idx == 0 {
+        return None;
+    }
+    Some((row_num - 1, col_idx - 1, abs_row, abs_col, i))
+}
+
+fn shift_single_coord(r: u32, c: u32, is_row: bool, at: u32, delta: i64) -> Option<(u32, u32)> {
+    if is_row {
+        if delta > 0 && r >= at {
+            Some((r + delta as u32, c))
+        } else if delta < 0 && r == at {
+            None
+        } else if delta < 0 && r > at {
+            Some((r.saturating_sub((-delta) as u32), c))
+        } else {
+            Some((r, c))
+        }
+    } else if delta > 0 && c >= at {
+        Some((r, c + delta as u32))
+    } else if delta < 0 && c == at {
+        None
+    } else if delta < 0 && c > at {
+        Some((r, c.saturating_sub((-delta) as u32)))
+    } else {
+        Some((r, c))
+    }
+}
+
+fn shift_range_bounds(r1: u32, c1: u32, r2: u32, c2: u32, is_row: bool, at: u32, delta: i64) -> (u32, u32, u32, u32) {
+    if is_row {
+        let lo = r1.min(r2);
+        let hi = r1.max(r2);
+        let (nlo, nhi) = if delta > 0 {
+            let d = delta as u32;
+            if at <= lo { (lo + d, hi + d) }
+            else if at <= hi { (lo, hi + d) }
+            else { (lo, hi) }
+        } else {
+            let d = (-delta) as u32;
+            if at < lo { (lo.saturating_sub(d), hi.saturating_sub(d)) }
+            else if at <= hi { (lo, hi.saturating_sub(d).max(lo)) }
+            else { (lo, hi) }
+        };
+        (nlo, c1, nhi, c2)
+    } else {
+        let lo = c1.min(c2);
+        let hi = c1.max(c2);
+        let (nlo, nhi) = if delta > 0 {
+            let d = delta as u32;
+            if at <= lo { (lo + d, hi + d) }
+            else if at <= hi { (lo, hi + d) }
+            else { (lo, hi) }
+        } else {
+            let d = (-delta) as u32;
+            if at < lo { (lo.saturating_sub(d), hi.saturating_sub(d)) }
+            else if at <= hi { (lo, hi.saturating_sub(d).max(lo)) }
+            else { (lo, hi) }
+        };
+        (r1, nlo, r2, nhi)
+    }
+}
+
+fn fmt_ref(r: u32, c: u32, abs_row: bool, abs_col: bool) -> String {
+    let mut s = String::new();
+    if abs_col {
+        s.push('$');
+    }
+    s.push_str(&col_to_letters(c));
+    if abs_row {
+        s.push('$');
+    }
+    s.push_str(&(r + 1).to_string());
+    s
+}
+
+fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, is_row: bool, at: u32, delta: i64) -> String {
+    let bytes = formula.as_bytes();
+    let mut out = String::with_capacity(formula.len() + 8);
+    let mut i = 0usize;
+    let mut in_str = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            in_str = !in_str;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if in_str {
+            out.push(b as char);
+            i += 1;
+            continue;
+        }
+
+        // Check for optional sheet prefix: Name! or 'Name'!
+        let mut ref_start = i;
+        let mut apply_here = is_same_sheet;
+        let mut prefix_len = 0usize;
+        if let Some(excl) = formula[i..].find('!') {
+            let cand = &formula[i..i + excl];
+            let valid_unquoted = !cand.is_empty() && cand.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.');
+            let valid_quoted = cand.len() >= 2 && cand.starts_with('\'') && cand.ends_with('\'');
+            if valid_unquoted || valid_quoted {
+                let clean = cand.trim_matches('\'');
+                apply_here = clean.eq_ignore_ascii_case(target_sheet);
+                prefix_len = excl + 1;
+                ref_start = i + prefix_len;
+            }
+        }
+
+        // Try parsing a cell reference or range at ref_start
+        if let Some((r1, c1, ar1, ac1, len1)) = parse_single_ref(&formula[ref_start..]) {
+            // Make sure it's not part of a longer identifier before it (unless preceded by !)
+            let prev_ok = if prefix_len > 0 {
+                true
+            } else if i == 0 {
+                true
+            } else {
+                let pb = bytes[i - 1];
+                !pb.is_ascii_alphanumeric() && pb != b'_'
+            };
+            if prev_ok && apply_here {
+                let after1 = ref_start + len1;
+                if bytes.get(after1) == Some(&b':') {
+                    if let Some((r2, c2, ar2, ac2, len2)) = parse_single_ref(&formula[after1 + 1..]) {
+                        let end_pos = after1 + 1 + len2;
+                        let next_ok = bytes.get(end_pos).map_or(true, |c| !c.is_ascii_alphanumeric() && *c != b'_');
+                        if next_ok {
+                            if prefix_len > 0 {
+                                out.push_str(&formula[i..ref_start]);
+                            }
+                            let (nr1, nc1, nr2, nc2) = shift_range_bounds(r1, c1, r2, c2, is_row, at, delta);
+                            out.push_str(&fmt_ref(nr1, nc1, ar1, ac1));
+                            out.push(':');
+                            out.push_str(&fmt_ref(nr2, nc2, ar2, ac2));
+                            i = end_pos;
+                            continue;
+                        }
+                    }
+                } else {
+                    let next_ok = bytes.get(after1).map_or(true, |c| !c.is_ascii_alphanumeric() && *c != b'_' && *c != b'(');
+                    if next_ok {
+                        if prefix_len > 0 {
+                            out.push_str(&formula[i..ref_start]);
+                        }
+                        if let Some((nr, nc)) = shift_single_coord(r1, c1, is_row, at, delta) {
+                            out.push_str(&fmt_ref(nr, nc, ar1, ac1));
+                        } else {
+                            out.push_str("#REF!");
+                        }
+                        i = after1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        out.push(b as char);
+        i += 1;
+    }
+    out
+}
+
+fn parse_single_ref(s: &str) -> Option<(u32, u32, bool, bool, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let abs_col = if bytes.get(i) == Some(&b'$') { i += 1; true } else { false };
+    let col_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    if i == col_start || i - col_start > 3 {
+        return None;
+    }
+    let abs_row = if bytes.get(i) == Some(&b'$') { i += 1; true } else { false };
+    let row_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i == row_start {
+        return None;
+    }
+    let col_str = &s[col_start..col_start + (i - col_start).min(if abs_row { row_start - 1 - col_start } else { row_start - col_start })];
+    let mut col_idx: u32 = 0;
+    for ch in col_str.bytes() {
+        col_idx = col_idx * 26 + u32::from(ch.to_ascii_uppercase() - b'A' + 1);
+    }
+    let row_num: u32 = s[row_start..i].parse().ok()?;
+    if row_num == 0 || col_idx == 0 {
+        return None;
+    }
+    Some((row_num - 1, col_idx - 1, abs_row, abs_col, i))
+}
+
+fn shift_single_coord(r: u32, c: u32, is_row: bool, at: u32, delta: i64) -> Option<(u32, u32)> {
+    if is_row {
+        if delta > 0 && r >= at {
+            Some((r + delta as u32, c))
+        } else if delta < 0 && r == at {
+            None
+        } else if delta < 0 && r > at {
+            Some((r.saturating_sub((-delta) as u32), c))
+        } else {
+            Some((r, c))
+        }
+    } else if delta > 0 && c >= at {
+        Some((r, c + delta as u32))
+    } else if delta < 0 && c == at {
+        None
+    } else if delta < 0 && c > at {
+        Some((r, c.saturating_sub((-delta) as u32)))
+    } else {
+        Some((r, c))
+    }
+}
+
+fn shift_range_bounds(r1: u32, c1: u32, r2: u32, c2: u32, is_row: bool, at: u32, delta: i64) -> (u32, u32, u32, u32) {
+    if is_row {
+        let lo = r1.min(r2);
+        let hi = r1.max(r2);
+        let (nlo, nhi) = if delta > 0 {
+            let d = delta as u32;
+            if at <= lo { (lo + d, hi + d) }
+            else if at <= hi { (lo, hi + d) }
+            else { (lo, hi) }
+        } else {
+            let d = (-delta) as u32;
+            if at < lo { (lo.saturating_sub(d), hi.saturating_sub(d)) }
+            else if at <= hi { (lo, hi.saturating_sub(d).max(lo)) }
+            else { (lo, hi) }
+        };
+        (nlo, c1, nhi, c2)
+    } else {
+        let lo = c1.min(c2);
+        let hi = c1.max(c2);
+        let (nlo, nhi) = if delta > 0 {
+            let d = delta as u32;
+            if at <= lo { (lo + d, hi + d) }
+            else if at <= hi { (lo, hi + d) }
+            else { (lo, hi) }
+        } else {
+            let d = (-delta) as u32;
+            if at < lo { (lo.saturating_sub(d), hi.saturating_sub(d)) }
+            else if at <= hi { (lo, hi.saturating_sub(d).max(lo)) }
+            else { (lo, hi) }
+        };
+        (r1, nlo, r2, nhi)
+    }
+}
+
+fn fmt_ref(r: u32, c: u32, abs_row: bool, abs_col: bool) -> String {
+    let mut s = String::new();
+    if abs_col {
+        s.push('$');
+    }
+    s.push_str(&col_to_letters(c));
+    if abs_row {
+        s.push('$');
+    }
+    s.push_str(&(r + 1).to_string());
+    s
 }

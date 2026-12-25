@@ -74,6 +74,9 @@ pub struct CellStyleSpec {
     pub font_size: u16,
     pub bold: bool,
     pub italic: bool,
+    pub underline: bool,
+    pub strikethrough: bool,
+    pub border: String,
     pub font_color: String,
     pub fill_color: String,
     pub h_align: String,
@@ -88,6 +91,9 @@ impl CellStyleSpec {
             && self.font_size == 0
             && !self.bold
             && !self.italic
+            && !self.underline
+            && !self.strikethrough
+            && (self.border.is_empty() || self.border == "none")
             && self.font_color.is_empty()
             && self.fill_color.is_empty()
             && self.h_align.is_empty()
@@ -337,9 +343,10 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
 
     // Build deduplicated cellXfs table for cell-level styles (numFmt, font, fill, alignment).
     let mut num_fmts: Vec<String> = Vec::new();
-    let mut fonts: Vec<(String, u16, bool, bool, String)> = vec![("Calibri".to_owned(), 11, false, false, String::new())];
+    let mut fonts: Vec<(String, u16, bool, bool, bool, bool, String)> = vec![("Calibri".to_owned(), 11, false, false, false, false, String::new())];
     let mut fills: Vec<String> = vec![String::new(), "gray125".to_owned()];
-    let mut xfs: Vec<(u32, usize, usize, String, String, bool)> = vec![(0, 0, 0, String::new(), String::new(), false)];
+    let mut borders: Vec<String> = vec!["none".to_owned()];
+    let mut xfs: Vec<(u32, usize, usize, usize, String, String, bool)> = vec![(0, 0, 0, 0, String::new(), String::new(), false)];
     let mut xf_lookup: std::collections::HashMap<CellStyleSpec, usize> = std::collections::HashMap::new();
     let mut sheet_cell_xfs: Vec<BTreeMap<CellCoord, usize>> = Vec::with_capacity(pkg.sheets.len());
 
@@ -377,6 +384,8 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
                     if st.font_size == 0 { 11 } else { st.font_size },
                     st.bold,
                     st.italic,
+                    st.underline,
+                    st.strikethrough,
                     norm_argb(&st.font_color),
                 );
                 let font_id = if let Some(pos) = fonts.iter().position(|f| f == &fkey) {
@@ -394,8 +403,15 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
                     fills.push(fill_argb);
                     fills.len() - 1
                 };
+                let bkey = if st.border.is_empty() { "none".to_owned() } else { st.border.clone() };
+                let border_id = if let Some(pos) = borders.iter().position(|b| b == &bkey) {
+                    pos
+                } else {
+                    borders.push(bkey);
+                    borders.len() - 1
+                };
                 let id = xfs.len();
-                xfs.push((nf_id, font_id, fill_id, st.h_align.clone(), st.v_align.clone(), st.wrap));
+                xfs.push((nf_id, font_id, fill_id, border_id, st.h_align.clone(), st.v_align.clone(), st.wrap));
                 xf_lookup.insert(st.clone(), id);
                 id
             };
@@ -421,13 +437,19 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
             styles_xml.push_str("</numFmts>");
         }
         styles_xml.push_str(&format!("<fonts count=\"{}\">", fonts.len()));
-        for (fname, fsz, bold, italic, fcol) in &fonts {
+        for (fname, fsz, bold, italic, underline, strike, fcol) in &fonts {
             styles_xml.push_str("<font>");
             if *bold {
                 styles_xml.push_str("<b/>");
             }
             if *italic {
                 styles_xml.push_str("<i/>");
+            }
+            if *underline {
+                styles_xml.push_str("<u/>");
+            }
+            if *strike {
+                styles_xml.push_str("<strike/>");
             }
             styles_xml.push_str(&format!("<sz val=\"{fsz}\"/>"));
             if !fcol.is_empty() {
@@ -449,15 +471,25 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
             }
         }
         styles_xml.push_str("</fills>");
-        styles_xml.push_str(
-            "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>\
-<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>",
-        );
+        styles_xml.push_str(&format!("<borders count=\"{}\">", borders.len()));
+        for b in &borders {
+            let side = "<left/><right/><top/><bottom/><diagonal/>";
+            let xml = match b.as_str() {
+                "all" => "<border><left style=\"thin\"/><right style=\"thin\"/><top style=\"thin\"/><bottom style=\"thin\"/><diagonal/></border>",
+                "bottom" => "<border><left/><right/><top/><bottom style=\"thin\"/><diagonal/></border>",
+                "top" => "<border><left/><right/><top style=\"thin\"/><bottom/><diagonal/></border>",
+                "top_bottom" => "<border><left/><right/><top style=\"thin\"/><bottom style=\"double\"/><diagonal/></border>",
+                _ => { let _ = side; "<border><left/><right/><top/><bottom/><diagonal/></border>" }
+            };
+            styles_xml.push_str(xml);
+        }
+        styles_xml.push_str("</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
         styles_xml.push_str(&format!("<cellXfs count=\"{}\">", xfs.len()));
-        for (nf_id, font_id, fill_id, ha, va, wrap) in &xfs {
+        for (nf_id, font_id, fill_id, border_id, ha, va, wrap) in &xfs {
             let apply_nf = if *nf_id > 0 { " applyNumberFormat=\"1\"" } else { "" };
             let apply_f = if *font_id > 0 { " applyFont=\"1\"" } else { "" };
             let apply_fl = if *fill_id > 0 { " applyFill=\"1\"" } else { "" };
+            let apply_bd = if *border_id > 0 { " applyBorder=\"1\"" } else { "" };
             let has_align = !ha.is_empty() || !va.is_empty() || *wrap;
             let apply_al = if has_align { " applyAlignment=\"1\"" } else { "" };
             if has_align {
@@ -465,11 +497,11 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
                 let va_a = if va.is_empty() { String::new() } else { format!(" vertical=\"{}\"", xml_escape(va)) };
                 let wr_a = if *wrap { " wrapText=\"1\"" } else { "" };
                 styles_xml.push_str(&format!(
-                    "<xf numFmtId=\"{nf_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"0\" xfId=\"0\"{apply_nf}{apply_f}{apply_fl}{apply_al}><alignment{ha_a}{va_a}{wr_a}/></xf>"
+                    "<xf numFmtId=\"{nf_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"{border_id}\" xfId=\"0\"{apply_nf}{apply_f}{apply_fl}{apply_bd}{apply_al}><alignment{ha_a}{va_a}{wr_a}/></xf>"
                 ));
             } else {
                 styles_xml.push_str(&format!(
-                    "<xf numFmtId=\"{nf_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"0\" xfId=\"0\"{apply_nf}{apply_f}{apply_fl}/>"
+                    "<xf numFmtId=\"{nf_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"{border_id}\" xfId=\"0\"{apply_nf}{apply_f}{apply_fl}{apply_bd}/>"
                 ));
             }
         }
@@ -1351,7 +1383,7 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
         nf_rest = &nf_rest[pos + end + 2..];
     }
 
-    let mut fonts: Vec<(String, u16, bool, bool, String)> = Vec::new();
+    let mut fonts: Vec<(String, u16, bool, bool, bool, bool, String)> = Vec::new();
     if let Some(fs) = styles_xml.find("<fonts") {
         if let Some(fe) = styles_xml[fs..].find("</fonts>") {
             let mut f_rest = &styles_xml[fs..fs + fe];
@@ -1360,6 +1392,8 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
                 let body = &f_rest[p + 6..p + e];
                 let bold = body.contains("<b/>") || body.contains("<b ");
                 let italic = body.contains("<i/>") || body.contains("<i ");
+                let underline = body.contains("<u/>") || body.contains("<u ");
+                let strike = body.contains("<strike/>") || body.contains("<strike ");
                 let sz = body
                     .find("<sz ")
                     .and_then(|sp| body[sp..].find("/>").map(|se| &body[sp..sp + se + 2]))
@@ -1377,8 +1411,36 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
                     .and_then(|sp| body[sp..].find("/>").map(|se| &body[sp..sp + se + 2]))
                     .and_then(|t| extract_attr(t, "rgb"))
                     .unwrap_or_default();
-                fonts.push((name, sz, bold, italic, color));
+                fonts.push((name, sz, bold, italic, underline, strike, color));
                 f_rest = &f_rest[p + e + 7..];
+            }
+        }
+    }
+
+    let mut borders_parsed: Vec<String> = Vec::new();
+    if let Some(bs) = styles_xml.find("<borders") {
+        if let Some(be) = styles_xml[bs..].find("</borders>") {
+            let mut b_rest = &styles_xml[bs..bs + be];
+            while let Some(p) = b_rest.find("<border") {
+                let Some(e) = b_rest[p..].find("</border>") else { break };
+                let body = &b_rest[p..p + e];
+                let hl = body.contains("<left style=");
+                let hr = body.contains("<right style=");
+                let ht = body.contains("<top style=");
+                let hb = body.contains("<bottom style=");
+                let bname = if hl && hr && ht && hb {
+                    "all"
+                } else if ht && hb {
+                    "top_bottom"
+                } else if hb {
+                    "bottom"
+                } else if ht {
+                    "top"
+                } else {
+                    "none"
+                };
+                borders_parsed.push(bname.to_owned());
+                b_rest = &b_rest[p + e + 9..];
             }
         }
     }
@@ -1418,9 +1480,11 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
         let nf_id = extract_attr(tag, "numFmtId").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
         let font_id = extract_attr(tag, "fontId").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
         let fill_id = extract_attr(tag, "fillId").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+        let border_id = extract_attr(tag, "borderId").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
         let num_fmt = num_fmts.get(&nf_id).cloned().unwrap_or_default();
-        let (font_name, font_size, bold, italic, font_color) = fonts.get(font_id).cloned().unwrap_or_default();
+        let (font_name, font_size, bold, italic, underline, strikethrough, font_color) = fonts.get(font_id).cloned().unwrap_or_default();
         let fill_color = fills.get(fill_id).cloned().unwrap_or_default();
+        let border = borders_parsed.get(border_id).cloned().unwrap_or_default();
         let (mut h_align, mut v_align, mut wrap) = (String::new(), String::new(), false);
         if let Some(ap) = body.find("<alignment ") {
             if let Some(ae) = body[ap..].find("/>") {
@@ -1436,6 +1500,9 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
             font_size,
             bold,
             italic,
+            underline,
+            strikethrough,
+            border,
             font_color,
             fill_color,
             h_align,

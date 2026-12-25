@@ -285,4 +285,53 @@ mod tests {
         st.save_path(&out.to_string_lossy()).unwrap();
         assert!(out.exists());
     }
+
+    #[test]
+    fn structural_row_insert_delete_rewrites_formulas_and_subtotal_respects_hidden() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        st.dispatch("cell.set", json!({ "row": 1, "col": 2, "value": "10" })).unwrap(); // C2
+        st.dispatch("cell.set", json!({ "row": 2, "col": 2, "value": "20" })).unwrap(); // C3
+        st.dispatch("cell.set", json!({ "row": 3, "col": 2, "value": "30" })).unwrap(); // C4
+        st.dispatch("cell.set", json!({ "row": 4, "col": 2, "value": "40" })).unwrap(); // C5
+        st.dispatch("cell.set", json!({ "row": 5, "col": 2, "value": "=SUM(C2:C5)" })).unwrap(); // C6
+        st.dispatch("cell.select", json!({ "row": 3, "col": 2 })).unwrap(); // row 4
+        st.dispatch("home.insert_row", json!({})).unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(6, 2)).map(String::as_str), Some("=SUM(C2:C6)"));
+
+        st.dispatch("cell.select", json!({ "row": 3, "col": 2 })).unwrap();
+        st.dispatch("home.delete_row", json!({})).unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(5, 2)).map(String::as_str), Some("=SUM(C2:C5)"));
+
+        // SUBTOTAL(109, ...) skips manually hidden rows while SUM includes all
+        st.active_extra_mut().hidden_rows.insert(2); // hide C3 (20)
+        st.dispatch("cell.set", json!({ "row": 6, "col": 2, "value": "=SUBTOTAL(109,C2:C5)" })).unwrap();
+        let snap = st.snapshot();
+        let sum_c6 = snap.cells.iter().find(|c| c.addr == "C6").unwrap();
+        let sub_c7 = snap.cells.iter().find(|c| c.addr == "C7").unwrap();
+        assert_eq!(sum_c6.display, "100");
+        assert_eq!(sub_c7.display, "80");
+    }
+
+    #[test]
+    fn xlsx_round_trip_preserves_borders_underline_and_strikethrough() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("cell.select", json!({ "row": 1, "col": 1 })).unwrap();
+        st.dispatch("home.underline", json!({})).unwrap();
+        st.dispatch("home.strike", json!({})).unwrap();
+        st.dispatch("home.border", json!({ "style": "all" })).unwrap();
+        let path = std::env::temp_dir()
+            .join("cleargrid_studio_borders_rt.xlsx")
+            .to_string_lossy()
+            .to_string();
+        st.save_path(&path).unwrap();
+
+        let mut st2 = StudioState::new_demo();
+        st2.open_path(&path).unwrap();
+        let b2 = st2.snapshot().cells.into_iter().find(|c| c.addr == "B2").unwrap();
+        assert!(b2.underline, "underline should survive .xlsx round-trip");
+        assert!(b2.strikethrough, "strikethrough should survive .xlsx round-trip");
+        assert_eq!(b2.border, "all", "border should survive .xlsx round-trip");
+        let _ = std::fs::remove_file(&path);
+    }
 }

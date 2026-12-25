@@ -169,6 +169,86 @@ def run_excel_oracle() -> List[Tuple[str, str, str, str]]:
             "MATCH" if (solved and abs(b1_after - 130.0) < 1e-3) else "DIFF (P1)",
         ))
 
+        # === LEVEL 2 ORACLE CHECKS ===
+        ws4 = wb.Worksheets.Add(After=ws3)
+        ws4.Name = "L2"
+        # L2-1. Structural insert row inside =SUM(C2:C5) -> =SUM(C2:C6)
+        for r in range(2, 6):
+            ws4.Cells(r, 3).Value = (r - 1) * 10
+        ws4.Range("C6").Formula = "=SUM(C2:C5)"
+        ws4.Rows(4).Insert()
+        f_after_ins = ws4.Range("C7").Formula
+        rows.append((
+            "L2-1a. InsertRow inside =SUM(C2:C5)",
+            f"Excel={f_after_ins}",
+            "Studio structural rewrite",
+            "MATCH" if f_after_ins == "=SUM(C2:C6)" else "DIFF (P0)",
+        ))
+        # L2-1b. DeleteRow inside =SUM(C2:C6) -> =SUM(C2:C5)
+        ws4.Rows(4).Delete()
+        f_after_del = ws4.Range("C6").Formula
+        rows.append((
+            "L2-1b. DeleteRow inside =SUM(C2:C6)",
+            f"Excel={f_after_del}",
+            "Studio structural rewrite",
+            "MATCH" if f_after_del == "=SUM(C2:C5)" else "DIFF (P0)",
+        ))
+
+        # L2-2. Complex formulas & chain A -> B -> C -> D
+        ws4.Range("A10").Value = "AMER"
+        ws4.Range("A11").Value = "EMEA"
+        ws4.Range("A12").Value = "AMER"
+        ws4.Range("B10").Value = 100
+        ws4.Range("B11").Value = 200
+        ws4.Range("B12").Value = 50
+        ws4.Range("C10").Formula = '=SUMIFS(B10:B12,A10:A12,"AMER")'
+        ws4.Range("C11").Formula = '=COUNTIFS(A10:A12,"AMER")'
+        ws4.Range("C12").Formula = '=IFERROR(1/0,42)'
+        ws4.Range("C13").Formula = '=IF(C10>100,"HIGH","LOW")'
+        ws4.Range("C14").Formula = '=INDEX(B10:B12,MATCH("EMEA",A10:A12,0))'
+        ws4.Range("C15").Formula = '=ROUND(1.235,2)'
+        ws4.Range("D10").Formula = "=B10*2"
+        ws4.Range("D11").Formula = "=D10+10"
+        ws4.Range("D12").Formula = "=D11*3"
+        ws4.Range("B10").Value = 10
+        excel.CalculateFull()
+        l2_ok = (
+            ws4.Range("C10").Value == 60.0
+            and ws4.Range("C11").Value == 2.0
+            and ws4.Range("C12").Value == 42.0
+            and ws4.Range("C13").Value == "LOW"
+            and ws4.Range("C14").Value == 200.0
+            and abs(float(ws4.Range("C15").Value) - 1.24) < 1e-6
+            and ws4.Range("D12").Value == 90.0
+        )
+        rows.append((
+            "L2-2. SUMIFS/COUNTIFS/IFERROR/IF/INDEX+MATCH/ROUND + chain",
+            f"sumifs={ws4.Range('C10').Value},cnt={ws4.Range('C11').Value},chain={ws4.Range('D12').Value}",
+            "60.0, 2.0, 90.0",
+            "MATCH" if l2_ok else "DIFF (P0)",
+        ))
+
+        # L2-3. AutoFilter + SUBTOTAL(9, ...) vs SUM(...)
+        ws5 = wb.Worksheets.Add(After=ws4)
+        ws5.Name = "SubT"
+        ws5.Range("A1").Value = "Cat"
+        ws5.Range("B1").Value = "Val"
+        for i, (cat, val) in enumerate([("X", 10), ("Y", 20), ("X", 30)], start=2):
+            ws5.Cells(i, 1).Value = cat
+            ws5.Cells(i, 2).Value = val
+        ws5.Range("B5").Formula = "=SUM(B2:B4)"
+        ws5.Range("B6").Formula = "=SUBTOTAL(109,B2:B4)"
+        ws5.Rows(3).Hidden = True
+        excel.CalculateFull()
+        sum_all = ws5.Range("B5").Value
+        sub_vis = ws5.Range("B6").Value
+        rows.append((
+            "L2-3. Hidden row: SUM vs SUBTOTAL(109,...)",
+            f"SUM={sum_all}, SUBTOTAL(109)={sub_vis}",
+            "SUM=60.0, SUBTOTAL=40.0",
+            "MATCH" if (sum_all == 60.0 and sub_vis == 40.0) else "DIFF (P0)",
+        ))
+
         wb.Close(False)
         wb = None
     except Exception as exc:
@@ -248,6 +328,42 @@ def check_cleargrid_ui_capabilities() -> List[Tuple[str, str, str, str]]:
             "Drag col border -> set_col_width",
             "Implemented" if ("home.set_col_width" in app_js and "home.autofit_col" in app_js) else "MISSING",
             "MATCH" if ("home.set_col_width" in app_js and "home.autofit_col" in app_js) else "DIFF (P1)",
+        ),
+        (
+            "L2-1c. Studio Insert/Delete Row rewrites formulas",
+            "Rewrites =SUM(C2:C5) -> C2:C6",
+            "Implemented" if "rewrite_formulas_structural" in state_rs else "MISSING",
+            "MATCH" if "rewrite_formulas_structural" in state_rs else "DIFF (P0)",
+        ),
+        (
+            "L2-3b. Studio SUBTOTAL(9,...) respects hidden rows",
+            "Skips hidden_rows in SUBTOTAL",
+            "Implemented" if "eval_subtotal_respecting_hidden" in state_rs else "MISSING",
+            "MATCH" if "eval_subtotal_respecting_hidden" in state_rs else "DIFF (P0)",
+        ),
+        (
+            "L2-4. XLSX styles.xml borders + underline + strike",
+            "CellStyleSpec round-trip",
+            "Implemented" if "pub border: String" in (REPO_ROOT / "crates/xlsx-io/src/ooxml.rs").read_text(encoding="utf-8") else "MISSING",
+            "MATCH" if "pub border: String" in (REPO_ROOT / "crates/xlsx-io/src/ooxml.rs").read_text(encoding="utf-8") else "DIFF (P1)",
+        ),
+        (
+            "L2-V. Virtualized grid (no 50k <td> render)",
+            "Visible window + overscan",
+            "Implemented" if "virtualGrid" in app_js else "MISSING",
+            "MATCH" if "virtualGrid" in app_js else "DIFF (P1)",
+        ),
+        (
+            "L2-F4. F4 cycles A1->$A$1->A$1->$A1->A1",
+            "In-editor ref mode cycler",
+            "Implemented" if "cycleRefAbsMode" in app_js else "MISSING",
+            "MATCH" if "cycleRefAbsMode" in app_js else "DIFF (P1)",
+        ),
+        (
+            "L2-FH. Fill-handle mouse drag series/formula",
+            "home.fill_series on drag",
+            "Implemented" if "home.fill_series" in app_js and "home.fill_series" in state_rs else "MISSING",
+            "MATCH" if "home.fill_series" in app_js and "home.fill_series" in state_rs else "DIFF (P1)",
         ),
     ]
     return checks

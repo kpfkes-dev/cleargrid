@@ -236,6 +236,37 @@
     updateRefHighlightsOnGrid(inp.value);
   }
 
+  // F4 cycles A1 -> $A$1 -> A$1 -> $A1 -> A1 around cursor inside formula editor
+  function cycleRefAbsMode(inp) {
+    if (!inp) return false;
+    const val = inp.value || "";
+    const pos = inp.selectionStart != null ? inp.selectionStart : val.length;
+    const re = /(\$?)([A-Za-z]{1,3})(\$?)(\d+)/g;
+    let m;
+    while ((m = re.exec(val)) !== null) {
+      const start = m.index;
+      const end = start + m[0].length;
+      if (pos >= start && pos <= end) {
+        const absCol = m[1] === "$";
+        const col = m[2];
+        const absRow = m[3] === "$";
+        const row = m[4];
+        let next;
+        if (!absCol && !absRow) next = `$${col}$${row}`;
+        else if (absCol && absRow) next = `${col}$${row}`;
+        else if (!absCol && absRow) next = `$${col}${row}`;
+        else next = `${col}${row}`;
+        inp.value = val.slice(0, start) + next + val.slice(end);
+        const np = start + next.length;
+        inp.setSelectionRange(np, np);
+        if (state.editing) state.editing.text = inp.value;
+        updateRefHighlightsOnGrid(inp.value);
+        return true;
+      }
+    }
+    return false;
+  }
+
   function showToast(msg) {
     const el = document.getElementById("toast");
     if (!el || !msg) return;
@@ -666,8 +697,27 @@
     const s = state.snap;
     const map = cellMap();
     const hiddenRows = new Set(s.hiddenRows || []);
-    const numCols = 16;
-    const numRows = 32;
+    const virtualGrid = {
+      overscanRows: 5,
+      overscanCols: 3,
+      rowH: Math.round(20 * ((s.zoom || 100) / 100)),
+      enabled: true,
+    };
+    const scrollEl = document.getElementById("grid-scroll");
+    const viewH = (scrollEl && scrollEl.clientHeight) || 640;
+    const scrollTop = (scrollEl && scrollEl.scrollTop) || 0;
+    let maxDataRow = 31;
+    let maxDataCol = 15;
+    for (const c of s.cells) {
+      if (c.row > maxDataRow) maxDataRow = c.row;
+      if (c.col > maxDataCol) maxDataCol = c.col;
+    }
+    const numRows = Math.max(32, maxDataRow + 10);
+    const numCols = Math.max(16, maxDataCol + 4);
+    const rStart = Math.max(0, Math.floor(scrollTop / virtualGrid.rowH) - virtualGrid.overscanRows);
+    const rEnd = Math.min(numRows - 1, Math.ceil((scrollTop + viewH) / virtualGrid.rowH) + virtualGrid.overscanRows);
+    const topSpacerH = rStart * virtualGrid.rowH;
+    const botSpacerH = Math.max(0, (numRows - 1 - rEnd) * virtualGrid.rowH);
     const scale = (s.zoom || 100) / 100;
 
     let colgroup = `<col style="width:38px">`;
@@ -689,7 +739,10 @@
 
     let tbody = "";
     const hlRanges = extractFormulaRefRanges(activeFormulaHighlightText());
-    for (let r = 0; r < numRows; r++) {
+    if (topSpacerH > 0) {
+      tbody += `<tr style="height:${topSpacerH}px" aria-hidden="true"><td colspan="${numCols + (s.settings.showHeadings ? 1 : 0)}" style="padding:0;border:none"></td></tr>`;
+    }
+    for (let r = rStart; r <= rEnd; r++) {
       if (hiddenRows.has(r)) continue;
       const rh = Math.round((s.rowHeights[r] || 20) * scale);
       const isRowAct = r >= s.selR0 && r <= s.selR1;
@@ -775,6 +828,9 @@
         tbody += `<td class="${classes.join(" ")}" data-r="${r}" data-c="${c}" style="${style}">${inner}</td>`;
       }
       tbody += `</tr>`;
+    }
+    if (botSpacerH > 0) {
+      tbody += `<tr style="height:${botSpacerH}px" aria-hidden="true"><td colspan="${numCols + (s.settings.showHeadings ? 1 : 0)}" style="padding:0;border:none"></td></tr>`;
     }
 
     const dark = document.documentElement.classList.contains("dark");
@@ -1278,6 +1334,11 @@
         updateFnAutocomplete(fInp, fInp.value);
       };
       fInp.onkeydown = (e) => {
+        if (e.key === "F4") {
+          e.preventDefault();
+          if (cycleRefAbsMode(fInp)) syncFormulaHl();
+          return;
+        }
         if (state.fnAc && state.fnAc.items && state.fnAc.items.length) {
           if (e.key === "ArrowDown") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx + 1) % state.fnAc.items.length; renderFnAc(); return; }
           if (e.key === "ArrowUp") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx - 1 + state.fnAc.items.length) % state.fnAc.items.length; renderFnAc(); return; }
@@ -1381,6 +1442,11 @@
       };
       ed.onkeydown = async (e) => {
         e.stopPropagation();
+        if (e.key === "F4") {
+          e.preventDefault();
+          cycleRefAbsMode(ed);
+          return;
+        }
         if (state.fnAc && state.fnAc.items && state.fnAc.items.length) {
           if (e.key === "ArrowDown") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx + 1) % state.fnAc.items.length; renderFnAc(); return; }
           if (e.key === "ArrowUp") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx - 1 + state.fnAc.items.length) % state.fnAc.items.length; renderFnAc(); return; }
@@ -1425,6 +1491,39 @@
         }, 120);
       };
     }
+
+    // Fill-handle mouse drag for series & formula fill (L2-FH)
+    document.querySelectorAll("[data-fill-handle]").forEach((fh) => {
+      fh.onmousedown = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        const sr0 = state.snap.selR0, sc0 = state.snap.selC0;
+        const sr1 = state.snap.selR1, sc1 = state.snap.selC1;
+        let tr1 = sr1, tc1 = sc1;
+        const mv = (ev) => {
+          const el = document.elementFromPoint(ev.clientX, ev.clientY);
+          const td = el && el.closest("td.cell");
+          if (!td) return;
+          tr1 = Math.max(sr1, Number(td.dataset.r));
+          tc1 = Math.max(sc1, Number(td.dataset.c));
+          document.querySelectorAll("td.cell").forEach((cell) => {
+            const cr = Number(cell.dataset.r), cc = Number(cell.dataset.c);
+            const inPreview = cr >= sr0 && cr <= tr1 && cc >= sc0 && cc <= tc1;
+            cell.classList.toggle("fill-preview", inPreview && (cr > sr1 || cc > sc1));
+          });
+        };
+        const up = () => {
+          window.removeEventListener("mousemove", mv);
+          window.removeEventListener("mouseup", up);
+          document.querySelectorAll("td.cell.fill-preview").forEach((c) => c.classList.remove("fill-preview"));
+          if (tr1 > sr1 || tc1 > sc1) {
+            runCmd("home.fill_series", { sr0, sc0, sr1, sc1, tr1, tc1 });
+          }
+        };
+        window.addEventListener("mousemove", mv);
+        window.addEventListener("mouseup", up);
+      };
+    });
 
     // Column drag-to-resize + double-click AutoFit (UX5)
     document.querySelectorAll("[data-resize-col]").forEach((el) => {
