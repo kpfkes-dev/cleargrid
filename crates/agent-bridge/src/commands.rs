@@ -16,6 +16,9 @@ pub enum CommandCategory {
     Formulas,
     Review,
     View,
+    Draw,
+    Automate,
+    Help,
 }
 
 impl CommandCategory {
@@ -29,6 +32,9 @@ impl CommandCategory {
             Self::Formulas => "formulas",
             Self::Review => "review",
             Self::View => "view",
+            Self::Draw => "draw",
+            Self::Automate => "automate",
+            Self::Help => "help",
         }
     }
 }
@@ -87,10 +93,18 @@ pub const COMMAND_CATALOG: &[CommandSpec] = &[
     CommandSpec { id: "insert.pivot", category: CommandCategory::Insert, label: "Pivot", shortcut: "", description: "Create a pivot summary" },
     CommandSpec { id: "insert.function", category: CommandCategory::Insert, label: "Function", shortcut: "Shift+F3", description: "Insert a formula function" },
     CommandSpec { id: "insert.comment", category: CommandCategory::Insert, label: "Comment", shortcut: "Shift+F2", description: "Add note/comment to active cell" },
+    CommandSpec { id: "insert.sparkline", category: CommandCategory::Insert, label: "Sparkline", shortcut: "", description: "Insert inline sparkline from selection" },
+    CommandSpec { id: "insert.checkbox", category: CommandCategory::Insert, label: "Checkbox", shortcut: "", description: "Toggle interactive checkbox in active cell" },
+    CommandSpec { id: "insert.link", category: CommandCategory::Insert, label: "Link", shortcut: "Ctrl+L", description: "Attach hyperlink style/URL to active cell" },
+    CommandSpec { id: "insert.header_footer", category: CommandCategory::Insert, label: "Header/Footer", shortcut: "", description: "Configure print header and footer text" },
+    CommandSpec { id: "insert.symbol", category: CommandCategory::Insert, label: "Symbol", shortcut: "", description: "Insert common math/currency symbol into active cell" },
     // Page Layout
     CommandSpec { id: "page.orientation", category: CommandCategory::PageLayout, label: "Orientation", shortcut: "", description: "Toggle portrait/landscape print orientation" },
     CommandSpec { id: "page.size", category: CommandCategory::PageLayout, label: "Page Size", shortcut: "", description: "Cycle print page size (A4/Letter)" },
     CommandSpec { id: "page.margins", category: CommandCategory::PageLayout, label: "Margins", shortcut: "", description: "Cycle print margins (Normal/Narrow/Wide)" },
+    CommandSpec { id: "page.print_area", category: CommandCategory::PageLayout, label: "Print Area", shortcut: "", description: "Set or clear print area from selection" },
+    CommandSpec { id: "page.scale", category: CommandCategory::PageLayout, label: "Scale", shortcut: "", description: "Cycle print scaling (100/85/75%)" },
+    CommandSpec { id: "page.setup", category: CommandCategory::PageLayout, label: "Print Preview", shortcut: "Ctrl+P", description: "Open Print Preview & Page Setup dialog" },
     CommandSpec { id: "page.print_grid", category: CommandCategory::PageLayout, label: "Print Grid", shortcut: "", description: "Toggle printing gridlines" },
     CommandSpec { id: "page.print_headers", category: CommandCategory::PageLayout, label: "Print Heads", shortcut: "", description: "Toggle printing row/column headers" },
     // Data
@@ -127,7 +141,21 @@ pub const COMMAND_CATALOG: &[CommandSpec] = &[
     CommandSpec { id: "view.zoom_reset", category: CommandCategory::View, label: "100%", shortcut: "Ctrl+0", description: "Reset zoom to 100%" },
     CommandSpec { id: "view.gridlines", category: CommandCategory::View, label: "Gridlines", shortcut: "", description: "Toggle worksheet gridlines" },
     CommandSpec { id: "view.headers", category: CommandCategory::View, label: "Headers", shortcut: "", description: "Toggle row and column headers" },
+    CommandSpec { id: "view.formula_bar", category: CommandCategory::View, label: "Formula Bar", shortcut: "", description: "Toggle formula bar visibility" },
+    CommandSpec { id: "view.ruler", category: CommandCategory::View, label: "Ruler", shortcut: "", description: "Toggle page layout ruler" },
     CommandSpec { id: "view.freeze", category: CommandCategory::View, label: "Freeze", shortcut: "", description: "Freeze top row and first column" },
+    // Draw
+    CommandSpec { id: "draw.pen", category: CommandCategory::Draw, label: "Pen", shortcut: "", description: "Toggle freehand ink drawing pen" },
+    CommandSpec { id: "draw.eraser", category: CommandCategory::Draw, label: "Eraser", shortcut: "", description: "Clear ink annotations on sheet" },
+    CommandSpec { id: "draw.select", category: CommandCategory::Draw, label: "Select", shortcut: "", description: "Exit drawing mode back to cell selection" },
+    // Automate
+    CommandSpec { id: "automate.record", category: CommandCategory::Automate, label: "Record", shortcut: "", description: "Toggle recording session actions" },
+    CommandSpec { id: "automate.run_script", category: CommandCategory::Automate, label: "Run Script", shortcut: "", description: "Recalculate and audit workbook via automation" },
+    CommandSpec { id: "automate.open_console", category: CommandCategory::Automate, label: "Command Log", shortcut: "", description: "Open agent/command search palette" },
+    // Help
+    CommandSpec { id: "help.shortcuts", category: CommandCategory::Help, label: "Shortcuts", shortcut: "F1", description: "Show keyboard shortcuts reference" },
+    CommandSpec { id: "help.parity", category: CommandCategory::Help, label: "Parity Info", shortcut: "", description: "Show ECMA-376 function parity summary" },
+    CommandSpec { id: "help.about", category: CommandCategory::Help, label: "About", shortcut: "", description: "About ClearGrid native spreadsheet engine" },
     CommandSpec { id: "view.mode_normal", category: CommandCategory::View, label: "Normal View", shortcut: "", description: "Switch to Normal worksheet view" },
     CommandSpec { id: "view.mode_break", category: CommandCategory::View, label: "Page Break", shortcut: "", description: "Switch to Page Break preview" },
     CommandSpec { id: "view.mode_layout", category: CommandCategory::View, label: "Page Layout", shortcut: "", description: "Switch to Page Layout view" },

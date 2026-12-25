@@ -5,7 +5,7 @@
 //! - Find & Replace (`Ctrl+F` / `Ctrl+H`)
 
 use agent_bridge::COMMAND_CATALOG;
-use egui::{Color32, Context, Stroke, Vec2, Window};
+use egui::{Color32, Context, Rect, Stroke, Vec2, Window};
 use settings_engine::{AppSettings, CalcMode, RefStyle, ThemeMode as PrefTheme, WorkbookSettings};
 
 use crate::app_model::{
@@ -920,9 +920,9 @@ pub fn show_insert_fn_dialog(
                     let btn = egui::Button::new(
                         egui::RichText::new(*cat)
                             .size(11.0)
-                            .color(if active { tokens.accent } else { tokens.text_secondary }),
+                            .color(if active { tokens.text_on_accent } else { tokens.text_secondary }),
                     )
-                    .fill(if active { tokens.bg_active } else { Color32::TRANSPARENT })
+                    .fill(if active { tokens.accent } else { Color32::TRANSPARENT })
                     .stroke(Stroke::NONE)
                     .corner_radius(3.0);
                     if ui.add(btn).clicked() {
@@ -1235,6 +1235,531 @@ pub fn show_text_to_cols_dialog(
                         state.open = false;
                     }
                 });
+            });
+        });
+    if !open {
+        state.open = false;
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ChartBuilderDialogState {
+    pub open: bool,
+    pub chart_type: u8, // 0=Bar, 1=Line, 2=Pie
+    pub title: String,
+}
+
+impl Default for ChartBuilderDialogState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            chart_type: 0,
+            title: "Series Summary".to_owned(),
+        }
+    }
+}
+
+/// Live Bar / Line / Pie chart preview rendered purely via `egui::Painter`.
+pub fn show_chart_builder_dialog(
+    ctx: &Context,
+    tokens: &Tokens,
+    state: &mut ChartBuilderDialogState,
+    model: &DesktopModel,
+    bounds: (u32, u32, u32, u32),
+) {
+    if !state.open {
+        return;
+    }
+    let mut open = state.open;
+    let (labels, values) = model.numeric_series_in_bounds(bounds.0, bounds.1, bounds.2, bounds.3);
+    let palette = [
+        tokens.accent,
+        Color32::from_rgb(0x2F, 0x7A, 0xB8),
+        Color32::from_rgb(0xC8, 0x8A, 0x1E),
+        Color32::from_rgb(0xB3, 0x26, 0x1E),
+        Color32::from_rgb(0x6C, 0x5B, 0xA6),
+    ];
+    Window::new("Chart Builder")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(500.0, 360.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Title:");
+                ui.add(egui::TextEdit::singleline(&mut state.title).desired_width(180.0));
+                ui.separator();
+                for (i, lbl) in ["Bar", "Line", "Pie"].iter().enumerate() {
+                    let active = state.chart_type as usize == i;
+                    let b = egui::Button::new(
+                        egui::RichText::new(*lbl)
+                            .size(11.5)
+                            .color(if active { tokens.text_on_accent } else { tokens.text_primary }),
+                    )
+                    .fill(if active { tokens.accent } else { Color32::TRANSPARENT })
+                    .stroke(Stroke::NONE)
+                    .corner_radius(3.0);
+                    if ui.add(b).clicked() {
+                        state.chart_type = i as u8;
+                    }
+                }
+            });
+            ui.separator();
+            let (canvas, _) = ui.allocate_exact_size(Vec2::new(474.0, 240.0), egui::Sense::hover());
+            let p = ui.painter_at(canvas);
+            p.rect_filled(canvas, 4.0, tokens.bg_grid);
+            p.rect_stroke(canvas, 4.0, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+            p.text(
+                egui::Pos2::new(canvas.center().x, canvas.top() + 16.0),
+                egui::Align2::CENTER_CENTER,
+                &state.title,
+                egui::FontId::proportional(13.0),
+                tokens.text_grid,
+            );
+            let plot = Rect::from_min_max(
+                egui::Pos2::new(canvas.left() + 42.0, canvas.top() + 34.0),
+                egui::Pos2::new(canvas.right() - 20.0, canvas.bottom() - 28.0),
+            );
+            if values.is_empty() {
+                p.text(
+                    plot.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "No numeric cells in selection",
+                    egui::FontId::proportional(12.0),
+                    tokens.text_secondary,
+                );
+            } else {
+                let max_v = values.iter().copied().map(f64::abs).fold(1.0_f64, f64::max);
+                match state.chart_type {
+                    0 => {
+                        p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0, Color32::from_rgb(0x9A, 0xA4, 0xB2)));
+                        p.line_segment([plot.left_top(), plot.left_bottom()], Stroke::new(1.0, Color32::from_rgb(0x9A, 0xA4, 0xB2)));
+                        let slot = plot.width() / values.len() as f32;
+                        let bw = (slot * 0.62).max(10.0);
+                        for (i, &v) in values.iter().enumerate() {
+                            let h = ((v.abs() / max_v) as f32 * plot.height()).max(3.0);
+                            let cx = plot.left() + slot * (i as f32 + 0.5);
+                            let bar = Rect::from_min_max(
+                                egui::Pos2::new(cx - bw * 0.5, plot.bottom() - h),
+                                egui::Pos2::new(cx + bw * 0.5, plot.bottom()),
+                            );
+                            p.rect_filled(bar, 2.0, palette[i % palette.len()]);
+                            if let Some(lbl) = labels.get(i) {
+                                p.text(
+                                    egui::Pos2::new(cx, plot.bottom() + 12.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    lbl,
+                                    egui::FontId::proportional(10.0),
+                                    tokens.text_grid,
+                                );
+                            }
+                        }
+                    }
+                    1 => {
+                        p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0, Color32::from_rgb(0x9A, 0xA4, 0xB2)));
+                        let step = if values.len() > 1 {
+                            plot.width() / (values.len() - 1) as f32
+                        } else {
+                            plot.width() * 0.5
+                        };
+                        let pts: Vec<egui::Pos2> = values
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &v)| {
+                                let x = plot.left() + step * i as f32;
+                                let y = plot.bottom() - (v.abs() / max_v) as f32 * plot.height();
+                                egui::Pos2::new(x, y)
+                            })
+                            .collect();
+                        if pts.len() >= 2 {
+                            p.line(pts.clone(), Stroke::new(2.2, tokens.accent));
+                        }
+                        for (i, &pt) in pts.iter().enumerate() {
+                            p.circle_filled(pt, 3.8, tokens.accent);
+                            if let Some(lbl) = labels.get(i) {
+                                p.text(
+                                    egui::Pos2::new(pt.x, plot.bottom() + 12.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    lbl,
+                                    egui::FontId::proportional(10.0),
+                                    tokens.text_grid,
+                                );
+                            }
+                        }
+                    }
+                    _ => {
+                        let sum: f64 = values.iter().map(|v| v.abs()).sum::<f64>().max(1e-9);
+                        let radius = (plot.height().min(plot.width()) * 0.44).max(20.0);
+                        let center = egui::Pos2::new(plot.left() + radius + 30.0, plot.center().y);
+                        let mut ang = -std::f32::consts::FRAC_PI_2;
+                        for (i, &v) in values.iter().enumerate() {
+                            let sweep = ((v.abs() / sum) as f32) * std::f32::consts::TAU;
+                            let segs = 16usize;
+                            let mut poly = vec![center];
+                            for s in 0..=segs {
+                                let a = ang + sweep * (s as f32 / segs as f32);
+                                poly.push(egui::Pos2::new(center.x + a.cos() * radius, center.y + a.sin() * radius));
+                            }
+                            p.add(egui::Shape::convex_polygon(poly, palette[i % palette.len()], Stroke::new(1.0, Color32::WHITE)));
+                            // Legend item
+                            let ly = plot.top() + 16.0 + (i as f32) * 18.0;
+                            let lx = center.x + radius + 32.0;
+                            p.rect_filled(Rect::from_min_size(egui::Pos2::new(lx, ly - 5.0), Vec2::splat(10.0)), 2.0, palette[i % palette.len()]);
+                            let txt = format!("{}: {:.0}%", labels.get(i).map(String::as_str).unwrap_or(""), (v.abs() / sum) * 100.0);
+                            p.text(egui::Pos2::new(lx + 16.0, ly), egui::Align2::LEFT_CENTER, txt, egui::FontId::proportional(10.5), tokens.text_grid);
+                            ang += sweep;
+                        }
+                    }
+                }
+            }
+            ui.add_space(6.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Close").clicked() {
+                    state.open = false;
+                }
+            });
+        });
+    if !open {
+        state.open = false;
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PivotPaneState {
+    pub open: bool,
+    pub row_col: usize,
+    pub val_col: usize,
+    pub agg: usize, // 0=Sum, 1=Count, 2=Avg
+}
+
+/// Interactive PivotTable field picker side panel.
+pub fn show_pivot_pane(
+    ctx: &Context,
+    tokens: &Tokens,
+    state: &mut PivotPaneState,
+    model: &mut DesktopModel,
+) {
+    if !state.open {
+        return;
+    }
+    egui::SidePanel::right("pivot_pane")
+        .exact_width(256.0)
+        .resizable(false)
+        .frame(egui::Frame::new().fill(tokens.bg_panel).inner_margin(egui::Margin::same(12)))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("PivotTable Fields").strong().size(13.0).color(tokens.text_primary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("X").clicked() {
+                        state.open = false;
+                    }
+                });
+            });
+            ui.separator();
+            ui.label(egui::RichText::new("Rows Field").size(11.0).color(tokens.text_secondary));
+            ui.horizontal(|ui| {
+                for (idx, lbl) in ["Col A", "Col B", "Col C"].iter().enumerate() {
+                    ui.selectable_value(&mut state.row_col, idx, *lbl);
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Values Field").size(11.0).color(tokens.text_secondary));
+            ui.horizontal(|ui| {
+                for (idx, lbl) in ["Col A", "Col B", "Col C"].iter().enumerate() {
+                    ui.selectable_value(&mut state.val_col, idx, *lbl);
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("Aggregation").size(11.0).color(tokens.text_secondary));
+            ui.horizontal(|ui| {
+                for (idx, lbl) in ["Sum", "Count", "Avg"].iter().enumerate() {
+                    ui.selectable_value(&mut state.agg, idx, *lbl);
+                }
+            });
+            ui.separator();
+            let mut groups: std::collections::BTreeMap<String, Vec<f64>> = std::collections::BTreeMap::new();
+            let max_r = model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
+            for r in 2..=max_r {
+                let k = model.display_of(r, (state.row_col + 1) as u32);
+                if k.is_empty() {
+                    continue;
+                }
+                let v = model.display_of(r, (state.val_col + 1) as u32).trim().parse::<f64>().unwrap_or(0.0);
+                groups.entry(k).or_default().push(v);
+            }
+            ui.label(egui::RichText::new("Live Summary").strong().size(11.5));
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                for (k, vals) in &groups {
+                    let res = match state.agg {
+                        1 => vals.len() as f64,
+                        2 => vals.iter().sum::<f64>() / vals.len().max(1) as f64,
+                        _ => vals.iter().sum::<f64>(),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(k).size(11.0));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new(format!("{res:.2}")).monospace().size(11.0).color(tokens.accent));
+                        });
+                    });
+                }
+            });
+            ui.add_space(8.0);
+            if ui.button("Write to Columns E:F").clicked() {
+                model.set_cell_raw(1, 5, "Pivot Key");
+                model.set_cell_raw(1, 6, "Value");
+                for (i, (k, vals)) in groups.iter().enumerate() {
+                    let res = match state.agg {
+                        1 => vals.len() as f64,
+                        2 => vals.iter().sum::<f64>() / vals.len().max(1) as f64,
+                        _ => vals.iter().sum::<f64>(),
+                    };
+                    model.set_cell_raw((i + 2) as u32, 5, k);
+                    model.set_cell_raw((i + 2) as u32, 6, &format!("{res:.2}"));
+                }
+                model.status_msg = format!("Wrote {} pivot rows to E:F", groups.len());
+            }
+        });
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PrintPreviewDialogState {
+    pub open: bool,
+}
+
+pub fn show_print_preview_dialog(
+    ctx: &Context,
+    tokens: &Tokens,
+    state: &mut PrintPreviewDialogState,
+    model: &mut DesktopModel,
+    landscape: &mut bool,
+    print_grid: &mut bool,
+    print_headers: &mut bool,
+) {
+    if !state.open {
+        return;
+    }
+    let mut open = state.open;
+    Window::new("Print Preview / Page Setup")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(620.0, 420.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                // Controls left
+                ui.vertical(|ui| {
+                    ui.set_min_width(196.0);
+                    ui.label(egui::RichText::new("Orientation").strong());
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(landscape, false, "Portrait");
+                        ui.selectable_value(landscape, true, "Landscape");
+                    });
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("Paper Size").strong());
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut model.page_size, 0, "A4");
+                        ui.selectable_value(&mut model.page_size, 1, "Letter");
+                    });
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("Margins").strong());
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut model.page_margins, 0, "Normal");
+                        ui.selectable_value(&mut model.page_margins, 1, "Narrow");
+                        ui.selectable_value(&mut model.page_margins, 2, "Wide");
+                    });
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("Scale (%)").strong());
+                    ui.add(egui::Slider::new(&mut model.print_scale, 25..=200));
+                    ui.checkbox(print_grid, "Print gridlines");
+                    ui.checkbox(print_headers, "Print headings");
+                    ui.add_space(6.0);
+                    ui.label("Header:");
+                    ui.add(egui::TextEdit::singleline(&mut model.header_text).desired_width(180.0));
+                    ui.label("Footer:");
+                    ui.add(egui::TextEdit::singleline(&mut model.footer_text).desired_width(180.0));
+                });
+                ui.separator();
+                // White paper preview right
+                let paper_sz = if *landscape {
+                    Vec2::new(360.0, 260.0)
+                } else {
+                    Vec2::new(260.0, 340.0)
+                };
+                let (paper, _) = ui.allocate_exact_size(Vec2::new(380.0, 348.0), egui::Sense::hover());
+                let page = Rect::from_center_size(paper.center(), paper_sz);
+                let p = ui.painter_at(paper);
+                p.rect_filled(page.translate(Vec2::new(2.0, 3.0)), 2.0, Color32::from_rgba_premultiplied(0, 0, 0, 30));
+                p.rect_filled(page, 2.0, Color32::WHITE);
+                p.rect_stroke(page, 2.0, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+                let m = match model.page_margins {
+                    1 => 10.0,
+                    2 => 28.0,
+                    _ => 18.0,
+                };
+                let inner = page.shrink(m);
+                p.rect_stroke(inner, 0.0, Stroke::new(0.5, Color32::from_rgb(0xC5, 0xCC, 0xD6)), egui::StrokeKind::Inside);
+                if !model.header_text.is_empty() {
+                    p.text(egui::Pos2::new(inner.center().x, page.top() + 8.0), egui::Align2::CENTER_CENTER, &model.header_text, egui::FontId::proportional(9.0), Color32::DARK_GRAY);
+                }
+                if !model.footer_text.is_empty() {
+                    p.text(egui::Pos2::new(inner.center().x, page.bottom() - 8.0), egui::Align2::CENTER_CENTER, &model.footer_text, egui::FontId::proportional(9.0), Color32::DARK_GRAY);
+                }
+                let cols = 4u32;
+                let rows = 5u32;
+                let cw = inner.width() / cols as f32;
+                let ch = 18.0;
+                for r in 1..=rows {
+                    for c in 1..=cols {
+                        let cr = Rect::from_min_size(
+                            egui::Pos2::new(inner.left() + (c - 1) as f32 * cw, inner.top() + (r - 1) as f32 * ch),
+                            Vec2::new(cw, ch),
+                        );
+                        if *print_grid {
+                            p.rect_stroke(cr, 0.0, Stroke::new(0.5, Color32::from_rgb(0xD0, 0xD7, 0xE2)), egui::StrokeKind::Inside);
+                        }
+                        let txt = model.display_of(r, c);
+                        if !txt.is_empty() {
+                            p.text(cr.left_center() + Vec2::new(3.0, 0.0), egui::Align2::LEFT_CENTER, txt, egui::FontId::proportional(8.5), tokens.text_grid);
+                        }
+                    }
+                }
+            });
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Close").clicked() {
+                    state.open = false;
+                }
+            });
+        });
+    if !open {
+        state.open = false;
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CommentDialogState {
+    pub open: bool,
+    pub text: String,
+}
+
+pub fn show_comment_dialog(
+    ctx: &Context,
+    _tokens: &Tokens,
+    state: &mut CommentDialogState,
+    model: &mut DesktopModel,
+    rc: (u32, u32),
+    cell_label: &str,
+) {
+    if !state.open {
+        return;
+    }
+    let mut open = state.open;
+    Window::new(format!("Comment / Note — {cell_label}"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(360.0, 200.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.add(
+                egui::TextEdit::multiline(&mut state.text)
+                    .desired_width(336.0)
+                    .desired_rows(5)
+                    .hint_text("Write a note for this cell..."),
+            );
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Save Note").clicked() {
+                    if state.text.trim().is_empty() {
+                        model.comments.remove(&rc);
+                    } else {
+                        model.comments.insert(rc, state.text.trim().to_owned());
+                    }
+                    model.status_msg = format!("Updated note on {cell_label}");
+                    state.open = false;
+                }
+                if ui.button("Delete").clicked() {
+                    model.comments.remove(&rc);
+                    model.status_msg = format!("Deleted note on {cell_label}");
+                    state.open = false;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Cancel").clicked() {
+                        state.open = false;
+                    }
+                });
+            });
+        });
+    if !open {
+        state.open = false;
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct HelpDialogState {
+    pub open: bool,
+    pub mode: u8, // 0=Shortcuts, 1=Parity, 2=About
+}
+
+pub fn show_help_dialog(ctx: &Context, tokens: &Tokens, state: &mut HelpDialogState) {
+    if !state.open {
+        return;
+    }
+    let mut open = state.open;
+    let title = match state.mode {
+        1 => "ClearGrid Parity Summary",
+        2 => "About ClearGrid",
+        _ => "Keyboard Shortcuts",
+    };
+    Window::new(title)
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(420.0, 290.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            match state.mode {
+                1 => {
+                    ui.label(egui::RichText::new("ECMA-376 / Spreadsheet Parity").strong());
+                    ui.label("Built-in functions indexed: 505");
+                    ui.label("Live EXCEL.EXE v16.0 sweep: 490 / 497 (98.6%)");
+                    ui.label("Error set: #NULL! #DIV/0! #VALUE! #REF! #NAME? #NUM! #N/A #SPILL! #CALC!");
+                    ui.label("Grid: 1,048,576 x 16,384 virtualized");
+                }
+                2 => {
+                    ui.label(egui::RichText::new("ClearGrid v1.1").size(16.0).strong());
+                    ui.label("Native Rust clean-room spreadsheet engine.");
+                    ui.label("Zero Electron, zero Chromium, #![forbid(unsafe_code)].");
+                    ui.label(egui::RichText::new("Budgets: binary < 25 MB | desktop RAM < 100 MB | core/CLI < 40 MB").color(tokens.text_secondary));
+                }
+                _ => {
+                    for (k, d) in [
+                        ("F2 / Double-click", "Inline edit active cell"),
+                        ("Ctrl+K", "Command Search palette"),
+                        ("Ctrl+1", "Format Cells dialog"),
+                        ("Ctrl+F / Ctrl+H", "Find / Replace"),
+                        ("Ctrl+D", "X-Ray Formula Debugger"),
+                        ("Ctrl+B", "Agent Sandbox PR-diff"),
+                        ("F9", "Recalculate workbook"),
+                        ("Ctrl+Z / Ctrl+Y", "Undo / Redo"),
+                        ("Ctrl+O / Ctrl+S", "Open / Save .xlsx or .cgrid"),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(k).monospace().strong().size(11.0));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(egui::RichText::new(d).size(11.0).color(tokens.text_secondary));
+                            });
+                        });
+                    }
+                }
+            }
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Close").clicked() {
+                    state.open = false;
+                }
             });
         });
     if !open {

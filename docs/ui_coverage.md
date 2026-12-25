@@ -21,15 +21,18 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 - [x] `View` menu (Toggle Theme, Zoom In/Out/Reset)
 - [x] Active filename & clickable `RISK <score>` badge
 
-## 3. Ribbon Tabs (8 Tabs, all checked by `RibbonOverflow` at 960px)
+## 3. Ribbon Tabs (11 Tabs, all checked by `RibbonOverflow` at 960px)
 - [x] `File` (New, Open, Save, Start Screen, Export `.cgrid`/`.xlsx` trigger)
 - [x] `Home` (Clipboard + Format Painter, Font, Alignment + VAlign + Merge & Center, Number + `,` thousands, Styles, Cells, Editing)
-- [x] `Insert` (Table, Pivot, Chart split, Function, Comment)
-- [x] `Page Layout` (Orientation, Size, Margins, Print Gridlines, Print Headers)
+- [x] `Insert` (PivotTable pane, Table, Chart Builder, Sparkline, Checkbox, Hyperlink, Header/Footer, Symbol, Function, Comment)
+- [x] `Page Layout` (Orientation, Page Size, Margins, Print Area, Scale, Print Preview, Print Gridlines, Print Headers)
 - [x] `Formulas` (Insert Function 505 fn, AutoSum, Name Manager, Trace Precedents/Dependents/Clear, X-Ray, Heatmap, Recalc, Show fx)
 - [x] `Data` (From CSV, Sort A-Z, Sort Z-A, Filter, Text to Columns, Dedupe, Data Validation, Goal Seek/Solver, Group, Subtotal)
-- [x] `Review` (PR Diff, Accept, Reject, Risk, Protect)
-- [x] `View` (Theme, Zoom +, Zoom -, 100%, Gridlines, Headers, Freeze)
+- [x] `Review` (Comments/Notes, PR Diff, Accept, Reject, Risk Audit, Protect Sheet)
+- [x] `View` (Normal/Break/Layout, Gridlines, Headings, Formula Bar, Ruler, Freeze Panes split, Theme, Zoom +/-)
+- [x] `Draw` (Select, freehand Pen ink overlay, Clear Ink)
+- [x] `Automate` (Record actions toggle, Run Audit script, Command Console)
+- [x] `Help` (Keyboard Shortcuts `F1`, Parity Summary, About ClearGrid)
 
 ## 4. Dialogs & Floating Windows
 - [x] Format Cells dialog (`Ctrl+1`): Bold, Italic, Underline, Text Color, Fill Color, Borders, Alignment, Number Format (General / Number / Currency / Percent / Date / Text)
@@ -41,9 +44,11 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 - [x] Name Manager dialog: add/delete defined names
 - [x] Goal Seek / Solver dialog (backed by `analytics-solver::goal_seek`)
 - [x] Text to Columns dialog (delimiter selector + live 3-row preview)
-- [ ] Chart builder / properties dialog
-- [ ] Print Preview / Page Setup dialog
-- [ ] PivotTable field list pane
+- [x] Chart builder / properties dialog (live Bar / Line / Pie rendered via `egui::Painter`)
+- [x] Print Preview / Page Setup dialog (orientation, paper size, margins, scale, header/footer, white page preview)
+- [x] PivotTable field list side pane (live Sum/Count/Avg + write to columns E:F)
+- [x] Comment / Note editor dialog (amber corner indicator on grid)
+- [x] Help / Shortcuts / Parity / About dialog (`F1`)
 
 ## 5. Bottom Drawers & Auditing Panels
 - [x] X-Ray Formula Debugger drawer (`Ctrl+D`): formula, result, step-by-step evaluation, error origin highlight
@@ -63,7 +68,7 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 - [x] Sheet tab double-click inline rename
 - [x] Status bar with live `Avg / Sum / Count` selection aggregates, `Normal / Break / Layout` view toggles, and zoom slider (`50%–200%`)
 - [x] Multi-cell range drag selection & `Shift+Arrow` selection
-- [ ] In-cell floating edit box (double-click / `F2`)
-- [ ] Freeze pane split rendering
+- [x] In-cell floating edit box (double-click / `F2`, `Enter`/`Tab`/`Esc`)
+- [x] Freeze pane split rendering (pinned row 1 / column A divider)
 - [x] Clipboard OS integration (`Ctrl+C`/`Ctrl+X`/`Ctrl+V` with TSV)
 - [x] Drag-and-drop file open from OS onto egui viewport

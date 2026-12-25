@@ -248,14 +248,14 @@ pub fn ribbon_group<R>(
 ) -> R {
     let mut out = None;
     ui.vertical(|ui| {
-        ui.set_min_height(94.0);
+        ui.set_min_height(96.0);
         ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
         let body = ui.horizontal(|ui| {
             ui.set_min_height(74.0);
             out = Some(add_contents(ui));
         });
         let w = body.response.rect.width().max(40.0);
-        let (lbl_r, _) = ui.allocate_exact_size(Vec2::new(w, 13.0), Sense::hover());
+        let (lbl_r, _) = ui.allocate_exact_size(Vec2::new(w, 16.0), Sense::hover());
         ui.painter().text(
             lbl_r.center(),
             Align2::CENTER_CENTER,
@@ -264,7 +264,7 @@ pub fn ribbon_group<R>(
             tokens.text_secondary,
         );
     });
-    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(9.0, 88.0), Sense::hover());
+    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(9.0, 90.0), Sense::hover());
     ui.painter().line_segment(
         [
             egui::Pos2::new(sep_r.center().x, sep_r.top() + 4.0),
@@ -360,10 +360,16 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::big("home.clear", "Clear", Icon::Clear),
     ];
     const INSERT: &[RibbonItemSpec] = &[
-        RibbonItemSpec::big("insert.table", "Table", Icon::Table),
         RibbonItemSpec::big("insert.pivot", "Pivot", Icon::Pivot),
+        RibbonItemSpec::big("insert.table", "Table", Icon::Table),
         RibbonItemSpec::sep(),
         RibbonItemSpec::split("insert.chart", "Chart", Icon::Chart),
+        RibbonItemSpec::big("insert.sparkline", "Sparkline", Icon::Heatmap),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::small("insert.checkbox", "Checkbox", Icon::Accept, 84.0),
+        RibbonItemSpec::small("insert.link", "Link", Icon::Open, 68.0),
+        RibbonItemSpec::small("insert.header_footer", "Hdr/Ftr", Icon::Margins, 78.0),
+        RibbonItemSpec::small("insert.symbol", "Symbol", Icon::Sum, 74.0),
         RibbonItemSpec::sep(),
         RibbonItemSpec::big("insert.function", "Function", Icon::Function),
         RibbonItemSpec::big("insert.comment", "Comment", Icon::Comment),
@@ -372,6 +378,10 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::big("page.orientation", "Orient", Icon::Orientation),
         RibbonItemSpec::big("page.size", "Size", Icon::PageSize),
         RibbonItemSpec::big("page.margins", "Margins", Icon::Margins),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::small("page.print_area", "Print Area", Icon::Borders, 86.0),
+        RibbonItemSpec::small("page.scale", "Scale", Icon::ZoomIn, 68.0),
+        RibbonItemSpec::big("page.setup", "Preview", Icon::PageSize),
         RibbonItemSpec::sep(),
         RibbonItemSpec::toggle("page.print_grid", "Grid", Icon::Gridlines, 64.0),
         RibbonItemSpec::toggle("page.print_headers", "Headers", Icon::Headers, 82.0),
@@ -409,6 +419,8 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::small("data.subtotal", "Subtotal", Icon::Sum, 74.0),
     ];
     const REVIEW: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("insert.comment", "Comment", Icon::Comment),
+        RibbonItemSpec::sep(),
         RibbonItemSpec::big("review.pr_diff", "PR Diff", Icon::PrDiff),
         RibbonItemSpec::small("review.accept", "Accept", Icon::Accept, 76.0),
         RibbonItemSpec::small("review.reject", "Reject", Icon::Reject, 74.0),
@@ -417,15 +429,34 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::toggle("review.protect", "Protect", Icon::Shield, 78.0),
     ];
     const VIEW: &[RibbonItemSpec] = &[
+        RibbonItemSpec::small("view.mode_normal", "Normal", Icon::Table, 74.0),
+        RibbonItemSpec::small("view.mode_break", "Break", Icon::PageSize, 70.0),
+        RibbonItemSpec::small("view.mode_layout", "Layout", Icon::Margins, 72.0),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::toggle("view.gridlines", "Grid", Icon::Gridlines, 62.0),
+        RibbonItemSpec::toggle("view.headers", "Heads", Icon::Headers, 68.0),
+        RibbonItemSpec::toggle("view.formula_bar", "fx Bar", Icon::Function, 68.0),
+        RibbonItemSpec::toggle("view.ruler", "Ruler", Icon::AlignTop, 64.0),
+        RibbonItemSpec::sep(),
+        RibbonItemSpec::toggle("view.freeze", "Freeze", Icon::Freeze, 70.0),
         RibbonItemSpec::big("view.theme_toggle", "Theme", Icon::SunMoon),
-        RibbonItemSpec::sep(),
-        RibbonItemSpec::small("view.zoom_in", "Zoom +", Icon::ZoomIn, 78.0),
-        RibbonItemSpec::small("view.zoom_out", "Zoom -", Icon::ZoomOut, 78.0),
-        RibbonItemSpec::small("view.zoom_reset", "100%", Icon::ZoomIn, 66.0),
-        RibbonItemSpec::sep(),
-        RibbonItemSpec::toggle("view.gridlines", "Grid", Icon::Gridlines, 64.0),
-        RibbonItemSpec::toggle("view.headers", "Headers", Icon::Headers, 82.0),
-        RibbonItemSpec::toggle("view.freeze", "Freeze", Icon::Freeze, 76.0),
+        RibbonItemSpec::small("view.zoom_in", "Zoom +", Icon::ZoomIn, 72.0),
+        RibbonItemSpec::small("view.zoom_out", "Zoom -", Icon::ZoomOut, 72.0),
+    ];
+    const DRAW: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("draw.select", "Select", Icon::AlignLeft),
+        RibbonItemSpec::big("draw.pen", "Pen", Icon::Painter),
+        RibbonItemSpec::big("draw.eraser", "Clear Ink", Icon::Clear),
+    ];
+    const AUTOMATE: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("automate.record", "Record", Icon::Recalc),
+        RibbonItemSpec::big("automate.run_script", "Run Audit", Icon::Shield),
+        RibbonItemSpec::big("automate.open_console", "Commands", Icon::Search),
+    ];
+    const HELP: &[RibbonItemSpec] = &[
+        RibbonItemSpec::big("help.shortcuts", "Shortcuts", Icon::Comment),
+        RibbonItemSpec::big("help.parity", "Parity", Icon::Table),
+        RibbonItemSpec::big("help.about", "About", Icon::Shield),
     ];
     vec![
         ("File", FILE),
@@ -436,6 +467,9 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         ("Data", DATA),
         ("Review", REVIEW),
         ("View", VIEW),
+        ("Draw", DRAW),
+        ("Automate", AUTOMATE),
+        ("Help", HELP),
     ]
 }
 

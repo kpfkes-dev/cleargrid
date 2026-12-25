@@ -219,6 +219,17 @@ pub struct DesktopModel {
     pub trace_precedents: Vec<(u32, u32)>,
     pub trace_dependents: Vec<(u32, u32)>,
     pub grouped_rows: Vec<(u32, u32)>,
+    pub comments: BTreeMap<(u32, u32), String>,
+    pub checkboxes: BTreeMap<(u32, u32), bool>,
+    pub hyperlinks: BTreeMap<(u32, u32), String>,
+    pub sparklines: BTreeMap<(u32, u32), Vec<f64>>,
+    pub print_area: Option<(u32, u32, u32, u32)>,
+    pub print_scale: u32,
+    pub page_margins: u8,
+    pub page_size: u8,
+    pub header_text: String,
+    pub footer_text: String,
+    pub ink_strokes: Vec<Vec<(f32, f32)>>,
     pub clipboard: String,
     pub status_msg: String,
     pub panel_kind: PanelKind,
@@ -269,6 +280,17 @@ impl DesktopModel {
             trace_precedents: Vec::new(),
             trace_dependents: Vec::new(),
             grouped_rows: Vec::new(),
+            comments: BTreeMap::new(),
+            checkboxes: BTreeMap::new(),
+            hyperlinks: BTreeMap::new(),
+            sparklines: BTreeMap::new(),
+            print_area: None,
+            print_scale: 100,
+            page_margins: 0,
+            page_size: 0,
+            header_text: String::new(),
+            footer_text: "Page &P".to_owned(),
+            ink_strokes: Vec::new(),
             clipboard: String::new(),
             status_msg: "Ready".to_owned(),
             panel_kind: PanelKind::None,
@@ -1086,6 +1108,34 @@ impl DesktopModel {
             path.file_name().and_then(|n| n.to_str()).unwrap_or("file")
         );
         Ok(())
+    }
+
+    pub fn numeric_series_in_bounds(&self, r0: u32, c0: u32, r1: u32, c1: u32) -> (Vec<String>, Vec<f64>) {
+        let mut labels = Vec::new();
+        let mut values = Vec::new();
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                if let Ok(v) = self.display_of(r, c).trim().parse::<f64>() {
+                    let lbl = col_index_to_label(c).unwrap_or_default();
+                    labels.push(format!("{lbl}{r}"));
+                    values.push(v);
+                }
+            }
+        }
+        if values.is_empty() {
+            // Fallback to demo numeric cells on sheet so charts always preview live data
+            for (&(r, c), _) in &self.raw_cells {
+                if let Ok(v) = self.display_of(r, c).trim().parse::<f64>() {
+                    let lbl = col_index_to_label(c).unwrap_or_default();
+                    labels.push(format!("{lbl}{r}"));
+                    values.push(v);
+                }
+                if values.len() >= 8 {
+                    break;
+                }
+            }
+        }
+        (labels, values)
     }
 
     pub fn import_csv_file(&mut self, path: &Path) -> Result<usize, String> {

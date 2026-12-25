@@ -24,11 +24,14 @@ use crate::app_model::{
 };
 use crate::control::{ControlRequest, ControlServer};
 use crate::dialogs::{
-    show_command_palette, show_cond_fmt_dialog, show_find_dialog, show_format_dialog,
-    show_goal_seek_dialog, show_insert_fn_dialog, show_name_manager_dialog, show_settings_dialog,
-    show_text_to_cols_dialog, show_validation_dialog, CommandPaletteState, CondFmtDialogState,
-    FindDialogState, FormatDialogState, GoalSeekDialogState, InsertFnDialogState, NameManagerState,
-    SettingsDialogState, TextToColsDialogState, ValidationDialogState,
+    show_chart_builder_dialog, show_command_palette, show_comment_dialog, show_cond_fmt_dialog,
+    show_find_dialog, show_format_dialog, show_goal_seek_dialog, show_help_dialog,
+    show_insert_fn_dialog, show_name_manager_dialog, show_pivot_pane, show_print_preview_dialog,
+    show_settings_dialog, show_text_to_cols_dialog, show_validation_dialog,
+    ChartBuilderDialogState, CommandPaletteState, CommentDialogState, CondFmtDialogState,
+    FindDialogState, FormatDialogState, GoalSeekDialogState, HelpDialogState, InsertFnDialogState,
+    NameManagerState, PivotPaneState, PrintPreviewDialogState, SettingsDialogState,
+    TextToColsDialogState, ValidationDialogState,
 };
 use crate::icons::{self, Icon};
 use crate::snapshot::save_color_image_png;
@@ -96,6 +99,8 @@ pub struct ClearGridApp {
     zoom: f32,
     show_gridlines: bool,
     show_headers: bool,
+    show_formula_bar: bool,
+    show_ruler: bool,
     show_formulas: bool,
     freeze_panes: bool,
     print_grid: bool,
@@ -105,10 +110,15 @@ pub struct ClearGridApp {
     protected: bool,
     autosave: bool,
     view_mode: u8,
+    draw_mode: u8, // 0=Select, 1=Pen
+    recording_macro: bool,
     format_painter_style: Option<CellStyle>,
     selection: Selection,
     formula_text: String,
     formula_editing: bool,
+    inline_editing: bool,
+    inline_buf: String,
+    inline_focus_req: bool,
     // Dialogs & overlays
     format_dialog: FormatDialogState,
     find_dialog: FindDialogState,
@@ -120,6 +130,11 @@ pub struct ClearGridApp {
     name_mgr_dialog: NameManagerState,
     goal_seek_dialog: GoalSeekDialogState,
     text_cols_dialog: TextToColsDialogState,
+    chart_dialog: ChartBuilderDialogState,
+    pivot_pane: PivotPaneState,
+    print_dialog: PrintPreviewDialogState,
+    comment_dialog: CommentDialogState,
+    help_dialog: HelpDialogState,
     start_tab: usize,
     start_search: String,
     context_menu_pos: Option<Pos2>,
@@ -185,7 +200,7 @@ impl ClearGridApp {
             theme_mode: opts.initial_theme,
             tokens,
             model,
-            active_ribbon_tab: opts.initial_tab.min(7),
+            active_ribbon_tab: opts.initial_tab.min(10),
             rows: AxisLayout::new(MAX_ROWS, DEFAULT_ROW_H),
             cols: AxisLayout::new(MAX_COLS, DEFAULT_COL_W),
             scroll_x: 0.0,
@@ -193,6 +208,8 @@ impl ClearGridApp {
             zoom: 1.0,
             show_gridlines: true,
             show_headers: true,
+            show_formula_bar: true,
+            show_ruler: false,
             show_formulas: false,
             freeze_panes: false,
             print_grid: false,
@@ -202,10 +219,15 @@ impl ClearGridApp {
             protected: false,
             autosave: false,
             view_mode: 0,
+            draw_mode: 0,
+            recording_macro: false,
             format_painter_style: None,
             selection: Selection::range(1, 1, 1, 1),
             formula_text,
             formula_editing: false,
+            inline_editing: false,
+            inline_buf: String::new(),
+            inline_focus_req: false,
             format_dialog: FormatDialogState::default(),
             find_dialog: FindDialogState::default(),
             cond_dialog: CondFmtDialogState::default(),
@@ -216,6 +238,11 @@ impl ClearGridApp {
             name_mgr_dialog: NameManagerState::default(),
             goal_seek_dialog: GoalSeekDialogState::default(),
             text_cols_dialog: TextToColsDialogState::default(),
+            chart_dialog: ChartBuilderDialogState::default(),
+            pivot_pane: PivotPaneState::default(),
+            print_dialog: PrintPreviewDialogState::default(),
+            comment_dialog: CommentDialogState::default(),
+            help_dialog: HelpDialogState::default(),
             start_tab: 0,
             start_search: String::new(),
             context_menu_pos: None,
@@ -276,6 +303,25 @@ impl ClearGridApp {
                 "names" => app.name_mgr_dialog.open = true,
                 "goalseek" => app.goal_seek_dialog.open = true,
                 "textcols" => app.text_cols_dialog.open = true,
+                "chart" => {
+                    app.selection = Selection::range(2, 2, 4, 2);
+                    app.chart_dialog.open = true;
+                }
+                "pivot" => app.pivot_pane.open = true,
+                "print" => app.print_dialog.open = true,
+                "freeze" => {
+                    app.freeze_panes = true;
+                    app.scroll_y = 48.0;
+                    app.scroll_x = 104.0;
+                }
+                "comment" => {
+                    app.comment_dialog.text = "Verify Q4 total".to_owned();
+                    app.comment_dialog.open = true;
+                }
+                "help" => {
+                    app.help_dialog.mode = 0;
+                    app.help_dialog.open = true;
+                }
                 _ => {}
             }
         }
@@ -365,7 +411,10 @@ impl ClearGridApp {
             ctrl_f,
             ctrl_h,
             ctrl_k,
+            ctrl_p,
             ctrl_1,
+            f1,
+            f2,
             esc,
             f9,
             zoom_in,
@@ -383,7 +432,10 @@ impl ClearGridApp {
                 i.modifiers.command && i.key_pressed(Key::F),
                 i.modifiers.command && i.key_pressed(Key::H),
                 i.modifiers.command && i.key_pressed(Key::K),
+                i.modifiers.command && i.key_pressed(Key::P),
                 i.modifiers.command && i.key_pressed(Key::Num1),
+                i.key_pressed(Key::F1),
+                i.key_pressed(Key::F2),
                 i.key_pressed(Key::Escape),
                 i.key_pressed(Key::F9),
                 i.modifiers.command && i.key_pressed(Key::Equals),
@@ -411,8 +463,23 @@ impl ClearGridApp {
             let _ = self.run_command(ctx, "home.replace", "");
         } else if ctrl_k {
             let _ = self.run_command(ctx, "file.search", "");
+        } else if ctrl_p {
+            let _ = self.run_command(ctx, "page.setup", "");
         } else if ctrl_1 {
             let _ = self.run_command(ctx, "home.format_cells", "");
+        } else if f1 {
+            let _ = self.run_command(ctx, "help.shortcuts", "");
+        } else if f2 && self.screen == Screen::Grid && !self.inline_editing {
+            if self.protected {
+                self.model.status_msg = "Sheet is protected — unprotect in Review".to_owned();
+            } else {
+                self.inline_buf = self
+                    .model
+                    .raw_of(self.selection.active_row, self.selection.active_col)
+                    .to_owned();
+                self.inline_editing = true;
+                self.inline_focus_req = true;
+            }
         } else if f9 {
             let _ = self.run_command(ctx, "formulas.recalc", "");
         } else if zoom_in {
@@ -433,6 +500,11 @@ impl ClearGridApp {
             self.name_mgr_dialog.open = false;
             self.goal_seek_dialog.open = false;
             self.text_cols_dialog.open = false;
+            self.chart_dialog.open = false;
+            self.print_dialog.open = false;
+            self.comment_dialog.open = false;
+            self.help_dialog.open = false;
+            self.inline_editing = false;
             self.format_painter_style = None;
             self.context_menu_pos = None;
             self.renaming_sheet = None;
@@ -1198,16 +1270,16 @@ impl ClearGridApp {
             .unwrap_or(&[]);
 
         TopBottomPanel::top("ribbon_body")
-            .exact_height(104.0)
+            .exact_height(108.0)
             .frame(
                 Frame::new()
                     .fill(t.bg_ribbon)
-                    .inner_margin(Margin::symmetric(8, 5)),
+                    .inner_margin(Margin::symmetric(8, 6)),
             )
             .show(ctx, |ui| {
                 let body_r = ui.max_rect();
                 ui.painter().line_segment(
-                    [Pos2::new(body_r.left() - 8.0, body_r.bottom() + 5.0), Pos2::new(body_r.right() + 8.0, body_r.bottom() + 5.0)],
+                    [Pos2::new(body_r.left() - 8.0, body_r.bottom() + 6.0), Pos2::new(body_r.right() + 8.0, body_r.bottom() + 6.0)],
                     Stroke::new(1.0, t.border),
                 );
                 if self.active_ribbon_tab == 1 {
@@ -1225,12 +1297,14 @@ impl ClearGridApp {
                         ],
                         2 => vec![
                             ("Tables", &active_items[0..2]),
-                            ("Charts", &active_items[3..4]),
-                            ("Elements", &active_items[5..]),
+                            ("Charts", &active_items[3..5]),
+                            ("Elements", &active_items[6..10]),
+                            ("Text", &active_items[11..]),
                         ],
                         3 => vec![
                             ("Page Setup", &active_items[0..3]),
-                            ("Sheet Options", &active_items[4..]),
+                            ("Print", &active_items[4..7]),
+                            ("Sheet Options", &active_items[8..]),
                         ],
                         4 => vec![
                             ("Function Library", &active_items[0..2]),
@@ -1246,14 +1320,18 @@ impl ClearGridApp {
                             ("Outline", &active_items[12..]),
                         ],
                         6 => vec![
-                            ("Agent Sandbox", &active_items[0..3]),
-                            ("Protection", &active_items[4..]),
+                            ("Comments", &active_items[0..1]),
+                            ("Agent Sandbox", &active_items[2..5]),
+                            ("Protection", &active_items[6..]),
                         ],
                         7 => vec![
-                            ("Appearance", &active_items[0..1]),
-                            ("Zoom", &active_items[2..5]),
-                            ("Window", &active_items[6..]),
+                            ("Workbook Views", &active_items[0..3]),
+                            ("Show", &active_items[4..8]),
+                            ("Window & Zoom", &active_items[9..]),
                         ],
+                        8 => vec![("Drawing Tools", active_items)],
+                        9 => vec![("Automation", active_items)],
+                        10 => vec![("Help & Info", active_items)],
                         _ => vec![("Actions", active_items)],
                     };
                     for (group_name, group_items) in groups {
@@ -1302,7 +1380,11 @@ impl ClearGridApp {
                                     "review.risk" => self.model.panel_kind == PanelKind::Risk,
                                     "view.gridlines" => self.show_gridlines,
                                     "view.headers" => self.show_headers,
+                                    "view.formula_bar" => self.show_formula_bar,
+                                    "view.ruler" => self.show_ruler,
                                     "view.freeze" => self.freeze_panes,
+                                    "draw.pen" => self.draw_mode == 1,
+                                    "automate.record" => self.recording_macro,
                                     "formulas.xray" => self.model.panel_kind == PanelKind::XRay,
                                     "review.pr_diff" => self.model.panel_kind == PanelKind::PrDiff,
                                     _ => false,
@@ -1359,7 +1441,8 @@ impl ClearGridApp {
                 }
             });
 
-        // 3. Formula Bar
+        // 3. Formula Bar (toggleable via View -> fx Bar)
+        if self.show_formula_bar {
         TopBottomPanel::top("formula_bar")
             .exact_height(32.0)
             .frame(
@@ -1425,6 +1508,25 @@ impl ClearGridApp {
                     }
                 });
             });
+        }
+
+        if self.show_ruler {
+            TopBottomPanel::top("layout_ruler")
+                .exact_height(18.0)
+                .frame(Frame::new().fill(t.bg_header).inner_margin(Margin::symmetric(54, 0)))
+                .show(ctx, |ui| {
+                    let r = ui.max_rect();
+                    ui.painter().line_segment([r.left_bottom(), r.right_bottom()], Stroke::new(1.0, t.border));
+                    let mut x = r.left();
+                    let mut cm = 0;
+                    while x < r.right() {
+                        ui.painter().line_segment([Pos2::new(x, r.bottom() - 6.0), Pos2::new(x, r.bottom())], Stroke::new(1.0, t.text_secondary));
+                        ui.painter().text(Pos2::new(x + 2.0, r.top() + 6.0), Align2::LEFT_CENTER, format!("{cm}"), FontId::proportional(9.0), t.text_secondary);
+                        x += 48.0;
+                        cm += 1;
+                    }
+                });
+        }
 
         // 7. Status Bar (bottom-most)
         let (r0, c0, r1, c1) = self.selection.bounds();
@@ -1653,6 +1755,19 @@ impl ClearGridApp {
         show_name_manager_dialog(ctx, &t, &mut self.name_mgr_dialog, &mut self.model);
         show_goal_seek_dialog(ctx, &t, &mut self.goal_seek_dialog, &mut self.model);
         show_text_to_cols_dialog(ctx, &t, &mut self.text_cols_dialog, &mut self.model, sel_bounds);
+        show_chart_builder_dialog(ctx, &t, &mut self.chart_dialog, &self.model, sel_bounds);
+        show_pivot_pane(ctx, &t, &mut self.pivot_pane, &mut self.model);
+        show_print_preview_dialog(
+            ctx,
+            &t,
+            &mut self.print_dialog,
+            &mut self.model,
+            &mut self.landscape,
+            &mut self.print_grid,
+            &mut self.print_headers,
+        );
+        show_comment_dialog(ctx, &t, &mut self.comment_dialog, &mut self.model, active_rc, &active_label);
+        show_help_dialog(ctx, &t, &mut self.help_dialog);
 
         // Right-click Compact Mini-Toolbar + Vertical Context Menu
         if let Some(pos) = self.context_menu_pos {
@@ -2281,6 +2396,50 @@ impl ClearGridApp {
                 } else if self.model.trace_dependents.contains(&(row, col)) {
                     painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0, Color32::from_rgb(0xC8, 0x8A, 0x1E)), egui::StrokeKind::Inside);
                 }
+                if self.model.comments.contains_key(&(row, col)) {
+                    let tri = vec![
+                        Pos2::new(cell_rect.right() - 7.0, cell_rect.top()),
+                        Pos2::new(cell_rect.right(), cell_rect.top()),
+                        Pos2::new(cell_rect.right(), cell_rect.top() + 7.0),
+                    ];
+                    painter.add(egui::Shape::convex_polygon(tri, Color32::from_rgb(0xC8, 0x8A, 0x1E), Stroke::NONE));
+                }
+                if let Some(&checked) = self.model.checkboxes.get(&(row, col)) {
+                    let box_r = Rect::from_center_size(cell_rect.center(), Vec2::splat((13.0 * z).clamp(9.0, 18.0)));
+                    painter.rect_filled(box_r, 2.0, if checked { t.accent } else { Color32::WHITE });
+                    painter.rect_stroke(box_r, 2.0, Stroke::new(1.2, if checked { t.accent } else { Color32::from_rgb(0x6C, 0x75, 0x82) }), egui::StrokeKind::Inside);
+                    if checked {
+                        painter.line(
+                            vec![
+                                Pos2::new(box_r.left() + 3.0, box_r.center().y),
+                                Pos2::new(box_r.center().x - 0.5, box_r.bottom() - 3.0),
+                                Pos2::new(box_r.right() - 2.5, box_r.top() + 3.0),
+                            ],
+                            Stroke::new(1.6, Color32::WHITE),
+                        );
+                    }
+                }
+                if let Some(series) = self.model.sparklines.get(&(row, col)) {
+                    if !series.is_empty() {
+                        let inner = cell_rect.shrink2(Vec2::new(5.0, 4.0));
+                        let max_v = series.iter().copied().map(f64::abs).fold(1.0_f64, f64::max);
+                        let bw = (inner.width() / series.len() as f32).max(2.0);
+                        for (si, &sv) in series.iter().enumerate() {
+                            let h = ((sv.abs() / max_v) as f32 * inner.height()).max(2.0);
+                            let br = Rect::from_min_max(
+                                Pos2::new(inner.left() + si as f32 * bw + 1.0, inner.bottom() - h),
+                                Pos2::new(inner.left() + (si + 1) as f32 * bw - 1.0, inner.bottom()),
+                            );
+                            painter.rect_filled(br, 1.0, t.accent);
+                        }
+                    }
+                }
+                if self.model.hyperlinks.contains_key(&(row, col)) {
+                    painter.line_segment(
+                        [Pos2::new(cell_rect.left() + 5.0, cell_rect.bottom() - 4.0), Pos2::new(cell_rect.right() - 5.0, cell_rect.bottom() - 4.0)],
+                        Stroke::new(1.0, Color32::from_rgb(0x2F, 0x7A, 0xB8)),
+                    );
+                }
             }
         }
 
@@ -2350,6 +2509,86 @@ impl ClearGridApp {
             painter.rect_filled(sel_rect, 0.0, t.accent_soft);
             painter.rect_stroke(sel_rect, 0.0, Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
             painter.rect_filled(fill_handle, 0.0, t.accent);
+        }
+
+        // Visual Print Area outline
+        if let Some((pr0, pc0, pr1, pc1)) = self.model.print_area {
+            let px = grid_origin.x + (self.cols.offset_of(pc0) as f32 - self.scroll_x) * z;
+            let py = grid_origin.y + (self.rows.offset_of(pr0) as f32 - self.scroll_y) * z;
+            let pw = (self.cols.offset_of(pc1) + u64::from(self.cols.size_of(pc1)) - self.cols.offset_of(pc0)) as f32 * z;
+            let ph = (self.rows.offset_of(pr1) + u64::from(self.rows.size_of(pr1)) - self.rows.offset_of(pr0)) as f32 * z;
+            painter.rect_stroke(
+                Rect::from_min_size(Pos2::new(px, py), Vec2::new(pw, ph)),
+                0.0,
+                Stroke::new(1.5, Color32::from_rgb(0x2F, 0x7A, 0xB8)),
+                egui::StrokeKind::Inside,
+            );
+        }
+
+        // Visual Freeze Panes divider (pins row 1 & col A conceptually with crisp split line)
+        if self.freeze_panes {
+            let fy = grid_origin.y + self.rows.size_of(1) as f32 * z;
+            let fx = grid_origin.x + self.cols.size_of(1) as f32 * z;
+            painter.line_segment([Pos2::new(rect.left(), fy), Pos2::new(rect.right(), fy)], Stroke::new(2.0, Color32::from_rgb(0x4A, 0x54, 0x62)));
+            painter.line_segment([Pos2::new(fx, rect.top()), Pos2::new(fx, rect.bottom())], Stroke::new(2.0, Color32::from_rgb(0x4A, 0x54, 0x62)));
+        }
+
+        // Ink overlay strokes (Draw tab)
+        for stroke_pts in &self.model.ink_strokes {
+            if stroke_pts.len() >= 2 {
+                let pts: Vec<Pos2> = stroke_pts.iter().map(|&(dx, dy)| Pos2::new(grid_origin.x + dx, grid_origin.y + dy)).collect();
+                painter.line(pts, Stroke::new(2.2, t.accent));
+            }
+        }
+
+        // Inline cell editor (F2 / double-click)
+        if self.inline_editing && sel_rect.right() > grid_origin.x && sel_rect.bottom() > grid_origin.y {
+            let edit_rect = Rect::from_min_size(sel_rect.min, Vec2::new(sel_rect.width().max(110.0), sel_rect.height().max(24.0)));
+            let mut commit_down = false;
+            let mut commit_right = false;
+            let mut cancel = false;
+            egui::Area::new(egui::Id::new("inline_cell_editor"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(edit_rect.min)
+                .show(ui.ctx(), |ui| {
+                    Frame::new()
+                        .fill(Color32::WHITE)
+                        .stroke(Stroke::new(2.0, t.accent))
+                        .inner_margin(Margin::symmetric(4, 2))
+                        .show(ui, |ui| {
+                            let te = egui::TextEdit::singleline(&mut self.inline_buf)
+                                .desired_width((edit_rect.width() - 10.0).max(96.0))
+                                .frame(false)
+                                .text_color(t.text_grid)
+                                .font(FontId::proportional((12.5 * z).clamp(10.0, 20.0)));
+                            let r = ui.add(te);
+                            if self.inline_focus_req {
+                                r.request_focus();
+                                self.inline_focus_req = false;
+                            }
+                            if ui.input(|i| i.key_pressed(Key::Enter)) {
+                                commit_down = true;
+                            } else if ui.input(|i| i.key_pressed(Key::Tab)) {
+                                commit_right = true;
+                            } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+                                cancel = true;
+                            }
+                        });
+                });
+            if cancel {
+                self.inline_editing = false;
+            } else if commit_down || commit_right {
+                self.model.set_cell_raw(self.selection.active_row, self.selection.active_col, &self.inline_buf);
+                self.inline_editing = false;
+                if commit_down {
+                    let nr = (self.selection.active_row + 1).min(MAX_ROWS);
+                    self.selection = Selection::range(nr, self.selection.active_col, nr, self.selection.active_col);
+                } else {
+                    let nc = (self.selection.active_col + 1).min(MAX_COLS);
+                    self.selection = Selection::range(self.selection.active_row, nc, self.selection.active_row, nc);
+                }
+                self.sync_formula_bar();
+            }
         }
 
         // Fill-handle & header resize drag handling
@@ -2480,14 +2719,48 @@ impl ClearGridApp {
             }
         }
 
-        // Click to select cell
-        if resp.clicked() {
+        // Click / double-click / draw-mode handling
+        if self.draw_mode == 1 && ptr_down {
+            if let Some(pos) = ptr_pos {
+                if pos.x > grid_origin.x && pos.y > grid_origin.y && rect.contains(pos) {
+                    let rel = (pos.x - grid_origin.x, pos.y - grid_origin.y);
+                    if ptr_pressed || self.model.ink_strokes.is_empty() {
+                        self.model.ink_strokes.push(vec![rel]);
+                    } else if let Some(last) = self.model.ink_strokes.last_mut() {
+                        last.push(rel);
+                    }
+                }
+            }
+        }
+        if resp.double_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                if pos.x > grid_origin.x && pos.y > grid_origin.y {
+                    let gx = (self.scroll_x + (pos.x - grid_origin.x) / z) as u64;
+                    let gy = (self.scroll_y + (pos.y - grid_origin.y) / z) as u64;
+                    if let (Some(row), Some(col)) = (self.rows.hit_test(gy), self.cols.hit_test(gx)) {
+                        self.selection = Selection::range(row, col, row, col);
+                        if self.protected {
+                            self.model.status_msg = "Sheet is protected — unprotect in Review".to_owned();
+                        } else {
+                            self.inline_buf = self.model.raw_of(row, col).to_owned();
+                            self.inline_editing = true;
+                            self.inline_focus_req = true;
+                        }
+                    }
+                }
+            }
+        }
+        if resp.clicked() && self.draw_mode == 0 {
             self.context_menu_pos = None;
             if let Some(pos) = resp.interact_pointer_pos() {
                 if pos.x > grid_origin.x && pos.y > grid_origin.y {
                     let gx = (self.scroll_x + (pos.x - grid_origin.x) / z) as u64;
                     let gy = (self.scroll_y + (pos.y - grid_origin.y) / z) as u64;
                     if let (Some(row), Some(col)) = (self.rows.hit_test(gy), self.cols.hit_test(gx)) {
+                        if let Some(cur) = self.model.checkboxes.get_mut(&(row, col)) {
+                            *cur = !*cur;
+                            self.model.status_msg = format!("Checkbox={}", *cur);
+                        }
                         if self.formula_editing {
                             self.commit_formula_bar();
                         }
@@ -2670,6 +2943,152 @@ impl CommandHandler for ClearGridApp {
             "formulas.trace_clear" => {
                 self.model.clear_traces();
                 DispatchResult::Ok(self.model.status_msg.clone())
+            }
+            "insert.chart" => {
+                self.chart_dialog.open = true;
+                DispatchResult::Ok("Chart Builder".to_owned())
+            }
+            "insert.pivot" => {
+                self.pivot_pane.open = !self.pivot_pane.open;
+                DispatchResult::Ok(if self.pivot_pane.open { "PivotTable pane opened".to_owned() } else { "PivotTable pane closed".to_owned() })
+            }
+            "insert.table" => {
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let (tr1, tc1) = if r0 == r1 && c0 == c1 { (r0 + 3, c0 + 2) } else { (r1, c1) };
+                for c in c0..=tc1 {
+                    let mut st = self.model.style_of(r0, c);
+                    st.bold = true;
+                    st.bg_rgb = Some([0x16, 0x7A, 0x52]);
+                    st.fg_rgb = Some([0xFF, 0xFF, 0xFF]);
+                    self.model.set_style(r0, c, st);
+                }
+                for r in (r0 + 1)..=tr1 {
+                    if (r - r0) % 2 == 0 {
+                        for c in c0..=tc1 {
+                            let mut st = self.model.style_of(r, c);
+                            st.bg_rgb = Some([0xF1, 0xF5, 0xF3]);
+                            self.model.set_style(r, c, st);
+                        }
+                    }
+                }
+                DispatchResult::Ok("Inserted formatted table".to_owned())
+            }
+            "insert.sparkline" => {
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let (_, vals) = self.model.numeric_series_in_bounds(r0, c0, r1, c1);
+                self.model.sparklines.insert((self.selection.active_row, self.selection.active_col), vals);
+                DispatchResult::Ok("Inserted inline sparkline".to_owned())
+            }
+            "insert.checkbox" => {
+                let rc = (self.selection.active_row, self.selection.active_col);
+                if self.model.checkboxes.remove(&rc).is_some() {
+                    DispatchResult::Ok("Removed checkbox".to_owned())
+                } else {
+                    self.model.checkboxes.insert(rc, false);
+                    DispatchResult::Ok("Inserted checkbox (click to toggle)".to_owned())
+                }
+            }
+            "insert.link" => {
+                let rc = (self.selection.active_row, self.selection.active_col);
+                self.model.hyperlinks.insert(rc, "https://cleargrid.local".to_owned());
+                let mut st = self.model.style_of(rc.0, rc.1);
+                st.fg_rgb = Some([0x2F, 0x7A, 0xB8]);
+                self.model.set_style(rc.0, rc.1, st);
+                DispatchResult::Ok("Attached hyperlink".to_owned())
+            }
+            "insert.header_footer" | "page.setup" => {
+                self.print_dialog.open = true;
+                DispatchResult::Ok("Print Preview / Page Setup".to_owned())
+            }
+            "insert.symbol" => {
+                let (r, c) = (self.selection.active_row, self.selection.active_col);
+                let cur = self.model.raw_of(r, c).to_owned();
+                let next = format!("{cur}±");
+                self.model.set_cell_raw(r, c, &next);
+                self.sync_formula_bar();
+                DispatchResult::Ok("Inserted symbol ±".to_owned())
+            }
+            "insert.comment" | "review.comment_add" => {
+                let rc = (self.selection.active_row, self.selection.active_col);
+                self.comment_dialog.text = self.model.comments.get(&rc).cloned().unwrap_or_default();
+                self.comment_dialog.open = true;
+                DispatchResult::Ok("Edit comment".to_owned())
+            }
+            "page.size" => {
+                self.model.page_size = (self.model.page_size + 1) % 2;
+                DispatchResult::Ok(if self.model.page_size == 0 { "Page Size: A4".to_owned() } else { "Page Size: Letter".to_owned() })
+            }
+            "page.margins" => {
+                self.model.page_margins = (self.model.page_margins + 1) % 3;
+                let lbl = match self.model.page_margins { 1 => "Narrow", 2 => "Wide", _ => "Normal" };
+                DispatchResult::Ok(format!("Margins: {lbl}"))
+            }
+            "page.print_area" => {
+                let b = self.selection.bounds();
+                if self.model.print_area == Some(b) {
+                    self.model.print_area = None;
+                    DispatchResult::Ok("Cleared Print Area".to_owned())
+                } else {
+                    self.model.print_area = Some(b);
+                    DispatchResult::Ok("Set Print Area".to_owned())
+                }
+            }
+            "page.scale" => {
+                self.model.print_scale = match self.model.print_scale {
+                    100 => 85,
+                    85 => 75,
+                    _ => 100,
+                };
+                DispatchResult::Ok(format!("Print Scale: {}%", self.model.print_scale))
+            }
+            "view.formula_bar" => {
+                self.show_formula_bar = !self.show_formula_bar;
+                DispatchResult::Ok(format!("FormulaBar={}", self.show_formula_bar))
+            }
+            "view.ruler" => {
+                self.show_ruler = !self.show_ruler;
+                DispatchResult::Ok(format!("Ruler={}", self.show_ruler))
+            }
+            "draw.select" => {
+                self.draw_mode = 0;
+                DispatchResult::Ok("Draw mode: Select".to_owned())
+            }
+            "draw.pen" => {
+                self.draw_mode = if self.draw_mode == 1 { 0 } else { 1 };
+                DispatchResult::Ok(if self.draw_mode == 1 { "Pen active — drag on sheet".to_owned() } else { "Pen off".to_owned() })
+            }
+            "draw.eraser" => {
+                self.model.ink_strokes.clear();
+                DispatchResult::Ok("Cleared ink annotations".to_owned())
+            }
+            "automate.record" => {
+                self.recording_macro = !self.recording_macro;
+                DispatchResult::Ok(if self.recording_macro { "Recording actions...".to_owned() } else { "Recording stopped".to_owned() })
+            }
+            "automate.run_script" => {
+                self.model.recalculate_volatile();
+                self.model.toggle_risk_panel();
+                DispatchResult::Ok("Ran audit script".to_owned())
+            }
+            "automate.open_console" => {
+                self.palette.open = true;
+                self.palette.query.clear();
+                DispatchResult::Ok("Opened command palette".to_owned())
+            }
+            "help.shortcuts" => {
+                self.help_dialog.mode = 0;
+                self.help_dialog.open = true;
+                DispatchResult::Ok("Keyboard Shortcuts".to_owned())
+            }
+            "help.parity" => {
+                self.help_dialog.mode = 1;
+                self.help_dialog.open = true;
+                DispatchResult::Ok("Parity Info".to_owned())
+            }
+            "help.about" => {
+                self.help_dialog.mode = 2;
+                self.help_dialog.open = true;
+                DispatchResult::Ok("About ClearGrid".to_owned())
             }
             "view.mode_normal" => {
                 self.view_mode = 0;
