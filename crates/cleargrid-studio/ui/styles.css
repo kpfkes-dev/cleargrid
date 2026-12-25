@@ -391,7 +391,8 @@ td.cell.b-top-bottom { border-top: 1px solid var(--text) !important; border-bott
 .chart-dot { width: 8px; height: 8px; border-radius: 2px; display: inline-block; margin-right: 4px; }
 .chart-resize { position: absolute; right: 2px; bottom: 2px; width: 12px; height: 12px; cursor: nwse-resize; color: var(--text-muted); font-size: 10px; display: flex; align-items: center; justify-content: center; }
 
-/* Draw SVG Overlay */
+/* Draw & Trace SVG Overlays */
+.trace-overlay { position: absolute; top: 0; left: 0; z-index: 17; pointer-events: none; overflow: visible; }
 .draw-overlay { position: absolute; inset: 0; z-index: 19; pointer-events: none; }
 .draw-overlay.active { pointer-events: auto; cursor: crosshair; }
 

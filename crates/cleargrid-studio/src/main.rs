@@ -77,6 +77,11 @@ fn replace_in_workbook(
     })
 }
 
+#[tauri::command]
+fn set_window_title(window: tauri::Window, title: String) -> Result<(), String> {
+    window.set_title(&title).map_err(|e| e.to_string())
+}
+
 fn main() {
     let state = AppHandleState(Mutex::new(StudioState::new_demo()));
     tauri::Builder::default()
@@ -89,6 +94,7 @@ fn main() {
             get_xray_report,
             find_in_workbook,
             replace_in_workbook,
+            set_window_title,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClearGrid Studio");
@@ -202,7 +208,7 @@ mod tests {
                 "file.export_cgrid" => json!({ "path": cgrid_path }),
                 "file.export_csv" => json!({ "path": csv_path }),
                 "file.export_tsv" => json!({ "path": tsv_path }),
-                "file.pin_recent" => json!({ "path": "Finance/FY2026/Q4/Q4_Budget_2026.xlsx" }),
+                "file.pin_recent" => json!({ "path": xlsx_path }),
                 "data.import_csv" => json!({ "path": csv_path }),
                 "insert.link" => json!({ "url": "https://cleargrid.dev", "text": "Docs" }),
                 "formulas.define_name" => json!({ "name": "TestRange", "refersTo": "Sales!$B$2:$B$5" }),

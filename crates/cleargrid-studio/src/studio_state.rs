@@ -361,48 +361,7 @@ impl StudioState {
                 attainment_pct: Some(101.8),
                 row_count: 5,
             },
-            recent_files: vec![
-                RecentFileDto {
-                    name: "Q4_Budget_2026.xlsx".to_owned(),
-                    path: "Finance/FY2026/Q4/Q4_Budget_2026.xlsx".to_owned(),
-                    folder: "Finance / FY2026 / Q4".to_owned(),
-                    ext: "xlsx".to_owned(),
-                    modified: "Just now".to_owned(),
-                    pinned: true,
-                },
-                RecentFileDto {
-                    name: "FY27_Headcount_Plan.cgrid".to_owned(),
-                    path: "People Ops/Planning/FY27_Headcount_Plan.cgrid".to_owned(),
-                    folder: "People Ops / Planning".to_owned(),
-                    ext: "cgrid".to_owned(),
-                    modified: "Yesterday, 4:15 PM".to_owned(),
-                    pinned: true,
-                },
-                RecentFileDto {
-                    name: "EMEA_Pipeline_SQL.xlsx".to_owned(),
-                    path: "RevOps/Dashboards/EMEA_Pipeline_SQL.xlsx".to_owned(),
-                    folder: "RevOps / Dashboards".to_owned(),
-                    ext: "xlsx".to_owned(),
-                    modified: "Dec 22, 2026".to_owned(),
-                    pinned: false,
-                },
-                RecentFileDto {
-                    name: "Board_Deck_KPIs.xlsx".to_owned(),
-                    path: "Executive/Q4/Board_Deck_KPIs.xlsx".to_owned(),
-                    folder: "Executive / Q4".to_owned(),
-                    ext: "xlsx".to_owned(),
-                    modified: "Dec 19, 2026".to_owned(),
-                    pinned: false,
-                },
-                RecentFileDto {
-                    name: "Vendor_Audit_Log.csv".to_owned(),
-                    path: "Downloads/Vendor_Audit_Log.csv".to_owned(),
-                    folder: "Downloads".to_owned(),
-                    ext: "csv".to_owned(),
-                    modified: "Dec 15, 2026".to_owned(),
-                    pinned: false,
-                },
-            ],
+            recent_files: Self::load_recent_files(),
             settings,
             trace_mode: "none".to_owned(),
             trace_precedents: Vec::new(),
@@ -416,7 +375,9 @@ impl StudioState {
 
         st.seed_demo_data();
         st.recalc_all();
+        st.sync_pivot_to_active_sheet();
         st.seed_demo_pr_branch();
+        st.load_persisted_settings();
         st
     }
 
@@ -929,40 +890,59 @@ impl StudioState {
     fn build_chart_dto(&self, spec: &ChartSpecInternal) -> ChartDto {
         let mut labels = Vec::new();
         let mut series = Vec::new();
-        if let Some((r0, c0, r1, c1)) = parse_range(&spec.range) {
+        let mut bounds = parse_range(&spec.range);
+        if let Some((r0, c0, r1, c1)) = bounds {
+            if r1 <= r0 || c1 <= c0 {
+                bounds = Some(self.detect_table_bounds());
+            }
+        } else {
+            bounds = Some(self.detect_table_bounds());
+        }
+        if let Some((r0, c0, r1, c1)) = bounds {
             let ex = self.active_extra();
             let cache = self.calc_cache.get(&self.active_sheet);
+            let mut valid_rows = Vec::new();
             for r in (r0 + 1)..=r1 {
                 let lbl = ex.raw_cells.get(&(r, c0)).cloned().unwrap_or_default();
-                if lbl.to_ascii_lowercase().contains("subtotal") || lbl.to_ascii_lowercase().contains("total") {
+                let low = lbl.to_ascii_lowercase();
+                if lbl.trim().is_empty() || low.contains("subtotal") || low.contains("total") {
                     continue;
                 }
-                labels.push(lbl);
+                let has_any_num = ((c0 + 1)..=c1).any(|c| matches!(cache.and_then(|m| m.get(&(r, c))), Some(CellValue::Number(n)) if n.is_finite()));
+                if has_any_num {
+                    valid_rows.push((r, lbl));
+                }
+            }
+            for (_, lbl) in &valid_rows {
+                labels.push(lbl.clone());
             }
             let palette = ["#0F7643", "#2563EB", "#D97706", "#7C3AED", "#DC2626"];
+            let mut si = 0usize;
             for c in (c0 + 1)..=c1 {
+                let has_col_num = valid_rows
+                    .iter()
+                    .any(|(r, _)| matches!(cache.and_then(|m| m.get(&(*r, c))), Some(CellValue::Number(n)) if n.is_finite()));
+                if !has_col_num {
+                    continue;
+                }
                 let name = ex
                     .raw_cells
                     .get(&(r0, c))
                     .cloned()
-                    .unwrap_or_else(|| format!("Series {}", c - c0));
-                let mut vals = Vec::new();
-                for r in (r0 + 1)..=r1 {
-                    let lbl = ex.raw_cells.get(&(r, c0)).cloned().unwrap_or_default();
-                    if lbl.to_ascii_lowercase().contains("subtotal") || lbl.to_ascii_lowercase().contains("total") {
-                        continue;
-                    }
-                    let v = match cache.and_then(|m| m.get(&(r, c))) {
+                    .unwrap_or_else(|| format!("Series {}", si + 1));
+                let vals: Vec<f64> = valid_rows
+                    .iter()
+                    .map(|(r, _)| match cache.and_then(|m| m.get(&(*r, c))) {
                         Some(CellValue::Number(n)) if n.is_finite() => *n,
                         _ => 0.0,
-                    };
-                    vals.push(v);
-                }
+                    })
+                    .collect();
                 series.push(ChartSeriesDto {
                     name,
-                    color: palette[((c - c0 - 1) as usize) % palette.len()].to_owned(),
+                    color: palette[si % palette.len()].to_owned(),
                     values: vals,
                 });
+                si += 1;
             }
         }
         ChartDto {
@@ -1150,7 +1130,7 @@ impl StudioState {
         heatmap.sort_by(|a, b| b.eval_us.cmp(&a.eval_us));
         heatmap.truncate(12);
 
-        let circular_ok = !display.contains("#REF!") && !display.contains("#CALC!");
+        let circular_ok = !self.detect_cycle_from(&sheet_name, (self.active_row, self.active_col));
         let _ = target_a1;
 
         XRayReportDto {
@@ -1654,6 +1634,7 @@ impl StudioState {
             }
             "file.toggle_autosave" => {
                 self.settings.autosave = !self.settings.autosave;
+                self.persist_settings();
                 msg = format!("AutoSave {}", if self.settings.autosave { "ON" } else { "OFF" });
             }
             "file.pin_recent" => {
@@ -2267,6 +2248,9 @@ impl StudioState {
             }
             "data.pivot_toggle" => {
                 self.pivot.open = !self.pivot.open;
+                if self.pivot.open {
+                    self.sync_pivot_to_active_sheet();
+                }
                 msg = format!("PivotTable Fields {}", if self.pivot.open { "opened" } else { "closed" });
             }
             "insert.chart_bar" | "insert.chart_line" | "insert.chart_pie" => {
@@ -2276,21 +2260,30 @@ impl StudioState {
                     _ => "bar",
                 };
                 let (r0, c0, r1, c1) = self.selection_bounds();
-                let range = if r0 == r1 && c0 == c1 { "A1:C7".to_owned() } else { range_a1(r0, c0, r1, c1) };
-                let title = payload.get("title").and_then(Value::as_str).unwrap_or("Chart").to_owned();
+                let (dr0, dc0, dr1, dc1) = if r0 == r1 && c0 == c1 {
+                    self.detect_table_bounds()
+                } else {
+                    (r0, c0, r1, c1)
+                };
+                let range = range_a1(dr0, dc0, dr1, dc1);
+                let title = payload
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| format!("{} — {}", self.active_sheet, match ctype { "line" => "Trend", "pie" => "Share", _ => "Comparison" }));
                 self.push_undo();
                 let id = self.next_id;
                 self.next_id += 1;
                 let offset = (self.active_extra().charts.len() as f32) * 24.0;
-                let sub = self.active_sheet.clone();
+                let sub = format!("{}!{}", self.active_sheet, range);
                 self.active_extra_mut().charts.push(ChartSpecInternal {
                     id,
                     title,
                     subtitle: sub,
                     chart_type: ctype.to_owned(),
                     range: range.clone(),
-                    x: 540.0 + offset,
-                    y: 20.0 + offset,
+                    x: 420.0 + offset,
+                    y: 18.0 + offset,
                     w: 480.0,
                     h: 242.0,
                 });
@@ -2927,6 +2920,7 @@ impl StudioState {
                     .unwrap_or_else(|| if self.settings.theme == "dark" { "light" } else { "dark" }.to_owned());
                 let _ = ThemeMode::parse(&next);
                 self.settings.theme = next.clone();
+                self.persist_settings();
                 msg = format!("Theme: {}", next);
             }
 
@@ -2966,6 +2960,7 @@ impl StudioState {
                 self.trace_precedents.clear();
                 self.trace_dependents.clear();
                 self.trace_mode = "none".to_owned();
+                self.sync_pivot_to_active_sheet();
                 msg = format!("Switched to {}", name);
             }
             "sheet.rename" => {
@@ -3070,6 +3065,7 @@ impl StudioState {
                 if let Some(arr) = payload.get("hiddenQatItems").and_then(Value::as_array) {
                     self.settings.hidden_qat_items = arr.iter().filter_map(Value::as_str).map(str::to_owned).collect();
                 }
+                self.persist_settings();
                 msg = "Options saved".to_owned();
             }
             "settings.language" => {
@@ -3078,12 +3074,68 @@ impl StudioState {
                     return Err(format!("Unsupported locale: {}", code));
                 }
                 self.settings.language = code.to_owned();
+                self.persist_settings();
                 msg = format!("Language set to {}", code);
             }
             "settings.reset" => {
                 let prev = self.settings.recorded_steps.clone();
-                self.settings = Self::new_demo().settings;
-                self.settings.recorded_steps = prev;
+                let fresh = Self {
+                    settings: SettingsDto {
+                        theme: "light".to_owned(),
+                        default_font: "Inter".to_owned(),
+                        default_font_size: 11,
+                        sheets_in_new: 1,
+                        show_mini_toolbar: true,
+                        calc_mode: "auto".to_owned(),
+                        iterative: false,
+                        max_iter: 100,
+                        max_change: 0.001,
+                        ref_style: "A1".to_owned(),
+                        precision_as_displayed: false,
+                        spell_check: true,
+                        autosave: true,
+                        autosave_interval: 60,
+                        language: "en".to_owned(),
+                        a11y_hints: true,
+                        allow_plugins: true,
+                        risk_badge_enabled: true,
+                        show_gridlines: true,
+                        show_headings: true,
+                        show_formula_bar: true,
+                        show_ruler: false,
+                        show_comments: false,
+                        show_formulas: false,
+                        view_mode: "normal".to_owned(),
+                        page_orientation: "landscape".to_owned(),
+                        page_size: "A4".to_owned(),
+                        page_margins: "normal".to_owned(),
+                        print_area: String::new(),
+                        page_scale: 100,
+                        header_text: String::new(),
+                        footer_text: "Page &P of &N".to_owned(),
+                        macro_recording: false,
+                        recorded_steps: prev,
+                        csv_delimiter: ",".to_owned(),
+                        csv_bom: true,
+                        auto_filter_tables: true,
+                        query_row_limit: 50_000,
+                        auto_correct: true,
+                        flag_duplicates: false,
+                        backup_on_save: true,
+                        default_save_format: "xlsx".to_owned(),
+                        high_contrast: false,
+                        reduced_motion: false,
+                        aria_announcements: true,
+                        protected_view: true,
+                        allow_vba: false,
+                        allow_udf: true,
+                        hidden_ribbon_tabs: Vec::new(),
+                        hidden_qat_items: Vec::new(),
+                    },
+                    ..Self::new_demo()
+                };
+                self.settings = fresh.settings;
+                self.persist_settings();
                 msg = "Options reset to defaults".to_owned();
             }
 
@@ -3285,7 +3337,15 @@ impl StudioState {
         self.pivot.row_count = groups.len();
         self.pivot.total_primary = totals.first().copied().unwrap_or(0.0);
         self.pivot.attainment_pct = if totals.len() >= 2 && totals[1].abs() > 1e-9 {
-            Some((totals[0] / totals[1]) * 100.0)
+            let n0 = self.pivot.value_fields.first().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+            let n1 = self.pivot.value_fields.get(1).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+            let is_plan_pair = (n0.contains("actual") && (n1.contains("plan") || n1.contains("budget") || n1.contains("target")))
+                || (n1.contains("actual") && (n0.contains("plan") || n0.contains("budget") || n0.contains("target")));
+            if is_plan_pair {
+                Some((totals[0] / totals[1]) * 100.0)
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -3385,6 +3445,8 @@ impl StudioState {
         self.file_path = None;
         self.dirty = false;
         self.pr_branch = None;
+        self.named_ranges.clear();
+        self.pivot.open = false;
         self.trace_precedents.clear();
         self.trace_dependents.clear();
         self.trace_mode = "none".to_owned();
@@ -3451,6 +3513,7 @@ impl StudioState {
                 self.calc_cache.insert("Sheet1".to_owned(), BTreeMap::new());
             }
         }
+        self.sync_pivot_to_active_sheet();
     }
 
     pub fn save_path(&mut self, path: &str) -> Result<(), String> {
@@ -3785,6 +3848,7 @@ impl StudioState {
             self.extras.insert("Sheet1".to_owned(), SheetExtra::default());
         }
         self.active_sheet = self.sheets_order[0].clone();
+        self.sync_pivot_to_active_sheet();
     }
 
     fn push_recent(&mut self, name: &str, path: &str) {
@@ -3803,5 +3867,216 @@ impl StudioState {
             },
         );
         self.recent_files.truncate(12);
+        self.persist_recent_files();
+    }
+
+    fn detect_cycle_from(&self, sheet: &str, start: (u32, u32)) -> bool {
+        let Some(ex) = self.extras.get(sheet) else {
+            return false;
+        };
+        let mut stack: Vec<((u32, u32), Vec<(u32, u32)>)> = vec![(start, vec![start])];
+        let mut visited: BTreeSet<(u32, u32)> = BTreeSet::new();
+        while let Some((cur, path)) = stack.pop() {
+            if let Some(raw) = ex.raw_cells.get(&cur) {
+                if raw.starts_with('=') {
+                    for dep in extract_cell_refs(raw) {
+                        if path.contains(&dep) {
+                            return true;
+                        }
+                        if visited.insert(dep) {
+                            let mut next_path = path.clone();
+                            next_path.push(dep);
+                            stack.push((dep, next_path));
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    pub fn sync_pivot_to_active_sheet(&mut self) {
+        if self.active_sheet == "Pivot Summary" {
+            return;
+        }
+        let (r0, c0, r1, c1) = self.detect_table_bounds();
+        let ex = self.active_extra();
+        let cache = self.calc_cache.get(&self.active_sheet);
+        let mut fields = Vec::new();
+        let mut numeric_fields = Vec::new();
+        for c in c0..=c1 {
+            if let Some(h) = ex.raw_cells.get(&(r0, c)) {
+                let h = h.trim();
+                if !h.is_empty() {
+                    fields.push(h.to_owned());
+                    let is_num = ((r0 + 1)..=r1).any(|r| {
+                        matches!(cache.and_then(|m| m.get(&(r, c))), Some(CellValue::Number(n)) if n.is_finite())
+                    });
+                    if is_num {
+                        numeric_fields.push((h.to_owned(), c));
+                    }
+                }
+            }
+        }
+        let row_field = fields.first().cloned().unwrap_or_default();
+        let value_fields: Vec<String> = numeric_fields.iter().take(2).map(|(n, _)| n.clone()).collect();
+        let mut totals = vec![0.0f64; value_fields.len()];
+        let mut row_count = 0usize;
+        let is_empty = ex.raw_cells.is_empty();
+        if !is_empty && r1 > r0 {
+            for r in (r0 + 1)..=r1 {
+                let key = ex.raw_cells.get(&(r, c0)).cloned().unwrap_or_default();
+                let low = key.to_ascii_lowercase();
+                if key.trim().is_empty() || low.contains("subtotal") || low.contains("total") {
+                    continue;
+                }
+                row_count += 1;
+                for (i, (_, vc)) in numeric_fields.iter().take(2).enumerate() {
+                    if let Some(CellValue::Number(n)) = cache.and_then(|m| m.get(&(r, *vc))) {
+                        if n.is_finite() {
+                            totals[i] += *n;
+                        }
+                    }
+                }
+            }
+        }
+        let src_range = if is_empty { "A1:A1".to_owned() } else { range_a1(r0, c0, r1, c1) };
+        self.pivot.source_sheet = self.active_sheet.clone();
+        self.pivot.source_range = src_range;
+        self.pivot.fields = fields;
+        self.pivot.row_field = row_field;
+        self.pivot.value_fields = value_fields;
+        self.pivot.total_primary = totals.first().copied().unwrap_or(0.0);
+        self.pivot.attainment_pct = if totals.len() >= 2 && totals[1].abs() > 1e-9 {
+            let n0 = self.pivot.value_fields.first().map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+            let n1 = self.pivot.value_fields.get(1).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+            let is_plan_pair = (n0.contains("actual") && (n1.contains("plan") || n1.contains("budget") || n1.contains("target")))
+                || (n1.contains("actual") && (n0.contains("plan") || n0.contains("budget") || n0.contains("target")));
+            if is_plan_pair {
+                Some((totals[0] / totals[1]) * 100.0)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        self.pivot.row_count = row_count;
+    }
+
+    #[cfg(not(test))]
+    fn config_dir() -> Option<std::path::PathBuf> {
+        let base = std::env::var_os("APPDATA")
+            .or_else(|| std::env::var_os("HOME"))
+            .map(std::path::PathBuf::from)?;
+        Some(base.join("ClearGrid"))
+    }
+
+    #[cfg(not(test))]
+    fn settings_file_path() -> Option<std::path::PathBuf> {
+        Some(Self::config_dir()?.join("studio_settings.kv"))
+    }
+
+    #[cfg(not(test))]
+    fn recent_file_path() -> Option<std::path::PathBuf> {
+        Some(Self::config_dir()?.join("studio_recent.tsv"))
+    }
+
+    fn load_persisted_settings(&mut self) {
+        #[cfg(test)]
+        {
+            return;
+        }
+        #[cfg(not(test))]
+        {
+            let Some(p) = Self::settings_file_path() else { return };
+            let Ok(raw) = std::fs::read_to_string(p) else { return };
+            let app = settings_engine::AppSettings::from_kv(&raw);
+            if supported_locales().contains(&app.locale.as_str()) {
+                self.settings.language = app.locale;
+            }
+            self.settings.theme = app.theme.as_str().to_owned();
+            self.settings.default_font = app.default_font;
+            self.settings.default_font_size = u16::from(app.default_font_size);
+            self.settings.sheets_in_new = u32::from(app.default_sheet_count);
+            self.settings.autosave = app.autosave_enabled;
+            self.settings.autosave_interval = app.autosave_interval_secs;
+        }
+    }
+
+    fn persist_settings(&self) {
+        #[cfg(test)]
+        {
+            return;
+        }
+        #[cfg(not(test))]
+        {
+            let Some(p) = Self::settings_file_path() else { return };
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let app = settings_engine::AppSettings {
+                locale: self.settings.language.clone(),
+                theme: ThemeMode::parse(&self.settings.theme),
+                default_font: self.settings.default_font.clone(),
+                default_font_size: settings_engine::clamp_font_size(u32::from(self.settings.default_font_size)),
+                default_sheet_count: settings_engine::clamp_sheet_count(self.settings.sheets_in_new),
+                autosave_enabled: self.settings.autosave,
+                autosave_interval_secs: settings_engine::clamp_autosave_secs(self.settings.autosave_interval),
+            };
+            let _ = std::fs::write(p, app.to_kv());
+        }
+    }
+
+    fn load_recent_files() -> Vec<RecentFileDto> {
+        #[cfg(test)]
+        {
+            return Vec::new();
+        }
+        #[cfg(not(test))]
+        {
+            let Some(p) = Self::recent_file_path() else { return Vec::new() };
+            let Ok(raw) = std::fs::read_to_string(p) else { return Vec::new() };
+            raw.lines()
+                .filter_map(|line| {
+                    let mut parts = line.splitn(3, '\t');
+                    let pinned = parts.next()? == "1";
+                    let name = parts.next()?.to_owned();
+                    let path = parts.next()?.to_owned();
+                    if path.is_empty() || !Path::new(&path).exists() {
+                        return None;
+                    }
+                    let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("xlsx").to_ascii_lowercase();
+                    let folder = Path::new(&path).parent().and_then(|d| d.to_str()).unwrap_or("Local").to_owned();
+                    Some(RecentFileDto {
+                        name,
+                        path,
+                        folder,
+                        ext,
+                        modified: "Local".to_owned(),
+                        pinned,
+                    })
+                })
+                .collect()
+        }
+    }
+
+    fn persist_recent_files(&self) {
+        #[cfg(test)]
+        {
+            return;
+        }
+        #[cfg(not(test))]
+        {
+            let Some(p) = Self::recent_file_path() else { return };
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let body: String = self
+                .recent_files
+                .iter()
+                .map(|r| format!("{}\t{}\t{}\n", if r.pinned { "1" } else { "0" }, r.name.replace('\t', " "), r.path.replace('\t', " ")))
+                .collect();
+            let _ = std::fs::write(p, body);
+        }
     }
 }

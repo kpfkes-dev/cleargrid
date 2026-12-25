@@ -96,23 +96,77 @@
     html.classList.toggle("a11y-hints", !!state.snap.settings.a11yHints);
     html.dir = state.snap.locale.direction === "rtl" ? "rtl" : "ltr";
     html.lang = state.snap.locale.code || "en";
-    document.title = `ClearGrid Studio — ${state.snap.fileName}`;
+    const winTitle = `ClearGrid Studio — ${state.snap.fileName}`;
+    document.title = winTitle;
+    if (window.__TAURI__?.core?.invoke || window.__TAURI_INTERNALS__?.invoke) {
+      invoke("set_window_title", { title: winTitle }).catch(() => {});
+    }
   }
 
   function localizedStatus(msg) {
     if (!msg) return "";
+    const code = (state.snap && state.snap.locale && state.snap.locale.code) || "en";
     if (msg === "Ready") return t("status_ready");
     if (msg === "Options saved") return t("opt_saved");
     if (msg.startsWith("Language set to ") && state.snap && state.snap.locale) {
       return t("lang_set_toast", { name: state.snap.locale.nativeName });
     }
+    if (code === "ru") {
+      if (msg === "Options reset to defaults") return "Параметры сброшены по умолчанию";
+      if (msg === "AutoSave ON") return "Автосохранение ВКЛ";
+      if (msg === "AutoSave OFF") return "Автосохранение ВЫКЛ";
+      if (msg === "Removed trace arrows") return "Стрелки трассировки удалены";
+      if (msg.startsWith("Switched to ")) return "Лист: " + msg.slice(12);
+      if (msg.startsWith("Tracing ")) return "Трассировка: " + msg.slice(8);
+      if (msg.startsWith("Inserted ")) return "Добавлено: " + msg.slice(9);
+      if (msg.startsWith("Built Pivot Summary")) return "Сводная таблица построена";
+      if (msg.startsWith("PivotTable Fields opened")) return "Поля сводной открыты";
+      if (msg.startsWith("PivotTable Fields closed")) return "Поля сводной закрыты";
+      if (msg.startsWith("Saved ")) return "Сохранено: " + msg.slice(6);
+      if (msg.startsWith("Opened ")) return "Открыто: " + msg.slice(7);
+      if (msg.startsWith("Created ")) return "Создано: " + msg.slice(8);
+      if (msg.startsWith("Unknown command: ")) return "Неизвестная команда: " + msg.slice(17);
+      if (msg.startsWith("Error: ")) return "Ошибка: " + msg.slice(7);
+    } else if (code === "uk") {
+      if (msg === "Options reset to defaults") return "Параметри скинуто за замовчуванням";
+      if (msg === "AutoSave ON") return "Автозбереження УВІМК";
+      if (msg === "AutoSave OFF") return "Автозбереження ВИМК";
+      if (msg === "Removed trace arrows") return "Стрілки трасування прибрано";
+      if (msg.startsWith("Switched to ")) return "Аркуш: " + msg.slice(12);
+      if (msg.startsWith("Tracing ")) return "Трасування: " + msg.slice(8);
+      if (msg.startsWith("Inserted ")) return "Додано: " + msg.slice(9);
+      if (msg.startsWith("Built Pivot Summary")) return "Зведену таблицю побудовано";
+      if (msg.startsWith("PivotTable Fields opened")) return "Поля зведеної відкрито";
+      if (msg.startsWith("PivotTable Fields closed")) return "Поля зведеної закрито";
+      if (msg.startsWith("Saved ")) return "Збережено: " + msg.slice(6);
+      if (msg.startsWith("Opened ")) return "Відкрито: " + msg.slice(7);
+      if (msg.startsWith("Created ")) return "Створено: " + msg.slice(8);
+      if (msg.startsWith("Unknown command: ")) return "Невідома команда: " + msg.slice(17);
+      if (msg.startsWith("Error: ")) return "Помилка: " + msg.slice(7);
+    }
     return msg;
+  }
+
+  function closePopups() {
+    state.filterPop = null;
+    state.ctxMenu = null;
+    state.colorPop = null;
+    state.sheetListOpen = false;
   }
 
   async function runCmd(cmd, payload, opts) {
     try {
       const res = await invoke("dispatch_command", { cmd, payload: payload || {} });
       state.snap = res.snapshot;
+      if (cmd.startsWith("file.new_") || cmd === "file.open") {
+        state.xray = null;
+        if (state.drawer === "xray") state.drawer = null;
+        if (state.drawer === "pr" && !state.snap.prBranch) state.drawer = null;
+        closePopups();
+      }
+      if (cmd === "sheet.select") {
+        closePopups();
+      }
       applyThemeAndLocale();
       if (opts && opts.silent !== true && res.message) showToast(localizedStatus(res.message));
       if (cmd === "formulas.xray" || cmd === "formulas.heatmap") {
@@ -571,6 +625,7 @@
 
     return `<div class="grid-container" id="grid-scroll">
       <table class="grid-table ${s.settings.showGridlines ? "" : "no-gridlines"}"><colgroup>${colgroup}</colgroup><thead>${thead}</thead><tbody>${tbody}</tbody></table>
+      <svg class="trace-overlay" id="trace-overlay"></svg>
       ${charts}
       <svg class="draw-overlay ${drawActive ? "active" : ""}" id="draw-overlay">${strokes}</svg>
     </div>`;
@@ -727,12 +782,14 @@
     }
 
     if (state.modal === "goalseek") {
+      const defTarget = s.activeAddr || "A1";
+      const defChange = (s.tracePrecedents && s.tracePrecedents[0]) || defTarget;
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:400px">
         <div class="modal-head"><span>${ic("goalSeek")} ${esc(t("mod_gs_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:8px">
-          <label>${esc(t("mod_gs_set"))}<input class="field-input" id="gs-target" value="C4"></label>
-          <label>${esc(t("mod_gs_to"))}<input class="field-input" type="number" id="gs-value" value="250"></label>
-          <label>${esc(t("mod_gs_by"))}<input class="field-input" id="gs-change" value="C2"></label>
+          <label>${esc(t("mod_gs_set"))}<input class="field-input" id="gs-target" value="${esc(defTarget)}"></label>
+          <label>${esc(t("mod_gs_to"))}<input class="field-input" type="number" id="gs-value" value="${esc(parseFloat(String(s.activeDisplay || "0").replace(/[^0-9.-]/g, "")) || 0)}"></label>
+          <label>${esc(t("mod_gs_by"))}<input class="field-input" id="gs-change" value="${esc(defChange)}"></label>
         </div>
         <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button><button class="btn-primary" id="btn-run-gs">${esc(t("mod_gs_solve"))}</button></div>
       </div></div>`;
@@ -927,9 +984,9 @@
 
     // Tab switches
     const fileBtn = q("btn-file-bs");
-    if (fileBtn) fileBtn.onclick = () => { state.backstage = true; state.backstagePage = "home"; render(); };
+    if (fileBtn) fileBtn.onclick = () => { closePopups(); state.backstage = true; state.backstagePage = "home"; render(); };
     document.querySelectorAll("[data-tab]").forEach((el) => {
-      el.onclick = () => { state.tab = el.dataset.tab; render(); };
+      el.onclick = () => { closePopups(); state.tab = el.dataset.tab; render(); };
     });
 
     // Generic commands
@@ -959,7 +1016,7 @@
     // Modals / Drawers / Backstage navigation
     document.querySelectorAll("[data-open-bs]").forEach((el) => el.onclick = () => { state.backstage = true; state.backstagePage = el.dataset.openBs; render(); });
     document.querySelectorAll("[data-bs-page]").forEach((el) => el.onclick = () => { state.backstagePage = el.dataset.bsPage; render(); });
-    document.querySelectorAll("[data-close-bs]").forEach((el) => el.onclick = () => { state.backstage = false; render(); });
+    document.querySelectorAll("[data-close-bs]:not([data-cmd])").forEach((el) => el.onclick = () => { state.backstage = false; render(); });
     document.querySelectorAll("[data-opt-cat]").forEach((el) => el.onclick = () => { state.optionsCat = Number(el.dataset.optCat); render(); });
     document.querySelectorAll("[data-recent-tab]").forEach((el) => el.onclick = () => { state.recentTab = el.dataset.recentTab; render(); });
     document.querySelectorAll("[data-open-pr]").forEach((el) => el.onclick = () => { state.drawer = state.drawer === "pr" ? null : "pr"; render(); });
@@ -980,7 +1037,7 @@
     });
     document.querySelectorAll("[data-open-fmt]").forEach((el) => { el.onclick = (e) => { e.stopPropagation(); state.ctxMenu = null; state.modal = "format"; state.fmtTab = el.dataset.openFmt; render(); }; });
     document.querySelectorAll("[data-open-fn-cat]").forEach((el) => { el.onclick = async () => { state.modal = "fn"; state.fnCat = el.dataset.openFnCat; state.fnQuery = ""; await loadFunctions(); }; });
-    document.querySelectorAll("[data-close-modal]").forEach((el) => {
+    document.querySelectorAll("[data-close-modal]:not([data-cmd])").forEach((el) => {
       el.onclick = (e) => { if (e.target === el || el.tagName === "BUTTON") { state.modal = null; render(); } };
     });
 
@@ -1331,7 +1388,74 @@
 
     // Expose hook for automated E2E verification
     window.__CG_APP__ = { state, runCmd, openXray, render };
+    drawTraceArrows();
   }
+
+  function drawTraceArrows() {
+    const svg = document.getElementById("trace-overlay");
+    const gs = document.getElementById("grid-scroll");
+    if (!svg || !gs || !state.snap) return;
+    const precs = state.snap.tracePrecedents || [];
+    const deps = state.snap.traceDependents || [];
+    if (!precs.length && !deps.length) {
+      svg.innerHTML = "";
+      return;
+    }
+    const gRect = gs.getBoundingClientRect();
+    const sl = gs.scrollLeft, st = gs.scrollTop;
+    const table = gs.querySelector(".grid-table");
+    if (table) {
+      svg.setAttribute("width", String(table.scrollWidth));
+      svg.setAttribute("height", String(table.scrollHeight));
+    }
+    const parseAddr = (addr) => {
+      const m = String(addr).match(/^([A-Za-z]+)(\d+)$/);
+      if (!m) return null;
+      let c = 0;
+      for (const ch of m[1].toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64);
+      return [Number(m[2]) - 1, c - 1];
+    };
+    const centerOf = (r, c) => {
+      const td = gs.querySelector(`td.cell[data-r="${r}"][data-c="${c}"]`);
+      if (!td) return null;
+      const b = td.getBoundingClientRect();
+      return [b.left - gRect.left + sl + b.width / 2, b.top - gRect.top + st + b.height / 2];
+    };
+    const act = centerOf(state.snap.activeRow, state.snap.activeCol);
+    if (!act) return;
+
+    let out = `<defs>
+      <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2563EB"/></marker>
+      <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7C3AED"/></marker>
+    </defs>`;
+    precs.forEach((a) => {
+      const rc = parseAddr(a);
+      const pt = rc && centerOf(rc[0], rc[1]);
+      if (!pt) return;
+      out += `<circle cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="3.5" fill="#2563EB"/>`;
+      out += `<line x1="${pt[0].toFixed(1)}" y1="${pt[1].toFixed(1)}" x2="${act[0].toFixed(1)}" y2="${act[1].toFixed(1)}" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>`;
+    });
+    deps.forEach((a) => {
+      const rc = parseAddr(a);
+      const pt = rc && centerOf(rc[0], rc[1]);
+      if (!pt) return;
+      out += `<circle cx="${act[0].toFixed(1)}" cy="${act[1].toFixed(1)}" r="3.5" fill="#7C3AED"/>`;
+      out += `<line x1="${act[0].toFixed(1)}" y1="${act[1].toFixed(1)}" x2="${pt[0].toFixed(1)}" y2="${pt[1].toFixed(1)}" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-purple)"/>`;
+    });
+    svg.innerHTML = out;
+  }
+
+  document.addEventListener("click", (e) => {
+    if ((state.filterPop || state.ctxMenu || state.colorPop || state.sheetListOpen) &&
+        !e.target.closest(".color-pop") &&
+        !e.target.closest(".ctx-wrap") &&
+        !e.target.closest("[data-filter-col]") &&
+        !e.target.closest("[data-open-color]") &&
+        !e.target.closest("#btn-sheet-list")) {
+      closePopups();
+      render();
+    }
+  });
 
   // Global keyboard shortcuts
   window.addEventListener("keydown", async (e) => {
