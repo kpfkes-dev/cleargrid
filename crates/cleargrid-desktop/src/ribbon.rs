@@ -1,0 +1,1189 @@
+#![forbid(unsafe_code)]
+
+//! Ribbon tabs, unified dense Home instrument panel, title/quick-access bar,
+//! and fullscreen `File` Backstage screen.
+
+use egui::{Align2, CentralPanel, Color32, Context, FontId, Frame, Key, Margin, Pos2, Rect, Sense, Stroke, TopBottomPanel, Vec2};
+use engine_core::col_index_to_label;
+
+use crate::app::{cell_font_id, ClearGridApp, Screen};
+use crate::app_model::{BorderPreset, HAlign, NumberFmt, PanelKind, PasteMode, VAlign};
+use crate::dialogs::show_settings_dialog;
+use crate::icons::{self, Icon};
+use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
+
+    pub fn draw_backstage_screen(app: &mut ClearGridApp, ctx: &Context) {
+        let t = app.tokens;
+        let loc = i18n_locales::locale_spec(&app.model.app_settings.locale).code;
+        let tr = |k: &'static str| i18n_locales::ui_text(loc, k);
+
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            app.screen = Screen::Grid;
+            return;
+        }
+
+        egui::SidePanel::left("backstage_rail")
+            .exact_width(214.0)
+            .resizable(false)
+            .frame(Frame::new().fill(t.accent).inner_margin(Margin::same(12)))
+            .show(ctx, |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("←  Back to Sheet")
+                                .size(12.5)
+                                .color(t.text_on_accent),
+                        )
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE)
+                        .min_size(Vec2::new(188.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    app.screen = Screen::Grid;
+                }
+                ui.add_space(10.0);
+                for (idx, lbl) in [
+                    (0usize, "Info"),
+                    (1, "New"),
+                    (2, "Open"),
+                    (3, "Save / Save As"),
+                    (4, "Print"),
+                ] {
+                    let active = app.backstage_section == idx;
+                    let fill = if active {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(lbl)
+                                    .size(13.0)
+                                    .color(t.text_on_accent),
+                            )
+                            .fill(fill)
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(188.0, 34.0)),
+                        )
+                        .clicked()
+                    {
+                        app.backstage_section = idx;
+                    }
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    ui.label(
+                        egui::RichText::new("ClearGrid v1.2.0 • Esc to return")
+                            .size(10.0)
+                            .color(Color32::from_rgba_unmultiplied(255, 255, 255, 190)),
+                    );
+                    ui.add_space(6.0);
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(tr("start_options"))
+                                    .size(12.5)
+                                    .color(t.text_on_accent),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(188.0, 30.0)),
+                        )
+                        .clicked()
+                    {
+                        app.open_settings_dialog();
+                    }
+                });
+            });
+
+        CentralPanel::default()
+            .frame(Frame::new().fill(t.bg_window).inner_margin(Margin::same(28)))
+            .show(ctx, |ui| {
+                match app.backstage_section {
+                    0 => {
+                        let formula_count = app.model.raw_cells.values().filter(|v| v.starts_with('=')).count();
+                        let error_count = app
+                            .model
+                            .raw_cells
+                            .keys()
+                            .filter(|&&(r, c)| app.model.display_of(r, c).starts_with('#'))
+                            .count();
+                        let max_r = app.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(0);
+                        let max_c = app.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(0);
+                        ui.label(egui::RichText::new("Workbook Info").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(12.0);
+                        Frame::new()
+                            .fill(t.bg_card)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .corner_radius(4.0)
+                            .inner_margin(Margin::same(16))
+                            .show(ui, |ui| {
+                                egui::Grid::new("backstage_info_grid")
+                                    .num_columns(2)
+                                    .spacing([28.0, 8.0])
+                                    .show(ui, |ui| {
+                                        let file_lbl = app
+                                            .model
+                                            .active_file
+                                            .as_ref()
+                                            .and_then(|p| p.file_name())
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or("Untitled (unsaved)");
+                                        for (k, v) in [
+                                            ("File Name", file_lbl.to_owned()),
+                                            ("Active Sheet", app.model.sheet_name.clone()),
+                                            ("Sheets", app.model.sheet_names.len().to_string()),
+                                            ("Populated Cells", app.model.raw_cells.len().to_string()),
+                                            ("Used Bounds", format!("{max_r} rows x {max_c} cols")),
+                                            ("Formulas", formula_count.to_string()),
+                                            ("Errors", error_count.to_string()),
+                                            ("Risk Score", app.model.risk_report.risk_score.to_string()),
+                                            ("Calc Engine", "ECMA-376 • 505 built-in functions".to_owned()),
+                                        ] {
+                                            ui.label(egui::RichText::new(k).size(12.0).color(t.text_secondary));
+                                            ui.label(egui::RichText::new(v).font(cell_font_id(12.0, true, false)).color(t.text_primary));
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Run Risk Audit").clicked() {
+                                app.model.toggle_risk_panel();
+                                app.screen = Screen::Grid;
+                            }
+                            if ui.button("Open Workbook...").clicked() {
+                                app.open_file_dialog();
+                            }
+                            if ui.button("Save Workbook").clicked() {
+                                app.save_file_dialog();
+                            }
+                        });
+                    }
+                    1 => {
+                        ui.label(egui::RichText::new("New Workbook").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            if app.start_card(ui, Icon::NewFile, tr("tpl_blank"), tr("tpl_blank_sub"), true) {
+                                let _ = app.run_command(ctx, "file.new", "");
+                            }
+                            ui.add_space(10.0);
+                            if app.start_card(ui, Icon::Table, tr("tpl_budget"), tr("tpl_budget_sub"), false) {
+                                app.model.load_template("budget");
+                                app.screen = Screen::Grid;
+                                app.sync_formula_bar();
+                            }
+                            ui.add_space(10.0);
+                            if app.start_card(ui, Icon::CondFmt, tr("tpl_tracker"), tr("tpl_tracker_sub"), false) {
+                                app.model.load_template("tracker");
+                                app.screen = Screen::Grid;
+                                app.sync_formula_bar();
+                            }
+                            ui.add_space(10.0);
+                            if app.start_card(ui, Icon::StylePreset, tr("tpl_schedule"), tr("tpl_schedule_sub"), false) {
+                                app.model.load_template("schedule");
+                                app.screen = Screen::Grid;
+                                app.sync_formula_bar();
+                            }
+                        });
+                    }
+                    2 => {
+                        ui.label(egui::RichText::new("Open Workbook").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(10.0);
+                        if ui.button("Browse (.xlsx / .cgrid)...").clicked() {
+                            app.open_file_dialog();
+                        }
+                        ui.add_space(12.0);
+                        if app.model.recent_files.is_empty() {
+                            ui.label(egui::RichText::new(tr("start_no_recent")).color(t.text_secondary));
+                        } else {
+                            let mut open_path = None;
+                            for e in &app.model.recent_files {
+                                if ui.button(format!("{} — {}", e.name, e.subtitle)).clicked() {
+                                    open_path = Some(e.path.clone());
+                                }
+                            }
+                            if let Some(p) = open_path {
+                                if app.model.open_file(&p).is_ok() {
+                                    app.screen = Screen::Grid;
+                                    app.sync_formula_bar();
+                                }
+                            }
+                        }
+                    }
+                    3 => {
+                        ui.label(egui::RichText::new("Save / Export").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Save (.xlsx / .cgrid)...").clicked() {
+                                app.save_file_dialog();
+                            }
+                            if ui.button("Export CSV...").clicked() {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .add_filter("CSV", &["csv"])
+                                    .set_file_name("export.csv")
+                                    .save_file()
+                                {
+                                    let max_r = app.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
+                                    let max_c = app.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(1);
+                                    let mut lines = Vec::with_capacity(max_r as usize);
+                                    for r in 1..=max_r {
+                                        let row_s: Vec<String> = (1..=max_c)
+                                            .map(|c| app.model.display_of(r, c))
+                                            .collect();
+                                        lines.push(row_s.join(","));
+                                    }
+                                    match std::fs::write(&path, lines.join("\n")) {
+                                        Ok(()) => app.model.status_msg = format!("Exported CSV to {}", path.display()),
+                                        Err(e) => app.model.status_msg = format!("CSV export error: {e}"),
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    _ => {
+                        ui.label(egui::RichText::new("Print & Page Setup").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(12.0);
+                        if ui.button("Open Print Preview...").clicked() {
+                            app.print_dialog.open = true;
+                            app.screen = Screen::Grid;
+                        }
+                    }
+                }
+            });
+
+        if show_settings_dialog(ctx, &t, &mut app.settings_dialog) {
+            app.apply_settings_from_dialog(ctx);
+        }
+    }
+
+
+pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
+    let t = app.tokens;
+        TopBottomPanel::top("menu_bar")
+            .exact_height(30.0)
+            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(8, 3)))
+            .show(ctx, |ui| {
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
+                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
+                ui.horizontal_centered(|ui| {
+                    let auto_lbl = if app.autosave { "AutoSave ON" } else { "AutoSave" };
+                    let auto_btn = egui::Button::new(
+                        egui::RichText::new(auto_lbl)
+                            .size(10.5)
+                            .color(if app.autosave { t.text_on_accent } else { t.text_secondary }),
+                    )
+                    .fill(if app.autosave { t.accent } else { Color32::TRANSPARENT })
+                    .stroke(Stroke::new(1.0, if app.autosave { t.accent } else { t.border }))
+                    .corner_radius(10.0)
+                    .min_size(Vec2::new(72.0, 20.0));
+                    if ui.add(auto_btn).on_hover_text("Toggle AutoSave").clicked() {
+                        let _ = app.run_command(ctx, "file.autosave", "");
+                    }
+                    ui.add_space(4.0);
+                    for (ic, tip, cmd) in [
+                        (Icon::Save, "Save (Ctrl+S)", "file.save"),
+                        (Icon::Undo, "Undo (Ctrl+Z)", "home.undo"),
+                        (Icon::Redo, "Redo (Ctrl+Y)", "home.redo"),
+                    ] {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                        if resp.hovered() {
+                            ui.painter().rect_filled(r, 3.0, t.bg_hover);
+                        }
+                        icons::draw(ui.painter(), ic, r.shrink(4.0), t.icon_primary);
+                        if resp.on_hover_text(tip).clicked() {
+                            let _ = app.run_command(ctx, cmd, "");
+                        }
+                    }
+                    ui.separator();
+                    let fname = app
+                        .model
+                        .active_file
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("Untitled");
+                    ui.label(
+                        egui::RichText::new(fname)
+                            .size(12.0)
+                            .strong()
+                            .color(t.text_primary),
+                    );
+                    ui.add_space(16.0);
+                    let search_btn = egui::Button::new(
+                        egui::RichText::new("Search commands...  (Ctrl+K)")
+                            .size(11.0)
+                            .color(t.text_secondary),
+                    )
+                    .fill(t.bg_input)
+                    .stroke(Stroke::new(1.0, t.border))
+                    .corner_radius(4.0)
+                    .min_size(Vec2::new(220.0, 21.0));
+                    if ui.add(search_btn).on_hover_text("Open Command Palette (Ctrl+K)").clicked() {
+                        let _ = app.run_command(ctx, "file.search", "");
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let risk = app.model.risk_report.risk_score;
+                        let risk_col = if risk >= 50 {
+                            t.danger
+                        } else if risk > 0 {
+                            t.warning
+                        } else {
+                            t.accent
+                        };
+                        let risk_btn = egui::Button::new(
+                            egui::RichText::new(format!("RISK {risk}"))
+                                .size(11.0)
+                                .strong()
+                                .color(t.text_on_accent),
+                        )
+                        .fill(risk_col)
+                        .corner_radius(4.0);
+                        if ui.add(risk_btn).on_hover_text("Click to inspect risk audit").clicked() {
+                            let _ = app.run_command(ctx, "review.risk", "");
+                        }
+                        let (theme_r, theme_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                        if theme_resp.hovered() {
+                            ui.painter().rect_filled(theme_r, 3.0, t.bg_hover);
+                        }
+                        icons::draw(ui.painter(), Icon::SunMoon, theme_r.shrink(4.0), t.icon_primary);
+                        if theme_resp.on_hover_text("Toggle Light / Dark theme").clicked() {
+                            let _ = app.run_command(ctx, "view.theme_toggle", "");
+                        }
+                    });
+                });
+            });
+
+        // 2. Ribbon tabs + unified dense grouped ribbon body
+        let tabs = widgets::ribbon_tabs();
+        TopBottomPanel::top("ribbon_tabs")
+            .exact_height(24.0)
+            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(8, 0)))
+            .show(ctx, |ui| {
+                let bar_r = ui.max_rect();
+                ui.painter().line_segment(
+                    [Pos2::new(bar_r.left() - 8.0, bar_r.bottom()), Pos2::new(bar_r.right() + 8.0, bar_r.bottom())],
+                    Stroke::new(1.0, t.border),
+                );
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (idx, (name, _)) in tabs.iter().enumerate() {
+                        let active = app.active_ribbon_tab == idx;
+                        let tab_w = if name.len() > 8 { 98.0 } else { 72.0 };
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 23.0), Sense::click());
+                        let bg = if resp.hovered() && !active {
+                            t.bg_hover
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        ui.painter().rect_filled(rect, 2.0, bg);
+                        if active {
+                            // Crisp modern 2px bottom accent underline (no grey box border)
+                            ui.painter().line_segment(
+                                [Pos2::new(rect.left() + 8.0, rect.bottom() - 1.0), Pos2::new(rect.right() - 8.0, rect.bottom() - 1.0)],
+                                Stroke::new(2.0, t.accent),
+                            );
+                        }
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            *name,
+                            if active {
+                                cell_font_id(12.0, true, false)
+                            } else {
+                                FontId::proportional(12.0)
+                            },
+                            if active { t.text_primary } else { t.text_secondary },
+                        );
+                        if resp.clicked() {
+                            if idx == 0 {
+                                app.screen = Screen::Backstage;
+                            } else {
+                                app.active_ribbon_tab = idx;
+                            }
+                        }
+                    }
+                });
+            });
+
+        let active_items: &'static [RibbonItemSpec] = tabs
+            .get(app.active_ribbon_tab)
+            .map(|(_, items)| *items)
+            .unwrap_or(&[]);
+
+        TopBottomPanel::top("ribbon_body")
+            .exact_height(92.0)
+            .frame(
+                Frame::new()
+                    .fill(t.bg_ribbon)
+                    .inner_margin(Margin::symmetric(8, 4)),
+            )
+            .show(ctx, |ui| {
+                let body_r = ui.max_rect();
+                ui.painter().line_segment(
+                    [Pos2::new(body_r.left() - 8.0, body_r.bottom() + 4.0), Pos2::new(body_r.right() + 8.0, body_r.bottom() + 4.0)],
+                    Stroke::new(1.0, t.border),
+                );
+                if app.active_ribbon_tab == 1 {
+                    draw_dense_home_ribbon(app, ctx, ui);
+                    return;
+                }
+                let tab_idx = app.active_ribbon_tab;
+                let mut fired: Option<&'static str> = None;
+                let active_style = app.model.style_of(app.selection.active_row, app.selection.active_col);
+                ui.horizontal(|ui| {
+                    let groups: Vec<(&'static str, &[RibbonItemSpec])> = match tab_idx {
+                        0 => vec![
+                            ("Workbook", &active_items[0..3]),
+                            ("Workspace", &active_items[4..]),
+                        ],
+                        2 => vec![
+                            ("Tables", &active_items[0..2]),
+                            ("Charts", &active_items[3..5]),
+                            ("Elements", &active_items[6..10]),
+                            ("Text", &active_items[11..]),
+                        ],
+                        3 => vec![
+                            ("Page Setup", &active_items[0..3]),
+                            ("Print", &active_items[4..7]),
+                            ("Sheet Options", &active_items[8..]),
+                        ],
+                        4 => vec![
+                            ("Function Library", &active_items[0..2]),
+                            ("Defined Names", &active_items[3..4]),
+                            ("Formula Auditing", &active_items[5..11]),
+                            ("Calculation", &active_items[12..]),
+                        ],
+                        5 => vec![
+                            ("Get Data", &active_items[0..1]),
+                            ("Sort & Filter", &active_items[2..5]),
+                            ("Data Tools", &active_items[6..9]),
+                            ("Forecast", &active_items[10..11]),
+                            ("Outline", &active_items[12..]),
+                        ],
+                        6 => vec![
+                            ("Comments", &active_items[0..1]),
+                            ("Agent Sandbox", &active_items[2..5]),
+                            ("Protection", &active_items[6..]),
+                        ],
+                        7 => vec![
+                            ("Workbook Views", &active_items[0..3]),
+                            ("Show", &active_items[4..8]),
+                            ("Window & Zoom", &active_items[9..]),
+                        ],
+                        8 => vec![("Drawing Tools", active_items)],
+                        9 => vec![("Automation", active_items)],
+                        10 => vec![("Help & Info", active_items)],
+                        _ => vec![("Actions", active_items)],
+                    };
+                    for (group_name, group_items) in groups {
+                        widgets::ribbon_group(ui, &t, group_name, |ui| {
+                            let mut i = 0;
+                            while i < group_items.len() {
+                                let item = &group_items[i];
+                                if item.kind == RibbonItemKind::Separator {
+                                    i += 1;
+                                    continue;
+                                }
+                                // Stack consecutive Small items vertically in pairs for crisp density.
+                                if item.kind == RibbonItemKind::Small
+                                    && i + 1 < group_items.len()
+                                    && group_items[i + 1].kind == RibbonItemKind::Small
+                                {
+                                    let next = &group_items[i + 1];
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        if widgets::small_button(ui, &t, item.icon, item.label, item.width_hint)
+                                            .on_hover_text(item.command_id)
+                                            .clicked()
+                                        {
+                                            fired = Some(item.command_id);
+                                        }
+                                        if widgets::small_button(ui, &t, next.icon, next.label, next.width_hint)
+                                            .on_hover_text(next.command_id)
+                                            .clicked()
+                                        {
+                                            fired = Some(next.command_id);
+                                        }
+                                    });
+                                    i += 2;
+                                    continue;
+                                }
+                                let is_active = match item.command_id {
+                                    "home.bold" => active_style.bold,
+                                    "home.italic" => active_style.italic,
+                                    "home.underline" => active_style.underline,
+                                    "page.print_grid" => app.print_grid,
+                                    "page.print_headers" => app.print_headers,
+                                    "page.orientation" => app.landscape,
+                                    "data.filter" => app.filter_active,
+                                    "formulas.show" => app.show_formulas,
+                                    "review.protect" => app.protected,
+                                    "review.risk" => app.model.panel_kind == PanelKind::Risk,
+                                    "view.gridlines" => app.show_gridlines,
+                                    "view.headers" => app.show_headers,
+                                    "view.formula_bar" => app.show_formula_bar,
+                                    "view.ruler" => app.show_ruler,
+                                    "view.freeze" => app.freeze_panes,
+                                    "draw.pen" => app.draw_mode == 1,
+                                    "automate.record" => app.recording_macro,
+                                    "formulas.xray" => app.model.panel_kind == PanelKind::XRay,
+                                    "review.pr_diff" => app.model.panel_kind == PanelKind::PrDiff,
+                                    _ => false,
+                                };
+                                match item.kind {
+                                    RibbonItemKind::Big => {
+                                        if widgets::big_button(ui, &t, item.icon, item.label, is_active)
+                                            .on_hover_text(item.command_id)
+                                            .clicked()
+                                        {
+                                            fired = Some(item.command_id);
+                                        }
+                                    }
+                                    RibbonItemKind::Small => {
+                                        if widgets::small_button(ui, &t, item.icon, item.label, item.width_hint)
+                                            .on_hover_text(item.command_id)
+                                            .clicked()
+                                        {
+                                            fired = Some(item.command_id);
+                                        }
+                                    }
+                                    RibbonItemKind::Toggle => {
+                                        if widgets::toggle_button(
+                                            ui,
+                                            &t,
+                                            item.icon,
+                                            item.label,
+                                            item.width_hint,
+                                            is_active,
+                                        )
+                                        .on_hover_text(item.command_id)
+                                        .clicked()
+                                        {
+                                            fired = Some(item.command_id);
+                                        }
+                                    }
+                                    RibbonItemKind::Split => {
+                                        let (main_r, drop_r) = widgets::split_button(ui, &t, item.icon, item.label);
+                                        if main_r.on_hover_text(item.command_id).clicked()
+                                            || drop_r.on_hover_text(item.command_id).clicked()
+                                        {
+                                            fired = Some(item.command_id);
+                                        }
+                                    }
+                                    RibbonItemKind::Separator => {}
+                                }
+                                i += 1;
+                            }
+                        });
+                    }
+                    if tab_idx == 9 {
+                        let rec_count = app.model.recorded_actions.len();
+                        let mut do_replay = false;
+                        let mut do_clear = false;
+                        widgets::ribbon_group(ui, &t, "Session Macro", |ui| {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                let status_lbl = if app.recording_macro {
+                                    format!("REC: {rec_count} step(s)")
+                                } else {
+                                    format!("{rec_count} step(s) saved")
+                                };
+                                ui.label(
+                                    egui::RichText::new(status_lbl)
+                                        .size(11.0)
+                                        .color(if app.recording_macro { t.danger } else { t.text_secondary }),
+                                );
+                                ui.horizontal(|ui| {
+                                    if widgets::mini_btn(ui, &t, "Replay", 54.0, false)
+                                        .on_hover_text("Replay recorded commands")
+                                        .clicked()
+                                    {
+                                        do_replay = true;
+                                    }
+                                    if widgets::mini_btn(ui, &t, "Clear", 46.0, false)
+                                        .on_hover_text("Clear recorded macro log")
+                                        .clicked()
+                                    {
+                                        do_clear = true;
+                                    }
+                                });
+                            });
+                        });
+                        if do_replay {
+                            app.replay_recorded_actions(ctx);
+                        }
+                        if do_clear {
+                            app.model.recorded_actions.clear();
+                            app.model.status_msg = "Cleared recorded macro steps".to_owned();
+                        }
+                    }
+                });
+                if let Some(cmd) = fired {
+                    let _ = app.run_command(ctx, cmd, "");
+                }
+            });
+}
+
+    fn draw_dense_home_ribbon(app: &mut ClearGridApp, ctx: &Context, ui: &mut egui::Ui) {
+        let t = app.tokens;
+        let (r0, c0, r1, c1) = app.selection.bounds();
+        let (ar, ac) = (app.selection.active_row, app.selection.active_col);
+        let mut st = app.model.style_of(ar, ac);
+        let mut style_dirty = false;
+        let mut fired: Option<&'static str> = None;
+        let mut apply_bg: Option<Option<[u8; 3]>> = None;
+        let mut apply_fg: Option<Option<[u8; 3]>> = None;
+        let mut close_popovers = false;
+
+        ui.horizontal(|ui| {
+            // 1. Clipboard group
+            widgets::ribbon_group(ui, &t, "Clipboard", |ui| {
+                let (p_main, p_drop) = widgets::split_button(ui, &t, Icon::Paste, "Paste");
+                if p_main.on_hover_text("Paste (Ctrl+V)").clicked() {
+                    fired = Some("home.paste");
+                    close_popovers = true;
+                }
+                let p_drop_pos = p_drop.rect.left_bottom();
+                if p_drop.on_hover_text("Paste Special").clicked() {
+                    app.paste_menu_open = if app.paste_menu_open.is_some() {
+                        None
+                    } else {
+                        Some(p_drop_pos)
+                    };
+                    app.fg_palette_open = None;
+                    app.fill_palette_open = None;
+                    app.autosum_menu_open = None;
+                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if widgets::small_button(ui, &t, Icon::Cut, "Cut", 62.0).clicked() {
+                        fired = Some("home.cut");
+                    }
+                    if widgets::small_button(ui, &t, Icon::Copy, "Copy", 62.0).clicked() {
+                        fired = Some("home.copy");
+                    }
+                    if widgets::toggle_button(
+                        ui,
+                        &t,
+                        Icon::Painter,
+                        "Painter",
+                        62.0,
+                        app.format_painter_style.is_some(),
+                    )
+                    .on_hover_text("Copy style to next clicked cell")
+                    .clicked()
+                    {
+                        fired = Some("home.format_painter");
+                    }
+                });
+            });
+
+            // 2. Font group (with working ComboBoxes, color bars + palettes, and dialog launcher)
+            let (_, font_launch) = widgets::ribbon_group_launched(ui, &t, "Font", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let fams = ["Segoe UI", "Sans", "Mono"];
+                        let cur_fam = fams.get(st.font_family as usize).copied().unwrap_or("Segoe UI");
+                        egui::ComboBox::from_id_salt("home_font_family")
+                            .width(74.0)
+                            .selected_text(egui::RichText::new(cur_fam).size(11.0))
+                            .show_ui(ui, |ui| {
+                                for (idx, name) in fams.iter().enumerate() {
+                                    if ui.selectable_value(&mut st.font_family, idx as u8, *name).changed() {
+                                        style_dirty = true;
+                                    }
+                                }
+                            });
+                        let fsize = if st.font_size == 0 { 12 } else { st.font_size };
+                        egui::ComboBox::from_id_salt("home_font_size")
+                            .width(38.0)
+                            .selected_text(egui::RichText::new(format!("{fsize}")).size(11.0))
+                            .show_ui(ui, |ui| {
+                                for sz in [9u8, 10, 11, 12, 13, 14, 16, 18, 20, 24] {
+                                    if ui.selectable_value(&mut st.font_size, sz, format!("{sz}")).changed() {
+                                        style_dirty = true;
+                                    }
+                                }
+                            });
+                        if widgets::mini_btn(ui, &t, "A+", 22.0, false).clicked() {
+                            st.font_size = (fsize + 1).min(24);
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "A-", 22.0, false).clicked() {
+                            st.font_size = fsize.saturating_sub(1).max(9);
+                            style_dirty = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if widgets::mini_btn(ui, &t, "B", 20.0, st.bold).clicked() {
+                            st.bold = !st.bold;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "I", 20.0, st.italic).clicked() {
+                            st.italic = !st.italic;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "U", 20.0, st.underline).clicked() {
+                            st.underline = !st.underline;
+                            style_dirty = true;
+                        }
+                        let border_active = st.border != BorderPreset::None;
+                        if widgets::mini_icon_btn(ui, &t, Icon::Borders, 22.0, border_active)
+                            .on_hover_text("Cycle Borders")
+                            .clicked()
+                        {
+                            st.border = match st.border {
+                                BorderPreset::None => BorderPreset::All,
+                                BorderPreset::All => BorderPreset::Bottom,
+                                BorderPreset::Bottom => BorderPreset::ThickBox,
+                                BorderPreset::ThickBox => BorderPreset::None,
+                            };
+                            style_dirty = true;
+                        }
+                        // Fill Color split with live color bar
+                        let (fill_main, fill_drop) = ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            let (mr, mresp) = ui.allocate_exact_size(Vec2::new(26.0, 22.0), Sense::click());
+                            if mresp.hovered() {
+                                ui.painter().rect_filled(mr, 2.0, t.bg_hover);
+                            }
+                            ui.painter().text(
+                                Pos2::new(mr.center().x, mr.top() + 8.5),
+                                Align2::CENTER_CENTER,
+                                "Fill",
+                                FontId::proportional(9.5),
+                                t.text_primary,
+                            );
+                            let [br, bg, bb] = st.bg_rgb.unwrap_or(app.last_fill_rgb);
+                            ui.painter().rect_filled(
+                                Rect::from_min_max(
+                                    Pos2::new(mr.left() + 3.0, mr.bottom() - 5.0),
+                                    Pos2::new(mr.right() - 3.0, mr.bottom() - 2.0),
+                                ),
+                                0.5,
+                                Color32::from_rgb(br, bg, bb),
+                            );
+                            let (dr, dresp) = ui.allocate_exact_size(Vec2::new(11.0, 22.0), Sense::click());
+                            if dresp.hovered() {
+                                ui.painter().rect_filled(dr, 2.0, t.bg_hover);
+                            }
+                            icons::draw(ui.painter(), Icon::ChevronDown, Rect::from_center_size(dr.center(), Vec2::splat(8.0)), t.icon_muted);
+                            (mresp, dresp)
+                        }).inner;
+                        if fill_main.on_hover_text("Apply Fill Color").clicked() {
+                            apply_bg = Some(Some(app.last_fill_rgb));
+                        }
+                        let fill_drop_pos = fill_drop.rect.left_bottom();
+                        if fill_drop.on_hover_text("Fill Color Palette").clicked() {
+                            app.fill_palette_open = if app.fill_palette_open.is_some() {
+                                None
+                            } else {
+                                Some(fill_drop_pos)
+                            };
+                            app.fg_palette_open = None;
+                            app.paste_menu_open = None;
+                            app.autosum_menu_open = None;
+                        }
+                        // Font Color split with live color bar
+                        let (fg_main, fg_drop) = ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            let (mr, mresp) = ui.allocate_exact_size(Vec2::new(22.0, 22.0), Sense::click());
+                            if mresp.hovered() {
+                                ui.painter().rect_filled(mr, 2.0, t.bg_hover);
+                            }
+                            ui.painter().text(
+                                Pos2::new(mr.center().x, mr.top() + 8.5),
+                                Align2::CENTER_CENTER,
+                                "A",
+                                cell_font_id(11.5, true, false),
+                                t.text_primary,
+                            );
+                            let [fr, fg, fb] = st.fg_rgb.unwrap_or(app.last_fg_rgb);
+                            ui.painter().rect_filled(
+                                Rect::from_min_max(
+                                    Pos2::new(mr.left() + 3.0, mr.bottom() - 5.0),
+                                    Pos2::new(mr.right() - 3.0, mr.bottom() - 2.0),
+                                ),
+                                0.5,
+                                Color32::from_rgb(fr, fg, fb),
+                            );
+                            let (dr, dresp) = ui.allocate_exact_size(Vec2::new(11.0, 22.0), Sense::click());
+                            if dresp.hovered() {
+                                ui.painter().rect_filled(dr, 2.0, t.bg_hover);
+                            }
+                            icons::draw(ui.painter(), Icon::ChevronDown, Rect::from_center_size(dr.center(), Vec2::splat(8.0)), t.icon_muted);
+                            (mresp, dresp)
+                        }).inner;
+                        if fg_main.on_hover_text("Apply Font Color").clicked() {
+                            apply_fg = Some(Some(app.last_fg_rgb));
+                        }
+                        let fg_drop_pos = fg_drop.rect.left_bottom();
+                        if fg_drop.on_hover_text("Font Color Palette").clicked() {
+                            app.fg_palette_open = if app.fg_palette_open.is_some() {
+                                None
+                            } else {
+                                Some(fg_drop_pos)
+                            };
+                            app.fill_palette_open = None;
+                            app.paste_menu_open = None;
+                            app.autosum_menu_open = None;
+                        }
+                    });
+                });
+            });
+            if font_launch {
+                fired = Some("home.format_cells");
+            }
+
+            // 3. Alignment group (with dialog launcher)
+            let (_, align_launch) = widgets::ribbon_group_launched(ui, &t, "Alignment", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignTop, 20.0, st.valign == VAlign::Top)
+                            .on_hover_text("Align Top")
+                            .clicked()
+                        {
+                            st.valign = VAlign::Top;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignMid, 20.0, st.valign == VAlign::Middle)
+                            .on_hover_text("Align Middle")
+                            .clicked()
+                        {
+                            st.valign = VAlign::Middle;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignBot, 20.0, st.valign == VAlign::Bottom)
+                            .on_hover_text("Align Bottom")
+                            .clicked()
+                        {
+                            st.valign = VAlign::Bottom;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "Wrap", 38.0, st.wrap_text).clicked() {
+                            st.wrap_text = !st.wrap_text;
+                            style_dirty = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignLeft, 20.0, st.align == HAlign::Left)
+                            .on_hover_text("Align Left")
+                            .clicked()
+                        {
+                            st.align = HAlign::Left;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignCenter, 20.0, st.align == HAlign::Center)
+                            .on_hover_text("Align Center")
+                            .clicked()
+                        {
+                            st.align = HAlign::Center;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignRight, 20.0, st.align == HAlign::Right)
+                            .on_hover_text("Align Right")
+                            .clicked()
+                        {
+                            st.align = HAlign::Right;
+                            style_dirty = true;
+                        }
+                        let merged_here = app.model.merged_ranges.contains(&app.selection.bounds());
+                        if widgets::toggle_button(ui, &t, Icon::Merge, "Merge", 58.0, merged_here)
+                            .on_hover_text("Merge & Center selected range")
+                            .clicked()
+                        {
+                            fired = Some("home.merge_center");
+                        }
+                    });
+                });
+            });
+            if align_launch {
+                fired = Some("home.format_cells");
+            }
+
+            // 4. Number group (with dialog launcher)
+            let (_, num_launch) = widgets::ribbon_group_launched(ui, &t, "Number", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.add_space(4.0);
+                    let fmt_label = match st.num_fmt {
+                        NumberFmt::General => "General",
+                        NumberFmt::Number2 => "Number",
+                        NumberFmt::Currency => "Currency",
+                        NumberFmt::Percent => "Percent",
+                        NumberFmt::Date => "Date",
+                        NumberFmt::Text => "Text",
+                    };
+                    egui::ComboBox::from_id_salt("home_num_fmt")
+                        .width(108.0)
+                        .selected_text(egui::RichText::new(fmt_label).size(11.0))
+                        .show_ui(ui, |ui| {
+                            for (val, name) in [
+                                (NumberFmt::General, "General"),
+                                (NumberFmt::Number2, "Number"),
+                                (NumberFmt::Currency, "Currency"),
+                                (NumberFmt::Percent, "Percent"),
+                                (NumberFmt::Date, "Date"),
+                                (NumberFmt::Text, "Text"),
+                            ] {
+                                if ui.selectable_value(&mut st.num_fmt, val, name).changed() {
+                                    style_dirty = true;
+                                }
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if widgets::mini_btn(ui, &t, "$", 20.0, st.num_fmt == NumberFmt::Currency).clicked() {
+                            st.num_fmt = NumberFmt::Currency;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "%", 20.0, st.num_fmt == NumberFmt::Percent).clicked() {
+                            st.num_fmt = NumberFmt::Percent;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, ",", 19.0, st.thousands)
+                            .on_hover_text("Thousands Separator")
+                            .clicked()
+                        {
+                            if st.num_fmt == NumberFmt::General {
+                                st.num_fmt = NumberFmt::Number2;
+                            }
+                            st.thousands = !st.thousands;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, ".0+", 24.0, false).clicked() {
+                            if st.num_fmt == NumberFmt::General {
+                                st.num_fmt = NumberFmt::Number2;
+                            }
+                            let d = if st.decimals == 0 { 2 } else { st.decimals };
+                            st.decimals = (d + 1).min(6);
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, ".0-", 24.0, false).clicked() {
+                            if st.num_fmt == NumberFmt::General {
+                                st.num_fmt = NumberFmt::Number2;
+                            }
+                            let d = if st.decimals == 0 { 2 } else { st.decimals };
+                            st.decimals = d.saturating_sub(1).max(1);
+                            style_dirty = true;
+                        }
+                    });
+                });
+            });
+            if num_launch {
+                fired = Some("home.format_cells");
+            }
+
+            // 5. Styles group (3 tight 22px rows = 66px exact fit inside 92px ribbon)
+            widgets::ribbon_group(ui, &t, "Styles", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if widgets::small_button(ui, &t, Icon::CondFmt, "Cond Fmt", 76.0)
+                        .on_hover_text("Conditional Formatting Rules")
+                        .clicked()
+                    {
+                        fired = Some("home.cond_format");
+                    }
+                    if widgets::small_button(ui, &t, Icon::Table, "Table", 76.0)
+                        .on_hover_text("Format as Table")
+                        .clicked()
+                    {
+                        fired = Some("home.table_style");
+                    }
+                    if widgets::small_button(ui, &t, Icon::StylePreset, "Cell Style", 76.0)
+                        .on_hover_text("Cycle Cell Style Preset")
+                        .clicked()
+                    {
+                        fired = Some("home.cell_style");
+                    }
+                });
+            });
+
+            // 6. Cells group
+            widgets::ribbon_group(ui, &t, "Cells", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(6.0);
+                    if widgets::small_button(ui, &t, Icon::RowInsert, "Insert", 58.0).clicked() {
+                        fired = Some("home.insert_row");
+                    }
+                    if widgets::small_button(ui, &t, Icon::Trash, "Delete", 58.0).clicked() {
+                        fired = Some("home.delete_row");
+                    }
+                });
+                if widgets::big_button(ui, &t, Icon::Palette, "Format", false).clicked() {
+                    fired = Some("home.format_cells");
+                }
+            });
+
+            // 7. Editing group
+            widgets::ribbon_group(ui, &t, "Editing", |ui| {
+                let (m_r, d_r) = widgets::split_button(ui, &t, Icon::Sum, "AutoSum");
+                if m_r.on_hover_text("Insert SUM formula").clicked() {
+                    fired = Some("home.autosum");
+                    close_popovers = true;
+                }
+                let d_r_pos = d_r.rect.left_bottom();
+                if d_r.on_hover_text("More functions").clicked() {
+                    app.autosum_menu_open = if app.autosum_menu_open.is_some() {
+                        None
+                    } else {
+                        Some(d_r_pos)
+                    };
+                    app.fill_palette_open = None;
+                    app.fg_palette_open = None;
+                    app.paste_menu_open = None;
+                }
+                if widgets::big_button(ui, &t, Icon::Search, "Find", false).clicked() {
+                    fired = Some("home.find");
+                }
+                if widgets::big_button(ui, &t, Icon::Clear, "Clear", false).clicked() {
+                    fired = Some("home.clear");
+                }
+            });
+        });
+
+        // Floating swatch palettes & split menus
+        const SWATCHES: &[[u8; 3]] = &[
+            [0x1B, 0x20, 0x28], [0x5B, 0x65, 0x73], [0x0E, 0x6E, 0x48], [0x1D, 0x5F, 0xA8],
+            [0xB3, 0x26, 0x1E], [0x9E, 0x62, 0x00], [0xD8, 0xF3, 0xE6], [0xDC, 0xEA, 0xFB],
+            [0xFF, 0xF3, 0xCD], [0xFD, 0xE2, 0xE1], [0xE4, 0xE9, 0xF0], [0xFF, 0xFF, 0xFF],
+        ];
+        if let Some(pos) = app.fill_palette_open {
+            egui::Area::new(egui::Id::new("fill_palette_pop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .show(ctx, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(6)).show(ui, |ui| {
+                        ui.label(egui::RichText::new("Fill Color").size(10.5).color(t.text_secondary));
+                        for chunk in SWATCHES.chunks(6) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                for &rgb in chunk {
+                                    let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                                    ui.painter().rect_filled(sr, 2.0, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                                    ui.painter().rect_stroke(sr, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                                    if sresp.clicked() {
+                                        app.last_fill_rgb = rgb;
+                                        apply_bg = Some(Some(rgb));
+                                        close_popovers = true;
+                                    }
+                                }
+                            });
+                        }
+                        if ui.small_button("No Fill").clicked() {
+                            apply_bg = Some(None);
+                            close_popovers = true;
+                        }
+                    });
+                });
+        }
+        if let Some(pos) = app.fg_palette_open {
+            egui::Area::new(egui::Id::new("fg_palette_pop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .show(ctx, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(6)).show(ui, |ui| {
+                        ui.label(egui::RichText::new("Font Color").size(10.5).color(t.text_secondary));
+                        for chunk in SWATCHES.chunks(6) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                for &rgb in chunk {
+                                    let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                                    ui.painter().rect_filled(sr, 2.0, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                                    ui.painter().rect_stroke(sr, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                                    if sresp.clicked() {
+                                        app.last_fg_rgb = rgb;
+                                        apply_fg = Some(Some(rgb));
+                                        close_popovers = true;
+                                    }
+                                }
+                            });
+                        }
+                        if ui.small_button("Automatic").clicked() {
+                            apply_fg = Some(None);
+                            close_popovers = true;
+                        }
+                    });
+                });
+        }
+        if let Some(pos) = app.paste_menu_open {
+            egui::Area::new(egui::Id::new("paste_menu_pop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .show(ctx, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(4)).show(ui, |ui| {
+                        ui.set_min_width(130.0);
+                        for (lbl, mode) in [
+                            ("Paste Values", PasteMode::Values),
+                            ("Paste Formulas", PasteMode::Formulas),
+                            ("Paste Formatting", PasteMode::Formatting),
+                        ] {
+                            if ui.selectable_label(false, lbl).clicked() {
+                                let (rows, cols) = app.model.paste_range_mode(ar, ac, mode);
+                                app.sync_formula_bar();
+                                app.model.status_msg = format!("{lbl} ({rows}x{cols})");
+                                close_popovers = true;
+                            }
+                        }
+                    });
+                });
+        }
+        if let Some(pos) = app.autosum_menu_open {
+            egui::Area::new(egui::Id::new("autosum_menu_pop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .show(ctx, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(4)).show(ui, |ui| {
+                        ui.set_min_width(110.0);
+                        for fn_name in ["SUM", "AVERAGE", "COUNT", "MIN", "MAX"] {
+                            if ui.selectable_label(false, fn_name).clicked() {
+                                let col_l = col_index_to_label(ac).unwrap_or_else(|_| "A".to_owned());
+                                let formula = format!("={fn_name}({col_l}1:{col_l}{})", ar.saturating_sub(1).max(1));
+                                app.model.set_cell_raw(ar, ac, &formula);
+                                app.sync_formula_bar();
+                                app.model.status_msg = format!("Inserted {formula}");
+                                close_popovers = true;
+                            }
+                        }
+                    });
+                });
+        }
+
+        if let Some(bg) = apply_bg {
+            st.bg_rgb = bg;
+            style_dirty = true;
+        }
+        if let Some(fg) = apply_fg {
+            st.fg_rgb = fg;
+            style_dirty = true;
+        }
+        if style_dirty {
+            for r in r0..=r1 {
+                for c in c0..=c1 {
+                    app.model.set_style(r, c, st);
+                }
+            }
+        }
+        if close_popovers {
+            app.fill_palette_open = None;
+            app.fg_palette_open = None;
+            app.paste_menu_open = None;
+            app.autosum_menu_open = None;
+        }
+        if let Some(cmd) = fired {
+            let _ = app.run_command(ctx, cmd, "");
+        }
+    }

@@ -119,6 +119,7 @@ pub fn show_format_dialog(
             ui.separator();
             ui.label(egui::RichText::new("Alignment").strong().color(tokens.text_primary));
             ui.horizontal(|ui| {
+                ui.selectable_value(&mut state.draft.align, HAlign::Auto, "Auto");
                 ui.selectable_value(&mut state.draft.align, HAlign::Left, "Left");
                 ui.selectable_value(&mut state.draft.align, HAlign::Center, "Center");
                 ui.selectable_value(&mut state.draft.align, HAlign::Right, "Right");
@@ -1267,6 +1268,11 @@ impl Default for ChartBuilderDialogState {
     }
 }
 
+pub enum ChartDialogAction {
+    None,
+    InsertOnSheet,
+}
+
 /// Live Bar / Line / Pie chart preview rendered purely via `egui::Painter`.
 pub fn show_chart_builder_dialog(
     ctx: &Context,
@@ -1274,10 +1280,11 @@ pub fn show_chart_builder_dialog(
     state: &mut ChartBuilderDialogState,
     model: &DesktopModel,
     bounds: (u32, u32, u32, u32),
-) {
+) -> ChartDialogAction {
     if !state.open {
-        return;
+        return ChartDialogAction::None;
     }
+    let mut action = ChartDialogAction::None;
     let mut open = state.open;
     let (labels, values) = model.numeric_series_in_bounds(bounds.0, bounds.1, bounds.2, bounds.3);
     let palette = [
@@ -1427,11 +1434,22 @@ pub fn show_chart_builder_dialog(
                 if ui.button("Close").clicked() {
                     state.open = false;
                 }
+                let ins_btn = egui::Button::new(
+                    egui::RichText::new("Insert on Sheet")
+                        .color(tokens.text_on_accent)
+                        .strong(),
+                )
+                .fill(tokens.accent);
+                if ui.add(ins_btn).clicked() {
+                    action = ChartDialogAction::InsertOnSheet;
+                    state.open = false;
+                }
             });
         });
     if !open {
         state.open = false;
     }
+    action
 }
 
 #[derive(Debug, Clone)]

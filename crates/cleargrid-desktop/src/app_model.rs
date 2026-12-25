@@ -58,9 +58,18 @@ pub enum PasteMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HAlign {
     #[default]
+    Auto,
     Left,
     Center,
     Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CellValueKind {
+    Empty,
+    Text,
+    Numeric,
+    BoolOrError,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -107,6 +116,7 @@ pub struct CellStyle {
     pub wrap_text: bool,
     pub decimals: u8,
     pub thousands: bool,
+    pub neg_red: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,6 +251,8 @@ pub struct DesktopModel {
     pub checkboxes: BTreeMap<(u32, u32), bool>,
     pub hyperlinks: BTreeMap<(u32, u32), String>,
     pub sparklines: BTreeMap<(u32, u32), Vec<f64>>,
+    pub sheet_charts: Vec<crate::sheet_chart::SheetChart>,
+    pub next_chart_id: u64,
     pub print_area: Option<(u32, u32, u32, u32)>,
     pub print_scale: u32,
     pub page_margins: u8,
@@ -307,6 +319,8 @@ impl DesktopModel {
             checkboxes: BTreeMap::new(),
             hyperlinks: BTreeMap::new(),
             sparklines: BTreeMap::new(),
+            sheet_charts: Vec::new(),
+            next_chart_id: 1,
             print_area: None,
             print_scale: 100,
             page_margins: 0,
@@ -467,31 +481,73 @@ impl DesktopModel {
     }
 
     pub fn display_styled(&self, r: u32, c: u32) -> String {
+        self.display_styled_meta(r, c).0
+    }
+
+    /// Returns `(display_text, optional_color_override_rgb, value_kind)` for grid rendering.
+    /// Supports `[Red]` negative styling on `Currency`/`Number2` (when `neg_red` is true or
+    /// format is `Currency` with a negative value) and classifies numeric/bool/error/text
+    /// for Excel-style default alignment and `###` numeric overflow.
+    pub fn display_styled_meta(&self, r: u32, c: u32) -> (String, Option<[u8; 3]>, CellValueKind) {
         let base = self.display_of(r, c);
         if base.is_empty() {
-            return base;
+            return (base, None, CellValueKind::Empty);
+        }
+        let upper = base.to_ascii_uppercase();
+        if upper == "TRUE" || upper == "FALSE" || (base.starts_with('#') && (base.ends_with('!') || base.ends_with('?') || base == "#N/A")) {
+            let color = if base.starts_with('#') {
+                Some([0xC4, 0x2B, 0x1C])
+            } else {
+                None
+            };
+            return (base, color, CellValueKind::BoolOrError);
         }
         let st = self.style_of(r, c);
         let fmt = st.num_fmt;
-        if fmt == NumberFmt::General || fmt == NumberFmt::Text {
-            return base;
+        if fmt == NumberFmt::Text {
+            return (base, None, CellValueKind::Text);
         }
         let Ok(n) = base.parse::<f64>() else {
-            return base;
+            return (base, None, CellValueKind::Text);
         };
+        let is_neg = n < 0.0;
+        let color_override = if is_neg && (st.neg_red || fmt == NumberFmt::Currency) {
+            Some([0xC4, 0x2B, 0x1C])
+        } else {
+            None
+        };
+        if fmt == NumberFmt::General {
+            return (base, color_override, CellValueKind::Numeric);
+        }
         let dec = if st.decimals == 0 { 2 } else { usize::from(st.decimals.min(6)) };
         let formatted = match fmt {
             NumberFmt::Number2 => format!("{n:.dec$}"),
-            NumberFmt::Currency => format!("${n:.dec$}"),
+            NumberFmt::Currency => {
+                if is_neg {
+                    format!("-${:.dec$}", n.abs())
+                } else {
+                    format!("${n:.dec$}")
+                }
+            }
             NumberFmt::Percent => format!("{:.1}%", n * 100.0),
             NumberFmt::Date => format!("Serial {}", n.round() as i64),
-            NumberFmt::General | NumberFmt::Text => return base,
+            NumberFmt::General | NumberFmt::Text => return (base, color_override, CellValueKind::Numeric),
         };
-        if st.thousands && (fmt == NumberFmt::Number2 || fmt == NumberFmt::Currency) {
+        let out = if st.thousands && (fmt == NumberFmt::Number2 || fmt == NumberFmt::Currency) {
             add_thousands_sep(&formatted)
         } else {
             formatted
-        }
+        };
+        (out, color_override, CellValueKind::Numeric)
+    }
+
+    pub fn insert_sheet_chart(&mut self, title: String, chart_type: u8, bounds: (u32, u32, u32, u32)) -> u64 {
+        let id = self.next_chart_id;
+        self.next_chart_id += 1;
+        let ch = crate::sheet_chart::SheetChart::new(id, title, chart_type, bounds);
+        self.sheet_charts.push(ch);
+        self.status_msg = format!("Inserted chart on sheet (#{id})");
+        id
     }
 
     pub fn eval_cond_format(&self, r: u32, c: u32) -> Option<CondPreset> {

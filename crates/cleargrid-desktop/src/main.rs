@@ -5,7 +5,13 @@ mod app_model;
 mod control;
 mod dialogs;
 mod fn_catalog;
+mod formula_bar;
+mod grid_editor;
+mod grid_interact;
+mod grid_paint;
 mod icons;
+mod ribbon;
+mod sheet_chart;
 mod snapshot;
 mod theme;
 mod widgets;
@@ -60,7 +66,14 @@ fn main() -> eframe::Result<()> {
         "--bench-scroll",
         "--tab",
         "--dialog",
+        "--size",
     ];
+    let (win_w, win_h) = arg_value(&args, "--size")
+        .and_then(|s| {
+            let (w, h) = s.split_once('x')?;
+            Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+        })
+        .unwrap_or((1180.0, 720.0));
     let mut initial_file: Option<PathBuf> = None;
     let mut i = 1;
     while i < args.len() {
@@ -78,7 +91,7 @@ fn main() -> eframe::Result<()> {
 
     let viewport = egui::ViewportBuilder::default()
         .with_title("ClearGrid")
-        .with_inner_size([1180.0, 720.0])
+        .with_inner_size([win_w, win_h])
         .with_min_inner_size([960.0, 560.0]);
 
     let native_options = eframe::NativeOptions {
