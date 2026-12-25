@@ -205,12 +205,14 @@ fn fn_edate(args: &[CellValue]) -> Result<CellValue, CellError> {
 
 fn fn_weekday(args: &[CellValue]) -> Result<CellValue, CellError> {
     let serial = as_number(args.first().ok_or(CellError::Value)?)?.floor() as i64;
+    if serial < 0 {
+        return Err(CellError::Num);
+    }
     let return_type = args.get(1).map_or(Ok(1), |v| as_number(v).map(|n| n.trunc() as i32))?;
-    // Serial 1 = 1900-01-01 (Sunday in spreadsheet 1900 convention).
-    let (y, m, d) = serial_1900_to_civil(serial)?;
-    let days = days_from_civil(y, m, d);
-    // 1970-01-01 was Thursday (4 with Sun=0).
-    let dow_sun0 = (days + 4).rem_euclid(7);
+    // Exact Excel 1900 serial weekday convention (Lotus 1900-02-29 bug):
+    // serial 0 (1900-01-00) = Sat (dow_sun0=6), serial 1 (1900-01-01) = Sun (dow_sun0=0),
+    // serial 60 (1900-02-29) = Wed (dow_sun0=3), serial 61 (1900-03-01) = Thu (dow_sun0=4).
+    let dow_sun0 = (serial + 6).rem_euclid(7);
     let val = match return_type {
         1 => dow_sun0 + 1,
         2 => ((dow_sun0 + 6) % 7) + 1,

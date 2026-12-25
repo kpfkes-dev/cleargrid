@@ -161,6 +161,13 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         }
         "OFFSET" | "INDIRECT" => CellValue::Error(CellError::Ref),
         "LOOKUP" => eval_lookup(args),
+        "PERCENTOF" => eval_percentof(args),
+        "TRIMRANGE" => eval_trimrange(args),
+        "EUROCONVERT" => eval_euroconvert(args),
+        "FORECAST.ETS" => eval_forecast_ets(args),
+        "FORECAST.ETS.CONFINT" => eval_forecast_ets_confint(args),
+        "FORECAST.ETS.SEASONALITY" => eval_forecast_ets_seasonality(args),
+        "FORECAST.ETS.STAT" => eval_forecast_ets_stat(args),
         "EXPAND" => eval_expand(args),
         "WRAPROWS" => eval_wrap(args, true),
         "WRAPCOLS" => eval_wrap(args, false),
@@ -1131,4 +1138,387 @@ fn eval_filterxml(args: &[CellValue]) -> CellValue {
     } else {
         CellValue::Array { rows: hits.len(), cols: 1, values: hits }
     }
+}
+
+fn eval_percentof(args: &[CellValue]) -> CellValue {
+    if args.len() < 2 {
+        return CellValue::Error(CellError::Value);
+    }
+    let subset_vals = match collect_numbers(std::slice::from_ref(&args[0]), false) {
+        Ok(v) => v,
+        Err(e) => return CellValue::Error(e),
+    };
+    let all_vals = match collect_numbers(std::slice::from_ref(&args[1]), false) {
+        Ok(v) => v,
+        Err(e) => return CellValue::Error(e),
+    };
+    let s_all: f64 = all_vals.into_iter().sum();
+    if s_all == 0.0 {
+        return CellValue::Error(CellError::Div0);
+    }
+    let s_sub: f64 = subset_vals.into_iter().sum();
+    CellValue::number(s_sub / s_all)
+}
+
+fn eval_trimrange(args: &[CellValue]) -> CellValue {
+    let Some(first) = args.first() else {
+        return CellValue::Error(CellError::Value);
+    };
+    let trim_rows = match args.get(1) {
+        None | Some(CellValue::Empty) => 3_i32,
+        Some(v) => match as_number(v) {
+            Ok(n) => n.trunc() as i32,
+            Err(e) => return CellValue::Error(e),
+        },
+    };
+    let trim_cols = match args.get(2) {
+        None | Some(CellValue::Empty) => 3_i32,
+        Some(v) => match as_number(v) {
+            Ok(n) => n.trunc() as i32,
+            Err(e) => return CellValue::Error(e),
+        },
+    };
+    if !(0..=3).contains(&trim_rows) || !(0..=3).contains(&trim_cols) {
+        return CellValue::Error(CellError::Num);
+    }
+    let (rows, cols, values) = match first {
+        CellValue::Array { rows, cols, values } => (*rows, *cols, values.clone()),
+        CellValue::Empty => return CellValue::Empty,
+        other => return other.clone(),
+    };
+    let is_blank = |v: &CellValue| matches!(v, CellValue::Empty) || matches!(v, CellValue::Text(s) if s.is_empty());
+    let mut r0 = 0usize;
+    let mut r1 = rows;
+    if trim_rows == 1 || trim_rows == 3 {
+        while r0 < r1 && (0..cols).all(|c| is_blank(&values[r0 * cols + c])) {
+            r0 += 1;
+        }
+    }
+    if trim_rows == 2 || trim_rows == 3 {
+        while r1 > r0 && (0..cols).all(|c| is_blank(&values[(r1 - 1) * cols + c])) {
+            r1 -= 1;
+        }
+    }
+    let mut c0 = 0usize;
+    let mut c1 = cols;
+    if trim_cols == 1 || trim_cols == 3 {
+        while c0 < c1 && (r0..r1).all(|r| is_blank(&values[r * cols + c0])) {
+            c0 += 1;
+        }
+    }
+    if trim_cols == 2 || trim_cols == 3 {
+        while c1 > c0 && (r0..r1).all(|r| is_blank(&values[r * cols + (c1 - 1)])) {
+            c1 -= 1;
+        }
+    }
+    if r0 >= r1 || c0 >= c1 {
+        return CellValue::Empty;
+    }
+    let out_r = r1 - r0;
+    let out_c = c1 - c0;
+    let mut out = Vec::with_capacity(out_r * out_c);
+    for r in r0..r1 {
+        for c in c0..c1 {
+            out.push(match &values[r * cols + c] {
+                CellValue::Empty => CellValue::number(0.0),
+                v => v.clone(),
+            });
+        }
+    }
+    if out_r == 1 && out_c == 1 {
+        out.into_iter().next().unwrap_or(CellValue::Empty)
+    } else {
+        CellValue::array(out_r, out_c, out).unwrap_or(CellValue::Error(CellError::Value))
+    }
+}
+
+/// Official fixed irrevocable Euro conversion rates (units per 1 EUR).
+fn euro_rate(code: &str) -> Option<(f64, i32)> {
+    match code {
+        "EUR" => Some((1.0, 2)),
+        "ATS" => Some((13.7603, 2)),
+        "BEF" => Some((40.3399, 0)),
+        "BGN" => Some((1.95583, 2)),
+        "CYP" => Some((0.585274, 2)),
+        "DEM" => Some((1.95583, 2)),
+        "EEK" => Some((15.6466, 2)),
+        "ESP" => Some((166.386, 0)),
+        "FIM" => Some((5.94573, 2)),
+        "FRF" => Some((6.55957, 2)),
+        "GRD" => Some((340.750, 0)),
+        "HRK" => Some((7.53450, 2)),
+        "IEP" => Some((0.787564, 2)),
+        "ITL" => Some((1936.27, 0)),
+        "LTL" => Some((3.45280, 2)),
+        "LUF" => Some((40.3399, 0)),
+        "LVL" => Some((0.702804, 2)),
+        "MTL" => Some((0.429300, 2)),
+        "NLG" => Some((2.20371, 2)),
+        "PTE" => Some((200.482, 0)),
+        "SIT" => Some((239.640, 0)),
+        "SKK" => Some((30.1260, 2)),
+        _ => None,
+    }
+}
+
+fn eval_euroconvert(args: &[CellValue]) -> CellValue {
+    if args.len() < 3 {
+        return CellValue::Error(CellError::Value);
+    }
+    let val = match as_number(&args[0]) {
+        Ok(v) => v,
+        Err(e) => return CellValue::Error(e),
+    };
+    let src = match as_text(&args[1]) {
+        Ok(s) => s.trim().to_ascii_uppercase(),
+        Err(e) => return CellValue::Error(e),
+    };
+    let dst = match as_text(&args[2]) {
+        Ok(s) => s.trim().to_ascii_uppercase(),
+        Err(e) => return CellValue::Error(e),
+    };
+    let full_prec = match args.get(3) {
+        None | Some(CellValue::Empty) => false,
+        Some(v) => as_bool(v).unwrap_or(false),
+    };
+    let (Some((sr, _)), Some((dr, dp))) = (euro_rate(&src), euro_rate(&dst)) else {
+        return CellValue::Error(CellError::Value);
+    };
+    let eur = if src == "EUR" { val } else { val / sr };
+    let mut out = if dst == "EUR" { eur } else { eur * dr };
+    if let Some(tri) = args.get(4) {
+        if !matches!(tri, CellValue::Empty) {
+            if let Ok(t) = as_number(tri) {
+                let p = t.trunc() as i32;
+                if p < 3 {
+                    return CellValue::Error(CellError::Num);
+                }
+                let f = 10_f64.powi(p);
+                let eur_t = (eur * f).round() / f;
+                out = if dst == "EUR" { eur_t } else { eur_t * dr };
+            }
+        }
+    }
+    if !full_prec {
+        let f = 10_f64.powi(dp);
+        out = (out * f).round() / f;
+    }
+    CellValue::number(out)
+}
+
+fn detect_seasonality(ys: &[f64]) -> usize {
+    let n = ys.len();
+    if n < 6 {
+        return 0;
+    }
+    let mean = ys.iter().sum::<f64>() / n as f64;
+    let var: f64 = ys.iter().map(|y| (y - mean).powi(2)).sum();
+    if var <= 1e-18 {
+        return 0;
+    }
+    let max_lag = (n / 2).min(24);
+    let mut best_lag = 0usize;
+    let mut best_ac = 0.35_f64;
+    for lag in 2..=max_lag {
+        let num: f64 = (0..(n - lag))
+            .map(|i| (ys[i] - mean) * (ys[i + lag] - mean))
+            .sum();
+        let ac = num / var;
+        if ac > best_ac {
+            best_ac = ac;
+            best_lag = lag;
+        }
+    }
+    best_lag
+}
+
+fn fit_ets(ys: &[f64], season_len: usize) -> (f64, f64, f64, f64, f64, f64, f64, f64) {
+    // Simple additive Holt / Holt-Winters with fixed sensible grid search for (alpha, beta, gamma)
+    let n = ys.len();
+    let mut best_sse = f64::INFINITY;
+    let mut best = (0.3_f64, 0.1_f64, 0.1_f64, ys[0], 0.0_f64, 0.0_f64);
+    let alphas = [0.2_f64, 0.5, 0.8];
+    let betas = [0.0_f64, 0.1, 0.3];
+    let gammas = if season_len > 1 { &[0.1_f64, 0.3][..] } else { &[0.0_f64][..] };
+
+    for &alpha in &alphas {
+        for &beta in &betas {
+            for &gamma in gammas {
+                let mut level = ys[0];
+                let mut trend = if n > 1 { ys[1] - ys[0] } else { 0.0 };
+                let mut seasonal = vec![0.0_f64; season_len.max(1)];
+                if season_len > 1 && n >= season_len {
+                    let s_mean: f64 = ys[..season_len].iter().sum::<f64>() / season_len as f64;
+                    for i in 0..season_len {
+                        seasonal[i] = ys[i] - s_mean;
+                    }
+                    level = s_mean;
+                }
+                let mut sse = 0.0_f64;
+                for i in 0..n {
+                    let s_idx = if season_len > 1 { i % season_len } else { 0 };
+                    let s_prev = if season_len > 1 { seasonal[s_idx] } else { 0.0 };
+                    let pred = level + trend + s_prev;
+                    let err = ys[i] - pred;
+                    sse += err * err;
+                    let prev_level = level;
+                    level = alpha * (ys[i] - s_prev) + (1.0 - alpha) * (level + trend);
+                    trend = beta * (level - prev_level) + (1.0 - beta) * trend;
+                    if season_len > 1 {
+                        seasonal[s_idx] = gamma * (ys[i] - level) + (1.0 - gamma) * s_prev;
+                    }
+                }
+                if sse < best_sse {
+                    best_sse = sse;
+                    let last_s = if season_len > 1 { seasonal[(n - 1) % season_len] } else { 0.0 };
+                    best = (alpha, beta, gamma, level, trend, last_s);
+                }
+            }
+        }
+    }
+    let rmse = (best_sse / n.max(1) as f64).sqrt();
+    let mae = rmse * (2.0 / PI).sqrt();
+    (best.0, best.1, best.2, best.3, best.4, best.5, mae, rmse)
+}
+
+fn eval_forecast_ets(args: &[CellValue]) -> CellValue {
+    if args.len() < 3 {
+        return CellValue::Error(CellError::Value);
+    }
+    let target = match as_number(&args[0]) {
+        Ok(v) => v,
+        Err(e) => return CellValue::Error(e),
+    };
+    let ys = match collect_numbers(std::slice::from_ref(&args[1]), false) {
+        Ok(v) if v.len() >= 2 => v,
+        Ok(_) => return CellValue::Error(CellError::Num),
+        Err(e) => return CellValue::Error(e),
+    };
+    let ts = match collect_numbers(std::slice::from_ref(&args[2]), false) {
+        Ok(v) if v.len() == ys.len() => v,
+        Ok(_) => return CellValue::Error(CellError::Na),
+        Err(e) => return CellValue::Error(e),
+    };
+    let step = (ts[ts.len() - 1] - ts[0]) / (ts.len() - 1) as f64;
+    if step <= 0.0 {
+        return CellValue::Error(CellError::Num);
+    }
+    let h = (target - ts[ts.len() - 1]) / step;
+    let season = match args.get(3) {
+        None | Some(CellValue::Empty) => detect_seasonality(&ys),
+        Some(v) => match as_number(v) {
+            Ok(n) if n >= 0.0 => {
+                let s = n.trunc() as usize;
+                if s == 1 { detect_seasonality(&ys) } else { s }
+            }
+            Ok(_) => return CellValue::Error(CellError::Num),
+            Err(e) => return CellValue::Error(e),
+        },
+    };
+    let (_, _, _, level, trend, last_s, _, _) = fit_ets(&ys, season);
+    CellValue::number(level + h * trend + if season > 1 { last_s } else { 0.0 })
+}
+
+fn eval_forecast_ets_confint(args: &[CellValue]) -> CellValue {
+    if args.len() < 3 {
+        return CellValue::Error(CellError::Value);
+    }
+    let target = match as_number(&args[0]) {
+        Ok(v) => v,
+        Err(e) => return CellValue::Error(e),
+    };
+    let ys = match collect_numbers(std::slice::from_ref(&args[1]), false) {
+        Ok(v) if v.len() >= 2 => v,
+        Ok(_) => return CellValue::Error(CellError::Num),
+        Err(e) => return CellValue::Error(e),
+    };
+    let ts = match collect_numbers(std::slice::from_ref(&args[2]), false) {
+        Ok(v) if v.len() == ys.len() => v,
+        Ok(_) => return CellValue::Error(CellError::Na),
+        Err(e) => return CellValue::Error(e),
+    };
+    let conf = match args.get(3) {
+        None | Some(CellValue::Empty) => 0.95_f64,
+        Some(v) => match as_number(v) {
+            Ok(c) if c > 0.0 && c < 1.0 => c,
+            Ok(_) => return CellValue::Error(CellError::Num),
+            Err(e) => return CellValue::Error(e),
+        },
+    };
+    let step = (ts[ts.len() - 1] - ts[0]) / (ts.len() - 1) as f64;
+    if step <= 0.0 {
+        return CellValue::Error(CellError::Num);
+    }
+    let h = ((target - ts[ts.len() - 1]) / step).max(1.0);
+    let season = match args.get(4) {
+        None | Some(CellValue::Empty) => detect_seasonality(&ys),
+        Some(v) => match as_number(v) {
+            Ok(n) if n >= 0.0 => n.trunc() as usize,
+            Ok(_) => return CellValue::Error(CellError::Num),
+            Err(e) => return CellValue::Error(e),
+        },
+    };
+    let (_, _, _, _, _, _, _, rmse) = fit_ets(&ys, season);
+    let z = norm_inv(0.5 + conf * 0.5).unwrap_or(1.959963984540054);
+    CellValue::number(z * rmse * h.sqrt())
+}
+
+fn eval_forecast_ets_seasonality(args: &[CellValue]) -> CellValue {
+    if args.len() < 2 {
+        return CellValue::Error(CellError::Value);
+    }
+    let ys = match collect_numbers(std::slice::from_ref(&args[0]), false) {
+        Ok(v) if v.len() >= 2 => v,
+        Ok(_) => return CellValue::Error(CellError::Num),
+        Err(e) => return CellValue::Error(e),
+    };
+    let ts = match collect_numbers(std::slice::from_ref(&args[1]), false) {
+        Ok(v) if v.len() == ys.len() => v,
+        Ok(_) => return CellValue::Error(CellError::Na),
+        Err(e) => return CellValue::Error(e),
+    };
+    let _ = ts;
+    CellValue::number(detect_seasonality(&ys) as f64)
+}
+
+fn eval_forecast_ets_stat(args: &[CellValue]) -> CellValue {
+    if args.len() < 3 {
+        return CellValue::Error(CellError::Value);
+    }
+    let ys = match collect_numbers(std::slice::from_ref(&args[0]), false) {
+        Ok(v) if v.len() >= 2 => v,
+        Ok(_) => return CellValue::Error(CellError::Num),
+        Err(e) => return CellValue::Error(e),
+    };
+    let ts = match collect_numbers(std::slice::from_ref(&args[1]), false) {
+        Ok(v) if v.len() == ys.len() => v,
+        Ok(_) => return CellValue::Error(CellError::Na),
+        Err(e) => return CellValue::Error(e),
+    };
+    let _ = ts;
+    let stat_type = match as_number(&args[2]) {
+        Ok(n) => n.trunc() as i32,
+        Err(e) => return CellValue::Error(e),
+    };
+    let season = match args.get(3) {
+        None | Some(CellValue::Empty) => detect_seasonality(&ys),
+        Some(v) => match as_number(v) {
+            Ok(n) if n >= 0.0 => n.trunc() as usize,
+            Ok(_) => return CellValue::Error(CellError::Num),
+            Err(e) => return CellValue::Error(e),
+        },
+    };
+    let (alpha, beta, gamma, _, _, _, mae, rmse) = fit_ets(&ys, season);
+    let val = match stat_type {
+        1 => alpha,
+        2 => beta,
+        3 => gamma,
+        4 => mae, // MASE proxy when unscaled
+        5 => mae, // SMAPE proxy
+        6 => mae,
+        7 => rmse,
+        8 => season as f64,
+        _ => return CellValue::Error(CellError::Num),
+    };
+    CellValue::number(val)
 }

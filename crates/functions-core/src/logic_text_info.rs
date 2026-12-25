@@ -7,6 +7,24 @@ use crate::helpers::{as_bool, as_number, as_text, first_error, flatten_values};
 pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
     let res = match name {
         // Logical
+        "TRUE" => Ok(CellValue::Bool(true)),
+        "FALSE" => Ok(CellValue::Bool(false)),
+        "HYPERLINK" => {
+            let Some(link) = args.first() else {
+                return Some(CellValue::Error(CellError::Value));
+            };
+            if let CellValue::Error(e) = link {
+                return Some(CellValue::Error(*e));
+            }
+            if let Some(friendly) = args.get(1) {
+                if let CellValue::Error(e) = friendly {
+                    return Some(CellValue::Error(*e));
+                }
+                Ok(friendly.clone())
+            } else {
+                Ok(link.clone())
+            }
+        }
         "IF" => fn_if(args),
         "IFS" => fn_ifs(args),
         "AND" => fn_and_or(args, true),

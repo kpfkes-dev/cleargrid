@@ -8,6 +8,17 @@ use formula_parser::{parse_formula, BinaryOp, Expr, SheetPrefix, UnaryOp};
 /// Callback trait for resolving worksheet functions (implemented by `functions-core`).
 pub trait FunctionHandler {
     fn call(&self, name: &str, args: &[CellValue]) -> Option<CellValue>;
+
+    /// Optional hook allowing handlers to evaluate special-form / higher-order
+    /// formulas (`LET`, `LAMBDA`, `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`,
+    /// `MAKEARRAY`, `GROUPBY`, `PIVOTBY`) against a live sheet-aware evaluator.
+    fn eval_special_formula(
+        &self,
+        _formula: &str,
+        _eval_sub: &dyn Fn(&str) -> CellValue,
+    ) -> Option<CellValue> {
+        None
+    }
 }
 
 /// Evaluation context passed into `eval_expr`.
@@ -150,7 +161,7 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
     }
 }
 
-fn eval_arg_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
+pub fn eval_arg_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
     if let Expr::Binary {
         op: BinaryOp::Range,
         left,

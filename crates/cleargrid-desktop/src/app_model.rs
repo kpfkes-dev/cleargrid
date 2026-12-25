@@ -28,6 +28,14 @@ impl FunctionHandler for CombinedHandler {
             .call(name, args)
             .or_else(|| self.core.call(name, args))
     }
+
+    fn eval_special_formula(
+        &self,
+        formula: &str,
+        eval_sub: &dyn Fn(&str) -> CellValue,
+    ) -> Option<CellValue> {
+        self.core.eval_special_formula(formula, eval_sub)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

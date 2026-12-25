@@ -6,7 +6,7 @@ use std::time::Instant;
 use engine_core::{CellCoord, CellError, CellValue, DateSystem, Workbook, MAX_COLS, MAX_ROWS};
 use formula_parser::{parse_formula, Expr, ParseError, SheetPrefix};
 
-use crate::eval::{eval_expr, EvalContext, FunctionHandler};
+use crate::eval::{eval_arg_expr, eval_expr, EvalContext, FunctionHandler};
 
 /// Built-in volatile functions (ASCII case-insensitive).
 pub const VOLATILE_FUNCTIONS: &[&str] = &[
@@ -197,7 +197,17 @@ impl CalcEngine {
         key: CellKey,
         formula: impl AsRef<str>,
     ) -> Result<(), ParseError> {
-        let ast = parse_formula(formula.as_ref())?;
+        let raw = formula.as_ref();
+        let ast = match parse_formula(raw) {
+            Ok(a) => a,
+            Err(e) => {
+                if has_special_higher_order_syntax(raw) {
+                    Expr::Missing
+                } else {
+                    return Err(e);
+                }
+            }
+        };
         self.clear_formula_edges(key);
         self.clear_spill_for_anchor(key);
 
@@ -217,7 +227,7 @@ impl CalcEngine {
         self.formulas.insert(
             key,
             FormulaEntry {
-                raw: formula.as_ref().to_owned(),
+                raw: raw.to_owned(),
                 ast,
                 is_volatile,
             },
@@ -437,8 +447,8 @@ impl CalcEngine {
     }
 
     fn evaluate_single_cell(&mut self, key: CellKey, handler: Option<&dyn FunctionHandler>) {
-        let ast = match self.formulas.get(&key) {
-            Some(entry) => entry.ast.clone(),
+        let (raw, ast) = match self.formulas.get(&key) {
+            Some(entry) => (entry.raw.clone(), entry.ast.clone()),
             None => return,
         };
         *self.eval_counts.entry(key).or_insert(0) += 1;
@@ -452,7 +462,23 @@ impl CalcEngine {
                 current: key.coord,
                 handler,
             };
-            eval_expr(&ast, &ctx)
+            if has_special_higher_order_syntax(&raw) {
+                if let Some(h) = handler {
+                    let eval_sub = |sub: &str| match parse_formula(sub) {
+                        Ok(sub_ast) => eval_arg_expr(&sub_ast, &ctx),
+                        Err(_) => CellValue::Error(CellError::Value),
+                    };
+                    if let Some(v) = h.eval_special_formula(&raw, &eval_sub) {
+                        v
+                    } else {
+                        eval_expr(&ast, &ctx)
+                    }
+                } else {
+                    eval_expr(&ast, &ctx)
+                }
+            } else {
+                eval_expr(&ast, &ctx)
+            }
         };
         let elapsed_us = t0.elapsed().as_micros() as u64;
         self.eval_durations_us.insert(key, elapsed_us);
@@ -604,6 +630,23 @@ fn ast_has_volatile(expr: &Expr) -> bool {
         }
     }
     false
+}
+
+fn has_special_higher_order_syntax(raw: &str) -> bool {
+    let upper = raw.to_ascii_uppercase();
+    const MARKERS: [&str; 10] = [
+        "LET(",
+        "LAMBDA(",
+        "MAP(",
+        "REDUCE(",
+        "SCAN(",
+        "BYROW(",
+        "BYCOL(",
+        "MAKEARRAY(",
+        "GROUPBY(",
+        "PIVOTBY(",
+    ];
+    MARKERS.iter().any(|m| upper.contains(m))
 }
 
 fn collect_precedents(expr: &Expr, active_sheet: usize, wb: &Workbook, out: &mut BTreeSet<CellKey>) {

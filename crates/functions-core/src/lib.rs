@@ -34,6 +34,21 @@ impl FunctionHandler for CoreFunctions {
             .or_else(|| extended_pack4::dispatch(&upper, args))
             .or_else(|| extended_pack5::dispatch(&upper, args))
     }
+
+    fn eval_special_formula(
+        &self,
+        formula: &str,
+        eval_sub: &dyn Fn(&str) -> CellValue,
+    ) -> Option<CellValue> {
+        let rewritten = extended_pack3::rewrite_let_lambda(formula, eval_sub, 0);
+        if let Some(v) = extended_pack3::try_eval_let_lambda(&rewritten, eval_sub) {
+            return Some(v);
+        }
+        if rewritten != formula {
+            return Some(eval_sub(&rewritten));
+        }
+        None
+    }
 }
 
 struct CoreEvalCtx {
