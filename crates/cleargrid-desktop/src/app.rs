@@ -44,29 +44,87 @@ const ROW_HEADER_W: f32 = 36.0;
 const COL_HEADER_H: f32 = 20.0;
 
 fn install_native_ui_font(ctx: &Context) {
-    let candidates: &[&str] = &[
+    let mut fonts = egui::FontDefinitions::default();
+    let regular_candidates: &[&str] = &[
         "C:\\Windows\\Fonts\\segoeui.ttf",
         "/System/Library/Fonts/SFNS.ttf",
         "/System/Library/Fonts/Helvetica.ttc",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
     ];
-    for path in candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts.font_data.insert(
-                "native_ui".to_owned(),
-                egui::FontData::from_owned(bytes).into(),
-            );
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .insert(0, "native_ui".to_owned());
-            ctx.set_fonts(fonts);
-            return;
+    let bold_candidates: &[&str] = &[
+        "C:\\Windows\\Fonts\\segoeuib.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ];
+    let italic_candidates: &[&str] = &[
+        "C:\\Windows\\Fonts\\segoeuii.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+    ];
+    let bold_italic_candidates: &[&str] = &[
+        "C:\\Windows\\Fonts\\segoeuiz.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
+    ];
+
+    let mut load_into = |name: &str, candidates: &[&str]| -> bool {
+        for path in candidates {
+            if let Ok(bytes) = std::fs::read(path) {
+                fonts
+                    .font_data
+                    .insert(name.to_owned(), egui::FontData::from_owned(bytes).into());
+                return true;
+            }
         }
+        false
+    };
+
+    let has_reg = load_into("native_ui", regular_candidates);
+    let has_bold = load_into("native_ui_bold", bold_candidates);
+    let has_italic = load_into("native_ui_italic", italic_candidates);
+    let has_bi = load_into("native_ui_bi", bold_italic_candidates);
+
+    if has_reg {
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "native_ui".to_owned());
     }
+    let fallback = if has_reg { "native_ui" } else { "Ubuntu-Light" };
+    let bold_primary = if has_bold { "native_ui_bold" } else { fallback };
+    let italic_primary = if has_italic { "native_ui_italic" } else { fallback };
+    let bi_primary = if has_bi {
+        "native_ui_bi"
+    } else if has_bold {
+        "native_ui_bold"
+    } else {
+        fallback
+    };
+    fonts.families.insert(
+        egui::FontFamily::Name("ui_bold".into()),
+        vec![bold_primary.to_owned(), fallback.to_owned()],
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name("ui_italic".into()),
+        vec![italic_primary.to_owned(), fallback.to_owned()],
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name("ui_bold_italic".into()),
+        vec![bi_primary.to_owned(), fallback.to_owned()],
+    );
+    ctx.set_fonts(fonts);
+}
+
+fn cell_font_id(size: f32, bold: bool, italic: bool) -> FontId {
+    let family = match (bold, italic) {
+        (true, true) => egui::FontFamily::Name("ui_bold_italic".into()),
+        (true, false) => egui::FontFamily::Name("ui_bold".into()),
+        (false, true) => egui::FontFamily::Name("ui_italic".into()),
+        (false, false) => egui::FontFamily::Proportional,
+    };
+    FontId::new(size, family)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +202,8 @@ pub struct ClearGridApp {
     // Drag interactions
     resizing_col: Option<(u32, f32, u32)>,
     resizing_row: Option<(u32, f32, u32)>,
+    scrolling_v: Option<(f32, f32)>, // (pointer_y, initial_scroll_y)
+    scrolling_h: Option<(f32, f32)>, // (pointer_x, initial_scroll_x)
     fill_dragging: bool,
     fill_target: Option<(u32, u32)>,
     selecting_drag: bool,
@@ -179,7 +239,7 @@ impl ClearGridApp {
         style.spacing.item_spacing = Vec2::new(6.0, 4.0);
         style.spacing.button_padding = Vec2::new(8.0, 4.0);
         style.animation_time = 0.0;
-        style.visuals.widgets.noninteractive.corner_radius = 4.0.into();
+        style.visuals.widgets.noninteractive.corner_radius = 2.0.into();
         cc.egui_ctx.set_style(style);
 
         let control = opts.control_port.and_then(|port| match ControlServer::start(port) {
@@ -250,6 +310,8 @@ impl ClearGridApp {
             rename_buf: String::new(),
             resizing_col: None,
             resizing_row: None,
+            scrolling_v: None,
+            scrolling_h: None,
             fill_dragging: false,
             fill_target: None,
             selecting_drag: false,
@@ -1253,7 +1315,7 @@ impl ClearGridApp {
         // 2. Ribbon tabs + unified dense grouped ribbon body
         let tabs = widgets::ribbon_tabs();
         TopBottomPanel::top("ribbon_tabs")
-            .exact_height(26.0)
+            .exact_height(24.0)
             .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(8, 0)))
             .show(ctx, |ui| {
                 let bar_r = ui.max_rect();
@@ -1266,13 +1328,13 @@ impl ClearGridApp {
                     for (idx, (name, _)) in tabs.iter().enumerate() {
                         let active = self.active_ribbon_tab == idx;
                         let tab_w = if name.len() > 8 { 94.0 } else { 70.0 };
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 25.0), Sense::click());
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 23.0), Sense::click());
                         let bg = if resp.hovered() && !active {
                             t.bg_hover
                         } else {
                             Color32::TRANSPARENT
                         };
-                        ui.painter().rect_filled(rect, 3.0, bg);
+                        ui.painter().rect_filled(rect, 2.0, bg);
                         if active {
                             // Crisp modern 2px bottom accent underline (no grey box border)
                             ui.painter().line_segment(
@@ -1284,7 +1346,11 @@ impl ClearGridApp {
                             rect.center(),
                             Align2::CENTER_CENTER,
                             *name,
-                            FontId::proportional(12.0),
+                            if active {
+                                cell_font_id(11.5, true, false)
+                            } else {
+                                FontId::proportional(11.5)
+                            },
                             if active { t.text_primary } else { t.text_secondary },
                         );
                         if resp.clicked() {
@@ -1300,16 +1366,16 @@ impl ClearGridApp {
             .unwrap_or(&[]);
 
         TopBottomPanel::top("ribbon_body")
-            .exact_height(108.0)
+            .exact_height(92.0)
             .frame(
                 Frame::new()
                     .fill(t.bg_ribbon)
-                    .inner_margin(Margin::symmetric(8, 6)),
+                    .inner_margin(Margin::symmetric(8, 4)),
             )
             .show(ctx, |ui| {
                 let body_r = ui.max_rect();
                 ui.painter().line_segment(
-                    [Pos2::new(body_r.left() - 8.0, body_r.bottom() + 6.0), Pos2::new(body_r.right() + 8.0, body_r.bottom() + 6.0)],
+                    [Pos2::new(body_r.left() - 8.0, body_r.bottom() + 4.0), Pos2::new(body_r.right() + 8.0, body_r.bottom() + 4.0)],
                     Stroke::new(1.0, t.border),
                 );
                 if self.active_ribbon_tab == 1 {
@@ -1474,14 +1540,15 @@ impl ClearGridApp {
         // 3. Formula Bar (toggleable via View -> fx Bar)
         if self.show_formula_bar {
         TopBottomPanel::top("formula_bar")
-            .exact_height(32.0)
+            .exact_height(26.0)
             .frame(
                 Frame::new()
                     .fill(t.bg_panel)
-                    .inner_margin(Margin::symmetric(8, 4)),
+                    .inner_margin(Margin::symmetric(6, 2)),
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
                     let active_addr = format!(
                         "{}{}",
                         col_index_to_label(self.selection.active_col).unwrap_or_default(),
@@ -1490,39 +1557,38 @@ impl ClearGridApp {
                     Frame::new()
                         .fill(t.bg_input)
                         .stroke(Stroke::new(1.0, t.border))
-                        .corner_radius(3.0)
-                        .inner_margin(Margin::symmetric(8, 2))
+                        .corner_radius(2.0)
+                        .inner_margin(Margin::symmetric(6, 1))
                         .show(ui, |ui| {
-                            ui.set_min_width(58.0);
+                            ui.set_min_width(52.0);
                             ui.label(
                                 egui::RichText::new(active_addr)
-                                    .size(12.0)
-                                    .strong()
+                                    .font(cell_font_id(11.5, true, false))
                                     .color(t.text_primary),
                             );
                         });
 
-                    let cancel_btn = widgets::mini_btn(ui, &t, "X", 22.0, false)
+                    let cancel_btn = widgets::mini_btn(ui, &t, "X", 20.0, false)
                         .on_hover_text("Cancel edit (Esc)");
                     if cancel_btn.clicked() {
                         self.sync_formula_bar();
                     }
-                    let commit_btn = widgets::mini_btn(ui, &t, "OK", 26.0, self.formula_editing)
+                    let commit_btn = widgets::mini_btn(ui, &t, "OK", 24.0, self.formula_editing)
                         .on_hover_text("Commit edit (Enter)");
                     if commit_btn.clicked() {
                         self.commit_formula_bar();
                     }
-                    let (fx_rect, fx_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                    let (fx_rect, fx_resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
                     if fx_resp.hovered() {
-                        ui.painter().rect_filled(fx_rect, 3.0, t.bg_hover);
+                        ui.painter().rect_filled(fx_rect, 2.0, t.bg_hover);
                     }
                     icons::draw(ui.painter(), Icon::Function, fx_rect.shrink(2.0), t.accent);
                     let fx_clicked = fx_resp.on_hover_text("Insert Function (Shift+F3)").clicked();
 
                     let te = egui::TextEdit::singleline(&mut self.formula_text)
                         .desired_width(ui.available_width())
-                        .font(FontId::proportional(12.0))
-                        .margin(Margin::symmetric(6, 3));
+                        .font(FontId::proportional(11.5))
+                        .margin(Margin::symmetric(5, 1));
                     let resp = ui.add(te);
                     if fx_clicked {
                         self.insert_fn_dialog.open = true;
@@ -1562,31 +1628,43 @@ impl ClearGridApp {
         let (r0, c0, r1, c1) = self.selection.bounds();
         let (count, num_count, sum) = self.model.selection_stats(r0, c0, r1, c1);
         TopBottomPanel::bottom("status_bar")
-            .exact_height(24.0)
-            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(10, 2)))
+            .exact_height(22.0)
+            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(8, 1)))
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(
                         egui::RichText::new(&self.model.status_msg)
-                            .size(11.0)
+                            .size(10.5)
                             .color(t.text_secondary),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let zoom_pct = (self.zoom * 100.0).round() as i32;
-                        if ui.small_button("+").clicked() {
+                        if widgets::mini_btn(ui, &t, "+", 18.0, false).clicked() {
                             let _ = self.run_command(ctx, "view.zoom_in", "");
                         }
                         ui.label(
                             egui::RichText::new(format!("{zoom_pct}%"))
-                                .size(11.0)
+                                .size(10.5)
                                 .color(t.text_primary),
                         );
-                        ui.add(
-                            egui::Slider::new(&mut self.zoom, 0.5..=2.0)
-                                .show_value(false)
-                                .step_by(0.05),
-                        );
-                        if ui.small_button("-").clicked() {
+                        // Flat compact 2px zoom track with 10px circular thumb
+                        let (zrect, zresp) = ui.allocate_exact_size(Vec2::new(86.0, 16.0), Sense::click_and_drag());
+                        if zresp.clicked() || zresp.dragged() {
+                            if let Some(p) = zresp.interact_pointer_pos() {
+                                let frac = ((p.x - (zrect.left() + 5.0)) / (zrect.width() - 10.0)).clamp(0.0, 1.0);
+                                self.zoom = (0.5 + frac * 1.5 * 20.0).round() / 20.0;
+                                self.zoom = self.zoom.clamp(0.5, 2.0);
+                            }
+                        }
+                        let cy = zrect.center().y;
+                        let tx0 = zrect.left() + 5.0;
+                        let tx1 = zrect.right() - 5.0;
+                        ui.painter().line_segment([Pos2::new(tx0, cy), Pos2::new(tx1, cy)], Stroke::new(2.0, t.border));
+                        let frac = ((self.zoom - 0.5) / 1.5).clamp(0.0, 1.0);
+                        let thumb_x = tx0 + (tx1 - tx0) * frac;
+                        ui.painter().line_segment([Pos2::new(tx0, cy), Pos2::new(thumb_x, cy)], Stroke::new(2.0, t.accent));
+                        ui.painter().circle_filled(Pos2::new(thumb_x, cy), 5.0, if zresp.hovered() || zresp.dragged() { t.accent } else { t.icon_primary });
+                        if widgets::mini_btn(ui, &t, "-", 18.0, false).clicked() {
                             let _ = self.run_command(ctx, "view.zoom_out", "");
                         }
                         ui.separator();
@@ -1632,7 +1710,7 @@ impl ClearGridApp {
 
         // 6. Sheet Tabs Bar with `+`, docked flat active tab, and double-click inline rename
         TopBottomPanel::bottom("sheet_tabs")
-            .exact_height(26.0)
+            .exact_height(24.0)
             .frame(
                 Frame::new()
                     .fill(t.bg_header)
@@ -1640,7 +1718,7 @@ impl ClearGridApp {
                         left: 8,
                         right: 8,
                         top: 0,
-                        bottom: 2,
+                        bottom: 1,
                     }),
             )
             .show(ctx, |ui| {
@@ -2431,8 +2509,9 @@ impl ClearGridApp {
                         HAlign::Center => (cx + cw * 0.5, Align2::CENTER_CENTER),
                         HAlign::Right => (cx + cw - 6.0, Align2::RIGHT_CENTER),
                     };
-                    let f = if st.bold || cond_hit == Some(CondPreset::AccentBold) {
-                        FontId::proportional((12.5 * z).clamp(9.0, 22.0) * 1.03)
+                    let is_bold = st.bold || cond_hit == Some(CondPreset::AccentBold);
+                    let f = if is_bold || st.italic {
+                        cell_font_id((11.5 * z).clamp(9.0, 20.0), is_bold, st.italic)
                     } else {
                         font.clone()
                     };
@@ -2648,12 +2727,14 @@ impl ClearGridApp {
             }
         }
 
-        // Thin visual scrollbars along right and bottom edges of the grid
+        // Interactive vertical and horizontal scrollbars along right and bottom edges of the grid
         let sb = 8.0;
         let max_scroll_r = self.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(50).max(60);
         let max_scroll_c = self.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(20).max(24);
         let content_h = (self.rows.offset_of(max_scroll_r) as f32 + 200.0).max(grid_h / z + 1.0);
         let content_w = (self.cols.offset_of(max_scroll_c) as f32 + 200.0).max(grid_w / z + 1.0);
+        let max_sy = (content_h - grid_h / z).max(1.0);
+        let max_sx = (content_w - grid_w / z).max(1.0);
 
         let v_track = Rect::from_min_max(
             Pos2::new(rect.right() - sb, grid_origin.y),
@@ -2663,37 +2744,19 @@ impl ClearGridApp {
             Pos2::new(grid_origin.x, rect.bottom() - sb),
             Pos2::new(rect.right() - sb, rect.bottom()),
         );
-        painter.rect_filled(v_track, 0.0, t.bg_header);
-        painter.rect_filled(h_track, 0.0, t.bg_header);
-        painter.rect_filled(
-            Rect::from_min_max(Pos2::new(rect.right() - sb, rect.bottom() - sb), rect.max),
-            0.0,
-            t.bg_header,
-        );
-        if v_track.height() > 16.0 {
-            let frac = ((grid_h / z) / content_h).clamp(0.12, 1.0);
-            let th = (v_track.height() * frac).max(22.0);
-            let pos = (self.scroll_y / (content_h - grid_h / z).max(1.0)).clamp(0.0, 1.0);
-            let ty = v_track.top() + (v_track.height() - th) * pos;
-            painter.rect_filled(
-                Rect::from_min_size(Pos2::new(v_track.left() + 2.0, ty + 1.0), Vec2::new(sb - 4.0, th - 2.0)),
-                3.0,
-                t.icon_muted,
-            );
-        }
-        if h_track.width() > 16.0 {
-            let frac = ((grid_w / z) / content_w).clamp(0.12, 1.0);
-            let tw = (h_track.width() * frac).max(28.0);
-            let pos = (self.scroll_x / (content_w - grid_w / z).max(1.0)).clamp(0.0, 1.0);
-            let tx = h_track.left() + (h_track.width() - tw) * pos;
-            painter.rect_filled(
-                Rect::from_min_size(Pos2::new(tx + 1.0, h_track.top() + 2.0), Vec2::new(tw - 2.0, sb - 4.0)),
-                3.0,
-                t.icon_muted,
-            );
-        }
+        let v_frac = ((grid_h / z) / content_h).clamp(0.12, 1.0);
+        let v_th = (v_track.height() * v_frac).max(22.0);
+        let v_pos = (self.scroll_y / max_sy).clamp(0.0, 1.0);
+        let v_ty = v_track.top() + (v_track.height() - v_th).max(0.0) * v_pos;
+        let v_thumb = Rect::from_min_size(Pos2::new(v_track.left() + 1.5, v_ty + 1.0), Vec2::new(sb - 3.0, (v_th - 2.0).max(8.0)));
 
-        // Fill-handle & header resize drag handling
+        let h_frac = ((grid_w / z) / content_w).clamp(0.12, 1.0);
+        let h_tw = (h_track.width() * h_frac).max(28.0);
+        let h_pos = (self.scroll_x / max_sx).clamp(0.0, 1.0);
+        let h_tx = h_track.left() + (h_track.width() - h_tw).max(0.0) * h_pos;
+        let h_thumb = Rect::from_min_size(Pos2::new(h_tx + 1.0, h_track.top() + 1.5), Vec2::new((h_tw - 2.0).max(8.0), sb - 3.0));
+
+        // Pointer interaction for scrollbars (thumb drag + track jump)
         let (ptr_pos, ptr_down, ptr_pressed, ptr_released) = ui.input(|i| {
             (
                 i.pointer.interact_pos(),
@@ -2702,7 +2765,66 @@ impl ClearGridApp {
                 i.pointer.primary_released(),
             )
         });
+        let mut consumed_by_scrollbar = false;
         if ptr_pressed {
+            if let Some(pos) = ptr_pos {
+                if v_track.contains(pos) {
+                    consumed_by_scrollbar = true;
+                    if v_thumb.expand(2.0).contains(pos) {
+                        self.scrolling_v = Some((pos.y, self.scroll_y));
+                    } else {
+                        let f = ((pos.y - v_track.top() - v_th * 0.5) / (v_track.height() - v_th).max(1.0)).clamp(0.0, 1.0);
+                        self.scroll_y = f * max_sy;
+                    }
+                } else if h_track.contains(pos) {
+                    consumed_by_scrollbar = true;
+                    if h_thumb.expand(2.0).contains(pos) {
+                        self.scrolling_h = Some((pos.x, self.scroll_x));
+                    } else {
+                        let f = ((pos.x - h_track.left() - h_tw * 0.5) / (h_track.width() - h_tw).max(1.0)).clamp(0.0, 1.0);
+                        self.scroll_x = f * max_sx;
+                    }
+                }
+            }
+        }
+        if ptr_down {
+            if let Some(pos) = ptr_pos {
+                if let Some((start_y, orig_sy)) = self.scrolling_v {
+                    consumed_by_scrollbar = true;
+                    let dy = pos.y - start_y;
+                    let travel = (v_track.height() - v_th).max(1.0);
+                    self.scroll_y = (orig_sy + (dy / travel) * max_sy).clamp(0.0, max_sy);
+                } else if let Some((start_x, orig_sx)) = self.scrolling_h {
+                    consumed_by_scrollbar = true;
+                    let dx = pos.x - start_x;
+                    let travel = (h_track.width() - h_tw).max(1.0);
+                    self.scroll_x = (orig_sx + (dx / travel) * max_sx).clamp(0.0, max_sx);
+                }
+            }
+        }
+        if ptr_released {
+            self.scrolling_v = None;
+            self.scrolling_h = None;
+        }
+
+        painter.rect_filled(v_track, 0.0, t.bg_header);
+        painter.rect_filled(h_track, 0.0, t.bg_header);
+        painter.rect_filled(
+            Rect::from_min_max(Pos2::new(rect.right() - sb, rect.bottom() - sb), rect.max),
+            0.0,
+            t.bg_header,
+        );
+        if v_track.height() > 16.0 {
+            let col = if self.scrolling_v.is_some() { t.accent } else { t.icon_muted };
+            painter.rect_filled(v_thumb, 3.0, col);
+        }
+        if h_track.width() > 16.0 {
+            let col = if self.scrolling_h.is_some() { t.accent } else { t.icon_muted };
+            painter.rect_filled(h_thumb, 3.0, col);
+        }
+
+        // Fill-handle & header resize drag handling
+        if ptr_pressed && !consumed_by_scrollbar {
             if let Some(pos) = ptr_pos {
                 if fill_handle.expand(4.0).contains(pos) {
                     self.fill_dragging = true;
@@ -3525,6 +3647,8 @@ mod tests {
             rename_buf: String::new(),
             resizing_col: None,
             resizing_row: None,
+            scrolling_v: None,
+            scrolling_h: None,
             fill_dragging: false,
             fill_target: None,
             selecting_drag: false,

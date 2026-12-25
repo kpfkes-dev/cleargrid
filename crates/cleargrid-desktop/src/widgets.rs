@@ -8,12 +8,12 @@ use egui::{Align2, FontId, Rect, Response, Sense, Stroke, Ui, Vec2};
 use crate::icons::{self, Icon};
 use crate::theme::Tokens;
 
-pub const BIG_BTN_W: f32 = 58.0;
-pub const BIG_BTN_H: f32 = 60.0;
-pub const SMALL_BTN_H: f32 = 24.0;
-pub const SPLIT_CHEVRON_W: f32 = 16.0;
+pub const BIG_BTN_W: f32 = 50.0;
+pub const BIG_BTN_H: f32 = 66.0;
+pub const SMALL_BTN_H: f32 = 22.0;
+pub const SPLIT_CHEVRON_W: f32 = 14.0;
 #[allow(dead_code)]
-pub const RIBBON_GAP: f32 = 4.0;
+pub const RIBBON_GAP: f32 = 3.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RibbonItemKind {
@@ -129,9 +129,9 @@ pub fn big_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, active:
         } else {
             egui::Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, 4.0, bg);
+        ui.painter().rect_filled(rect, 2.0, bg);
         let icon_rect = Rect::from_center_size(
-            egui::Pos2::new(rect.center().x, rect.top() + 21.0),
+            egui::Pos2::new(rect.center().x, rect.top() + 22.0),
             Vec2::splat(22.0),
         );
         icons::draw_accented(ui.painter(), icon, icon_rect, tokens.icon_primary, tokens.accent);
@@ -139,7 +139,7 @@ pub fn big_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, active:
             egui::Pos2::new(rect.center().x, rect.bottom() - 12.0),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(11.0),
+            FontId::proportional(10.5),
             tokens.text_primary,
         );
     }
@@ -215,22 +215,22 @@ pub fn split_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str) -> (R
         } else {
             tokens.bg_ribbon
         };
-        ui.painter().rect_filled(main_rect, 4.0, main_bg);
-        ui.painter().rect_filled(drop_rect, 4.0, drop_bg);
+        ui.painter().rect_filled(main_rect, 2.0, main_bg);
+        ui.painter().rect_filled(drop_rect, 2.0, drop_bg);
         if main_resp.hovered() || drop_resp.hovered() {
             ui.painter()
-                .rect_stroke(outer, 4.0, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+                .rect_stroke(outer, 2.0, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
         }
         let icon_rect = Rect::from_center_size(
-            egui::Pos2::new(main_rect.center().x, main_rect.top() + 21.0),
+            egui::Pos2::new(main_rect.center().x, main_rect.top() + 22.0),
             Vec2::splat(22.0),
         );
-        icons::draw(ui.painter(), icon, icon_rect, tokens.icon_primary);
+        icons::draw_accented(ui.painter(), icon, icon_rect, tokens.icon_primary, tokens.accent);
         ui.painter().text(
             egui::Pos2::new(main_rect.center().x, main_rect.bottom() - 12.0),
             Align2::CENTER_CENTER,
             label,
-            FontId::proportional(11.0),
+            FontId::proportional(10.5),
             tokens.text_primary,
         );
         let chev = Rect::from_center_size(drop_rect.center(), Vec2::splat(10.0));
@@ -248,14 +248,14 @@ pub fn ribbon_group<R>(
 ) -> R {
     let mut out = None;
     ui.vertical(|ui| {
-        ui.set_min_height(96.0);
-        ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
+        ui.set_min_height(82.0);
+        ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
         let body = ui.horizontal(|ui| {
-            ui.set_min_height(74.0);
+            ui.set_min_height(64.0);
             out = Some(add_contents(ui));
         });
         let w = body.response.rect.width().max(40.0);
-        let (lbl_r, _) = ui.allocate_exact_size(Vec2::new(w, 16.0), Sense::hover());
+        let (lbl_r, _) = ui.allocate_exact_size(Vec2::new(w, 15.0), Sense::hover());
         ui.painter().text(
             lbl_r.center(),
             Align2::CENTER_CENTER,
@@ -264,11 +264,11 @@ pub fn ribbon_group<R>(
             tokens.text_secondary,
         );
     });
-    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(9.0, 90.0), Sense::hover());
+    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(7.0, 78.0), Sense::hover());
     ui.painter().line_segment(
         [
-            egui::Pos2::new(sep_r.center().x, sep_r.top() + 4.0),
-            egui::Pos2::new(sep_r.center().x, sep_r.bottom() - 4.0),
+            egui::Pos2::new(sep_r.center().x, sep_r.top() + 3.0),
+            egui::Pos2::new(sep_r.center().x, sep_r.bottom() - 3.0),
         ],
         Stroke::new(1.0, tokens.border),
     );

@@ -150,13 +150,22 @@ impl Tokens {
         visuals.widgets.noninteractive.bg_fill = self.bg_panel;
         visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
         visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, self.border);
+        visuals.widgets.noninteractive.corner_radius = 2.0.into();
         visuals.widgets.inactive.bg_fill = self.bg_ribbon;
         visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
         visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, self.border);
+        visuals.widgets.inactive.corner_radius = 2.0.into();
+        visuals.widgets.inactive.expansion = 0.0;
         visuals.widgets.hovered.bg_fill = self.bg_hover;
         visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
+        visuals.widgets.hovered.corner_radius = 2.0.into();
+        visuals.widgets.hovered.expansion = 0.0;
         visuals.widgets.active.bg_fill = self.bg_active;
         visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
+        visuals.widgets.active.corner_radius = 2.0.into();
+        visuals.widgets.active.expansion = 0.0;
+        visuals.widgets.open.corner_radius = 2.0.into();
+        visuals.widgets.open.expansion = 0.0;
         ctx.set_visuals(visuals);
     }
 }
