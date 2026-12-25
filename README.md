@@ -1,115 +1,108 @@
-<p align="left">
-  <img src="assets/logo.svg" alt="ClearGrid" height="48">
+<p align="center">
+  <img src="docs/assets/logo.svg" alt="ClearGrid — Desktop Spreadsheet Engine & Studio" width="420">
 </p>
 
-# ClearGrid v1.2.0
-
-Native, cross-platform Rust spreadsheet engine and desktop application built via strict clean-room specification targeting maximum observable parity across `.xlsx`, `.xls`, `.xlsb`, and `.ods`.
-
-![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square)
-![Rust](https://img.shields.io/badge/rust-1.85%2B-orange?style=flat-square)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey?style=flat-square)
-![Excel Parity](https://img.shields.io/badge/EXCEL.EXE%20sweep-490%2F497%20(98.6%25)-brightgreen?style=flat-square)
+<p align="center">
+  Native, clean-room spreadsheet engine and dual-frontend desktop suite built in Rust (<code>#![forbid(unsafe_code)]</code>).
+</p>
 
 ---
 
-## Benchmarks
+## Architecture
 
-Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `codegen-units = 1`, `opt-level = 3`, `strip = true`, `panic = "abort"`):
+```
+                         +----------------------------------+
+                         |        ClearGrid Rust Core       |
+                         |  engine-core · formula-parser    |
+                         |  calc-graph · functions-core     |
+                         |  xlsx-io · legacy-formats        |
+                         |  analytics-solver · agent-bridge |
+                         |  auditing-views · settings-engine|
+                         |  i18n-locales (9 locales, RTL)   |
+                         +----------------+-----------------+
+                                          |
+                 +------------------------+------------------------+
+                 |                                                 |
+  +--------------v--------------+                   +--------------v--------------+
+  |      cleargrid-studio       |                   |      cleargrid-desktop      |
+  |   Tauri v2 + WebView2 UI    |                   |   egui / glow fallback UI   |
+  | 100% offline CSS/JS/SVG     |                   |   Single native binary      |
+  | Zero external CDN requests  |                   |   ~6.45 MB release EXE      |
+  +-----------------------------+                   +-----------------------------+
+```
 
-| Metric | Measured | Budget / Target | Status |
-|---|---|---|---|
-| Desktop binary (`cleargrid-desktop.exe`, `egui`/`glow` + `rfd`) | `6.26 MB` (`6,567,424` bytes) | `< 25 MB` (target `< 15 MB`) | PASS |
-| Desktop scroll bench (240 frames) | `100.0 FPS` (`10.00 ms/frame`) | `60 - 120 FPS` | PASS |
-| Desktop idle RAM (GPU OpenGL driver + 4 TTF fonts) | `75.75 MB` WS / `76.20 MB` Private | `< 100 MB` (desktop GPU) | PASS |
-| Core / CLI idle RAM budget | `< 40 MB` | `< 40 MB` (core/CLI) | PASS |
-| Headless CLI binary (`cleargrid-cli.exe`) | `560.5 KB` (`0.547 MB`) | `< 25 MB` | PASS |
-| CLI cold start (20 runs) | `avg 10.4 ms` (`min 5.67 ms`) | `< 100 ms` | PASS |
-| 100,000-row CSV parse + type inference | `59.27 ms` | `< 500 ms` | PASS |
-| Contract oracle (`tools/oracle_diff.py`) | `628 / 628` vectors (`0` mismatches) | `0` mismatches | PASS |
+- **Zero unsafe code:** workspace-wide `#![forbid(unsafe_code)]`.
+- **Dual UI:** `cleargrid-studio` (Tauri v2 offline desktop UI matched to the 16-screen Stitch design system) + `cleargrid-desktop` (pure `egui`/`eframe` native fallback).
+- **Offline bundle:** all CSS, inline SVG multi-tone icons, and app assets are compiled directly into `cleargrid-studio` with zero external CDN dependencies.
+
+---
+
+## What Works (Verified)
+
+- **Formula engine (`functions-core` + `calc-graph`):** 505 built-in worksheet functions, dynamic arrays & spill, `LET`/`LAMBDA`, `GROUPBY`/`PIVOTBY`, 9 exact Excel error codes, 1900/1904 date systems.
+- **Ribbon & Backstage:** `File` Backstage (`Home`, `Info`, `New` with inline SVG mini-grid previews, `Open`, `Save As`, `Export .xlsx/.cgrid/.csv/.tsv`, `Print`, `Options` with 12 categories & 9 locales including Arabic `RTL`), plus all 10 tabs (`Home`, `Insert`, `Draw`, `Page Layout`, `Formulas`, `Data`, `Review`, `View`, `Automate`, `Help`).
+- **Grid interactions:** direct typing, `F2` inline editor, formula bar, Name Box, Undo/Redo, Copy/Cut/Paste with relative formula ref shifting (`$A$1` preserved), Paste Special, AutoFit column width, AutoFilter popover, Freeze Panes, Sort A→Z/Z→A, Remove Duplicates, Text to Columns, Goal Seek, Subtotal, Checkboxes, Sparklines, Hyperlinks, Symbols, freehand SVG Ink.
+- **Visual analytics:** proportional **Data Bars**, 3-tier **Icon Sets**, floating draggable **Bar / Line / Pie charts**, **PivotTable Fields** pane building live `Pivot Summary` sheets.
+- **AI & auditing:** **Agent PR-Diff Review** drawer (`Accept` / `Reject` per cell or batch), **X-Ray Formula Debugger** (step-by-step trace, precedents/dependents highlighting, **Recalc Heatmap**), and **Workbook Risk Audit** badge.
+- **Command integrity:** `109 / 109` UI controls wired via Tauri IPC — see [docs/ui_command_matrix.md](docs/ui_command_matrix.md). Unknown commands fail strictly with an error (zero `queued:*` fallbacks).
+- **File I/O:** `.xlsx` round-trip preserves formulas, comments, conditional formatting rules, AutoFilter, freeze panes, column widths, and charts; native `.cgrid`, `.csv`, and `.tsv` import/export.
 
 ---
 
 ## Screenshots
 
-| Dark Mode Grid (white sheet, dense Home) | File Backstage |
+| Workbook (Light) | Workbook (Dark) |
 |---|---|
-| ![Home Dark](docs/screenshots/home_dark.png) | ![Backstage Light](docs/screenshots/backstage_light.png) |
+| ![Workbook Light](docs/screenshots/workbook_light.png) | ![Workbook Dark](docs/screenshots/workbook_dark.png) |
 
-| Real AutoFilter Dropdown | Vector Trace Precedents |
+| File Backstage | Options (12 Categories & 9 Locales) |
 |---|---|
-| ![Filter Light](docs/screenshots/filter_light.png) | ![Trace Light](docs/screenshots/trace_light.png) |
+| ![File Backstage](docs/screenshots/file_backstage.png) | ![Backstage Options](docs/screenshots/backstage_options.png) |
 
-Full UI coverage checklist: [docs/ui_coverage.md](docs/ui_coverage.md).
+| Insert Tab & Chart | Formulas & Insert Function (`fx`) |
+|---|---|
+| ![Insert Chart](docs/screenshots/ribbon_insert_chart.png) | ![Formulas fx](docs/screenshots/ribbon_formulas_fx.png) |
+
+| Data & PivotTable Fields | Review & Comments |
+|---|---|
+| ![Data Pivot](docs/screenshots/ribbon_data_pivot.png) | ![Review Comments](docs/screenshots/ribbon_review_comments.png) |
+
+| Format Cells Modal (6 Tabs) | Context Menu & Mini-Toolbar |
+|---|---|
+| ![Format Cells](docs/screenshots/format_cells_modal.png) | ![Context Menu](docs/screenshots/context_menu_mini_toolbar.png) |
+
+| Agent PR-Diff Review Drawer | X-Ray Formula Debugger & Risk Audit |
+|---|---|
+| ![Agent PR Diff](docs/screenshots/agent_pr_diff.png) | ![X-Ray Risk Audit](docs/screenshots/xray_risk_audit.png) |
 
 ---
 
-## Live Microsoft Excel Parity Sweep
+## Build & Test
 
-Tested via `tools/excel_com_sweep.py` against live `EXCEL.EXE` v16.0 build 20625.0 (`Formula2` + `CalculateFull()` + dedicated real-range `Ranges` sheet) across **502 unique functions** (`524` formulas):
+```powershell
+# Run workspace test suite (locked)
+cargo test --workspace --locked
 
-| Bucket | Count | Notes |
-|---|---|---|
-| `MATCH` | **`490 / 497` (`98.6%`)** | `468` unique functions ALL MATCH |
-| `MISMATCH` | `7` | `0` real ClearGrid math bugs: 5 Windows Ukrainian locale diffs (`,`, `;`, currency), 1 Thai `BAHTTEXT`, 1 `BESSELJ(1.9,2)` where ClearGrid is exact to 15 digits |
-| `EXCEL_UNSUPPORTED` | `2` | `FLATTEN` (Google Sheets), `JIS` (East Asian DBCS locale) |
-| `REQUIRES_SHEET_CTX` | `14` | Live cell/sheet context (`ROW`, `COLUMN`, `INDIRECT`, `OFFSET`, etc.) |
-| `SANDBOX_OFFLINE` | `6` | Intentionally fail-closed (`WEBSERVICE`, `IMPORT*`) |
-| `NONDETERMINISTIC` | `5` | Live clock/RNG (`NOW`, `TODAY`, `RAND`, `RANDBETWEEN`, `RANDARRAY`) |
+# Run ClearGrid Studio backend unit & command-wiring tests
+cargo test -p cleargrid-studio
 
-Full honest audit: [docs/excel_parity_audit.md](docs/excel_parity_audit.md).
+# Build ClearGrid Studio (Tauri v2, offline release)
+cargo build --release -p cleargrid-studio --offline
 
----
-
-## Quick Start
-
-```sh
-# Check and test entire workspace
-cargo check --workspace
-cargo test --workspace
-
-# Run contract oracle suite
-python tools/oracle_diff.py
-
-# Build and launch native desktop app
-cargo run --release -p cleargrid-desktop -- path/to/workbook.xlsx
-
-# Build headless CLI engine
-cargo build --release -p cleargrid-cli
+# Build ClearGrid Desktop (egui fallback, offline release)
+cargo build --release -p cleargrid-desktop --offline
 ```
 
-Desktop shortcuts:
-- `Ctrl+O` / `Cmd+O`: Native file open dialog (`.xlsx`, `.xltx`, `.cgrid`)
-- `Ctrl+S` / `Cmd+S`: Native file save dialog (`.xlsx`, `.cgrid`)
-- `Ctrl+Z` / `Ctrl+Y`: Non-linear history undo / redo
-- `Ctrl+D`: Toggle multi-line X-Ray formula trace drawer
-- `Ctrl+B`: Toggle Agent PR-diff review drawer (`Accept` / `Reject` buttons or `A` / `R`)
-- `F2`: Edit cell formula bar
-- `F5`: Recalculate volatile formulas
-- `Esc`: Cancel edit / close drawer
-
 ---
 
-## Architecture & Crates
+## Clean-Room Boundary
 
-All crates enforce `#![forbid(unsafe_code)]`, with zero Electron, Chromium, or embedded browser runtime.
+- 100% original branding, vector icons (`docs/assets/` and `crates/cleargrid-studio/ui/icons.js`), and clean-room implementation.
+- Zero copied proprietary source code, trademarks, or third-party office suite screenshots/assets.
+- See [.agents/rules/clean-room-boundary.md](.agents/rules/clean-room-boundary.md).
 
-- **Phase 1 (Core Parity — 14 modules):** `engine-core`, `formula-parser`, `calc-graph`, `functions-core` (`502` functions), `i18n-locales`, `xlsx-io` (DEFLATE read/write + `[MS-OFFCRYPTO]` Agile AES-256 decrypt), `legacy-formats`, `formatting-print-review`, `settings-engine`, `analytics-solver`, `auditing-views`, `ui-grid`, `tables-charts`, `parity-hardening`
-- **Phase 2 (Beyond Parity):** Agent sandbox branches & PR-diff review (`agent-bridge`), X-Ray formula trace & recalc heatmap, non-linear `CommandHistory` DAG, streaming `SQL` sheet, instant Risk X-Ray badge, git-diffable `.cgrid` v1 format, sandboxed UDF registry
-- **Phase 3 (Separate Engines):** `cleargrid-vba` (`[MS-OVBA]`/`[MS-VBAL]` sandboxed VM + Office Scripts API), `cleargrid-etl` (lazy Power Query M), `cleargrid-olap` (Arrow-layout columnar store + DAX + `CUBE*`), `cleargrid-sync` (HLC + LWW-Map CRDT), `cleargrid-plugin-sdk` (JSON-RPC/WASM capability-gated SDK)
+## Honest Limitations
 
----
-
-## CI & Cross-Platform Releases
-
-[`.github/workflows/release.yml`](.github/workflows/release.yml) builds, tests (`cargo test --workspace --locked`), and generates `SHA-256` checksums on tag push (`v*`) for:
-- Windows (`x86_64-pc-windows-msvc`)
-- macOS Apple Silicon (`aarch64-apple-darwin`)
-- macOS Intel (`x86_64-apple-darwin`)
-- Linux (`x86_64-unknown-linux-gnu`)
-
----
-
-## License
-
-Dual-licensed under `MIT OR Apache-2.0`. Optional sponsorship links are configured in [`.github/FUNDING.yml`](.github/FUNDING.yml).
+- `.xlsx` style persistence currently covers formulas, values, comments, conditional formatting rules, AutoFilter, freeze panes, column widths, and charts; cell-level custom `numFmt` strings and font/fill styles are not yet round-tripped through `xlsx-io::SheetModel`.
+- `WEBSERVICE` / `IMPORT*` remain intentionally sandboxed offline.
+- `cleargrid-studio` requires Microsoft Edge WebView2 on Windows (preinstalled on Windows 11); `cleargrid-desktop` (`egui`) has zero WebView dependency and remains available as the lightweight native fallback.

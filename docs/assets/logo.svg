@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="88" viewBox="0 0 420 88" fill="none" role="img" aria-label="ClearGrid Desktop Spreadsheet Engine">
+  <defs>
+    <linearGradient id="cg-grad-light" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#169355"/>
+      <stop offset="100%" stop-color="#0A5430"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(12,12)">
+    <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#cg-grad-light)"/>
+    <rect x="13" y="14" width="38" height="36" rx="5" stroke="#FFFFFF" stroke-width="3.2"/>
+    <line x1="13" y1="26" x2="51" y2="26" stroke="#FFFFFF" stroke-width="3.2"/>
+    <line x1="13" y1="38" x2="51" y2="38" stroke="#FFFFFF" stroke-width="2.6"/>
+    <line x1="30" y1="26" x2="30" y2="50" stroke="#FFFFFF" stroke-width="2.6"/>
+    <rect x="17" y="29.5" width="9.5" height="5.5" rx="1.2" fill="#9DFABA"/>
+  </g>
+  <text x="92" y="45" font-family="Inter, Segoe UI, -apple-system, sans-serif" font-size="32" font-weight="700" letter-spacing="-0.6" fill="#191C1E">ClearGrid</text>
+  <text x="93" y="66" font-family="Inter, Segoe UI, -apple-system, sans-serif" font-size="13" font-weight="500" fill="#4B5563">Desktop Spreadsheet Engine &amp; Studio</text>
+</svg>
