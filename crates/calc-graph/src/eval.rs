@@ -142,12 +142,64 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
             }
             let mut evaluated = Vec::with_capacity(args.len());
             for a in args {
-                evaluated.push(eval_expr(a, ctx));
+                evaluated.push(eval_arg_expr(a, ctx));
             }
             ctx.call_function(name, &evaluated)
                 .unwrap_or(CellValue::Error(CellError::Name))
         }
     }
+}
+
+fn eval_arg_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
+    if let Expr::Binary {
+        op: BinaryOp::Range,
+        left,
+        right,
+    } = expr
+    {
+        if let (
+            Expr::CellRef {
+                sheet: l_sheet,
+                cell: l_cell,
+            },
+            Expr::CellRef {
+                sheet: r_sheet,
+                cell: r_cell,
+            },
+        ) = (left.as_ref(), right.as_ref())
+        {
+            let sh = match resolve_sheet_prefix(l_sheet, ctx) {
+                Ok(s) => s,
+                Err(e) => return CellValue::Error(e),
+            };
+            if let Some(rs) = r_sheet {
+                if let Err(e) = resolve_sheet_prefix(&Some(rs.clone()), ctx) {
+                    return CellValue::Error(e);
+                }
+            }
+            let r0 = l_cell.coord.row.min(r_cell.coord.row);
+            let r1 = l_cell.coord.row.max(r_cell.coord.row);
+            let c0 = l_cell.coord.col.min(r_cell.coord.col);
+            let c1 = l_cell.coord.col.max(r_cell.coord.col);
+            let rows = (r1 - r0 + 1) as usize;
+            let cols = (c1 - c0 + 1) as usize;
+            if rows.saturating_mul(cols) > 250_000 {
+                return CellValue::Error(CellError::Num);
+            }
+            let mut values = Vec::with_capacity(rows * cols);
+            for r in r0..=r1 {
+                for c in c0..=c1 {
+                    let Some(coord) = engine_core::CellCoord::new(r, c).ok() else {
+                        return CellValue::Error(CellError::Ref);
+                    };
+                    values.push(ctx.get_cell(sh, coord));
+                }
+            }
+            return CellValue::array(rows, cols, values)
+                .unwrap_or(CellValue::Error(CellError::Value));
+        }
+    }
+    eval_expr(expr, ctx)
 }
 
 fn resolve_sheet_prefix(sheet: &Option<SheetPrefix>, ctx: &dyn EvalContext) -> Result<usize, CellError> {

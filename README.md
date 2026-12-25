@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" alt="ClearGrid" height="48">
 </p>
 
-# ClearGrid v1.1
+# ClearGrid v1.2.0
 
 Native, cross-platform Rust spreadsheet engine and desktop application built via strict clean-room specification targeting maximum observable parity across `.xlsx`, `.xls`, `.xlsb`, and `.ods`.
 
@@ -19,9 +19,9 @@ Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `codegen-units = 1`,
 
 | Metric | Measured | Budget / Target | Status |
 |---|---|---|---|
-| Desktop binary (`cleargrid-desktop.exe`, `egui`/`glow` + `rfd`) | `6.04 MB` (`6,331,392` bytes) | `< 25 MB` (target `< 15 MB`) | PASS |
-| Desktop scroll bench (240 frames) | `99.7 FPS` (`10.03 ms/frame`) | `60 - 120 FPS` | PASS |
-| Desktop idle RAM (GPU OpenGL driver) | `68.47 MB` WS / `68.22 MB` Private | `< 100 MB` (desktop GPU) | PASS |
+| Desktop binary (`cleargrid-desktop.exe`, `egui`/`glow` + `rfd`) | `6.26 MB` (`6,567,424` bytes) | `< 25 MB` (target `< 15 MB`) | PASS |
+| Desktop scroll bench (240 frames) | `100.0 FPS` (`10.00 ms/frame`) | `60 - 120 FPS` | PASS |
+| Desktop idle RAM (GPU OpenGL driver + 4 TTF fonts) | `75.75 MB` WS / `76.20 MB` Private | `< 100 MB` (desktop GPU) | PASS |
 | Core / CLI idle RAM budget | `< 40 MB` | `< 40 MB` (core/CLI) | PASS |
 | Headless CLI binary (`cleargrid-cli.exe`) | `560.5 KB` (`0.547 MB`) | `< 25 MB` | PASS |
 | CLI cold start (20 runs) | `avg 10.4 ms` (`min 5.67 ms`) | `< 100 ms` | PASS |
@@ -32,13 +32,13 @@ Measured on Windows 11 (`x86_64`, `release`, `lto = "fat"`, `codegen-units = 1`,
 
 ## Screenshots
 
-| Dark Mode Grid (white sheet) | Start Screen |
+| Dark Mode Grid (white sheet, dense Home) | File Backstage |
 |---|---|
-| ![Home Dark](docs/screenshots/home_dark.png) | ![Start Light](docs/screenshots/start_light.png) |
+| ![Home Dark](docs/screenshots/home_dark.png) | ![Backstage Light](docs/screenshots/backstage_light.png) |
 
-| Chart Builder | PivotTable Fields |
+| Real AutoFilter Dropdown | Vector Trace Precedents |
 |---|---|
-| ![Chart Dark](docs/screenshots/chart_dark.png) | ![Pivot Light](docs/screenshots/pivot_light.png) |
+| ![Filter Light](docs/screenshots/filter_light.png) | ![Trace Light](docs/screenshots/trace_light.png) |
 
 Full UI coverage checklist: [docs/ui_coverage.md](docs/ui_coverage.md).
 

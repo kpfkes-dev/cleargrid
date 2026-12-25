@@ -140,6 +140,7 @@ fn cell_font_id_with_family(size: f32, bold: bool, italic: bool, fam: u8) -> Fon
 pub enum Screen {
     Start,
     Grid,
+    Backstage,
 }
 
 pub struct AppOptions {
@@ -208,6 +209,7 @@ pub struct ClearGridApp {
     filter_menu_col: Option<(u32, Pos2)>,
     start_tab: usize,
     start_search: String,
+    backstage_section: usize,
     context_menu_pos: Option<Pos2>,
     // Home ribbon popovers
     fill_palette_open: Option<Pos2>,
@@ -329,6 +331,7 @@ impl ClearGridApp {
             filter_menu_col: None,
             start_tab: 0,
             start_search: String::new(),
+            backstage_section: 0,
             context_menu_pos: None,
             fill_palette_open: None,
             fg_palette_open: None,
@@ -419,8 +422,12 @@ impl ClearGridApp {
                     app.scroll_x = 74.0;
                 }
                 "trace" => {
-                    app.model.set_cell_raw(4, 2, "=B2+B3");
+                    app.model.set_cell_raw(4, 2, "=SUM(B2:B3)");
                     app.model.compute_trace_precedents(4, 2);
+                }
+                "backstage" => {
+                    app.backstage_section = 0;
+                    app.screen = Screen::Backstage;
                 }
                 "print" => app.print_dialog.open = true,
                 "comment" => {
@@ -766,6 +773,7 @@ impl ClearGridApp {
                     let screen = match self.screen {
                         Screen::Start => "start",
                         Screen::Grid => "grid",
+                        Screen::Backstage => "backstage",
                     };
                     let msg = format!(
                         "{{\"ok\":true,\"screen\":\"{screen}\",\"theme\":\"{}\",\"zoom\":{:.2},\"active_cell\":\"{addr}\",\"sheet\":\"{}\",\"sheets\":{}}}",
@@ -1272,6 +1280,267 @@ impl ClearGridApp {
         resp.clicked()
     }
 
+    pub fn autofit_col(&mut self, col: u32) -> u32 {
+        let mut max_chars = 3usize;
+        for (&(r, c), _) in &self.model.raw_cells {
+            if c == col {
+                let s = self.model.display_styled(r, c);
+                max_chars = max_chars.max(s.chars().count());
+            }
+        }
+        let target_w = ((max_chars as f32) * 7.2 + 16.0).round().clamp(42.0, 420.0) as u32;
+        self.cols.set_size(col, target_w);
+        let col_lbl = col_index_to_label(col).unwrap_or_default();
+        self.model.status_msg = format!("AutoFit Col {col_lbl}: {target_w}px");
+        target_w
+    }
+
+    fn draw_backstage_screen(&mut self, ctx: &Context) {
+        let t = self.tokens;
+        let loc = i18n_locales::locale_spec(&self.model.app_settings.locale).code;
+        let tr = |k: &'static str| i18n_locales::ui_text(loc, k);
+
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.screen = Screen::Grid;
+            return;
+        }
+
+        egui::SidePanel::left("backstage_rail")
+            .exact_width(214.0)
+            .resizable(false)
+            .frame(Frame::new().fill(t.accent).inner_margin(Margin::same(12)))
+            .show(ctx, |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("←  Back to Sheet")
+                                .size(12.5)
+                                .color(t.text_on_accent),
+                        )
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(Stroke::NONE)
+                        .min_size(Vec2::new(188.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    self.screen = Screen::Grid;
+                }
+                ui.add_space(10.0);
+                for (idx, lbl) in [
+                    (0usize, "Info"),
+                    (1, "New"),
+                    (2, "Open"),
+                    (3, "Save / Save As"),
+                    (4, "Print"),
+                ] {
+                    let active = self.backstage_section == idx;
+                    let fill = if active {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(lbl)
+                                    .size(13.0)
+                                    .color(t.text_on_accent),
+                            )
+                            .fill(fill)
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(188.0, 34.0)),
+                        )
+                        .clicked()
+                    {
+                        self.backstage_section = idx;
+                    }
+                }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                    ui.label(
+                        egui::RichText::new("ClearGrid v1.2.0 • Esc to return")
+                            .size(10.0)
+                            .color(Color32::from_rgba_unmultiplied(255, 255, 255, 190)),
+                    );
+                    ui.add_space(6.0);
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(tr("start_options"))
+                                    .size(12.5)
+                                    .color(t.text_on_accent),
+                            )
+                            .fill(Color32::TRANSPARENT)
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(188.0, 30.0)),
+                        )
+                        .clicked()
+                    {
+                        self.open_settings_dialog();
+                    }
+                });
+            });
+
+        CentralPanel::default()
+            .frame(Frame::new().fill(t.bg_window).inner_margin(Margin::same(28)))
+            .show(ctx, |ui| {
+                match self.backstage_section {
+                    0 => {
+                        let formula_count = self.model.raw_cells.values().filter(|v| v.starts_with('=')).count();
+                        let error_count = self
+                            .model
+                            .raw_cells
+                            .keys()
+                            .filter(|&&(r, c)| self.model.display_of(r, c).starts_with('#'))
+                            .count();
+                        let max_r = self.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(0);
+                        let max_c = self.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(0);
+                        ui.label(egui::RichText::new("Workbook Info").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(12.0);
+                        Frame::new()
+                            .fill(t.bg_card)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .corner_radius(4.0)
+                            .inner_margin(Margin::same(16))
+                            .show(ui, |ui| {
+                                egui::Grid::new("backstage_info_grid")
+                                    .num_columns(2)
+                                    .spacing([28.0, 8.0])
+                                    .show(ui, |ui| {
+                                        let file_lbl = self
+                                            .model
+                                            .active_file
+                                            .as_ref()
+                                            .and_then(|p| p.file_name())
+                                            .and_then(|s| s.to_str())
+                                            .unwrap_or("Untitled (unsaved)");
+                                        for (k, v) in [
+                                            ("File Name", file_lbl.to_owned()),
+                                            ("Active Sheet", self.model.sheet_name.clone()),
+                                            ("Sheets", self.model.sheet_names.len().to_string()),
+                                            ("Populated Cells", self.model.raw_cells.len().to_string()),
+                                            ("Used Bounds", format!("{max_r} rows x {max_c} cols")),
+                                            ("Formulas", formula_count.to_string()),
+                                            ("Errors", error_count.to_string()),
+                                            ("Risk Score", self.model.risk_report.risk_score.to_string()),
+                                            ("Calc Engine", "ECMA-376 • 505 built-in functions".to_owned()),
+                                        ] {
+                                            ui.label(egui::RichText::new(k).size(12.0).color(t.text_secondary));
+                                            ui.label(egui::RichText::new(v).font(cell_font_id(12.0, true, false)).color(t.text_primary));
+                                            ui.end_row();
+                                        }
+                                    });
+                            });
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Run Risk Audit").clicked() {
+                                self.model.toggle_risk_panel();
+                                self.screen = Screen::Grid;
+                            }
+                            if ui.button("Open Workbook...").clicked() {
+                                self.open_file_dialog();
+                            }
+                            if ui.button("Save Workbook").clicked() {
+                                self.save_file_dialog();
+                            }
+                        });
+                    }
+                    1 => {
+                        ui.label(egui::RichText::new("New Workbook").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            if self.start_card(ui, Icon::NewFile, tr("tpl_blank"), tr("tpl_blank_sub"), true) {
+                                let _ = self.run_command(ctx, "file.new", "");
+                            }
+                            ui.add_space(10.0);
+                            if self.start_card(ui, Icon::Table, tr("tpl_budget"), tr("tpl_budget_sub"), false) {
+                                self.model.load_template("budget");
+                                self.screen = Screen::Grid;
+                                self.sync_formula_bar();
+                            }
+                            ui.add_space(10.0);
+                            if self.start_card(ui, Icon::CondFmt, tr("tpl_tracker"), tr("tpl_tracker_sub"), false) {
+                                self.model.load_template("tracker");
+                                self.screen = Screen::Grid;
+                                self.sync_formula_bar();
+                            }
+                            ui.add_space(10.0);
+                            if self.start_card(ui, Icon::StylePreset, tr("tpl_schedule"), tr("tpl_schedule_sub"), false) {
+                                self.model.load_template("schedule");
+                                self.screen = Screen::Grid;
+                                self.sync_formula_bar();
+                            }
+                        });
+                    }
+                    2 => {
+                        ui.label(egui::RichText::new("Open Workbook").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(10.0);
+                        if ui.button("Browse (.xlsx / .cgrid)...").clicked() {
+                            self.open_file_dialog();
+                        }
+                        ui.add_space(12.0);
+                        if self.model.recent_files.is_empty() {
+                            ui.label(egui::RichText::new(tr("start_no_recent")).color(t.text_secondary));
+                        } else {
+                            let mut open_path = None;
+                            for e in &self.model.recent_files {
+                                if ui.button(format!("{} — {}", e.name, e.subtitle)).clicked() {
+                                    open_path = Some(e.path.clone());
+                                }
+                            }
+                            if let Some(p) = open_path {
+                                if self.model.open_file(&p).is_ok() {
+                                    self.screen = Screen::Grid;
+                                    self.sync_formula_bar();
+                                }
+                            }
+                        }
+                    }
+                    3 => {
+                        ui.label(egui::RichText::new("Save / Export").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Save (.xlsx / .cgrid)...").clicked() {
+                                self.save_file_dialog();
+                            }
+                            if ui.button("Export CSV...").clicked() {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .add_filter("CSV", &["csv"])
+                                    .set_file_name("export.csv")
+                                    .save_file()
+                                {
+                                    let max_r = self.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
+                                    let max_c = self.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(1);
+                                    let mut lines = Vec::with_capacity(max_r as usize);
+                                    for r in 1..=max_r {
+                                        let row_s: Vec<String> = (1..=max_c)
+                                            .map(|c| self.model.display_of(r, c))
+                                            .collect();
+                                        lines.push(row_s.join(","));
+                                    }
+                                    match std::fs::write(&path, lines.join("\n")) {
+                                        Ok(()) => self.model.status_msg = format!("Exported CSV to {}", path.display()),
+                                        Err(e) => self.model.status_msg = format!("CSV export error: {e}"),
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    _ => {
+                        ui.label(egui::RichText::new("Print & Page Setup").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(12.0);
+                        if ui.button("Open Print Preview...").clicked() {
+                            self.print_dialog.open = true;
+                            self.screen = Screen::Grid;
+                        }
+                    }
+                }
+            });
+
+        if show_settings_dialog(ctx, &t, &mut self.settings_dialog) {
+            self.apply_settings_from_dialog(ctx);
+        }
+    }
+
     fn draw_main_shell(&mut self, ctx: &Context) {
         let t = self.tokens;
 
@@ -1414,7 +1683,11 @@ impl ClearGridApp {
                             if active { t.text_primary } else { t.text_secondary },
                         );
                         if resp.clicked() {
-                            self.active_ribbon_tab = idx;
+                            if idx == 0 {
+                                self.screen = Screen::Backstage;
+                            } else {
+                                self.active_ribbon_tab = idx;
+                            }
                         }
                     }
                 });
@@ -3518,7 +3791,15 @@ impl ClearGridApp {
         }
         if resp.double_clicked() {
             if let Some(pos) = resp.interact_pointer_pos() {
-                if pos.x > grid_origin.x && pos.y > grid_origin.y {
+                if self.show_headers && pos.y >= rect.top() && pos.y <= grid_origin.y && pos.x > grid_origin.x {
+                    for col in c_first..=c_last {
+                        let edge = grid_origin.x + (self.cols.offset_of(col) + u64::from(self.cols.size_of(col))) as f32 * z - self.scroll_x * z;
+                        if (pos.x - edge).abs() <= 5.0 {
+                            self.autofit_col(col);
+                            break;
+                        }
+                    }
+                } else if pos.x > grid_origin.x && pos.y > grid_origin.y {
                     let gx = (self.scroll_x + (pos.x - grid_origin.x) / z) as u64;
                     let gy = (self.scroll_y + (pos.y - grid_origin.y) / z) as u64;
                     if let (Some(row), Some(col)) = (self.rows.hit_test(gy), self.cols.hit_test(gx)) {
@@ -4125,6 +4406,7 @@ impl eframe::App for ClearGridApp {
         match self.screen {
             Screen::Start => self.draw_start_screen(ctx),
             Screen::Grid => self.draw_main_shell(ctx),
+            Screen::Backstage => self.draw_backstage_screen(ctx),
         }
 
         if let Some(target) = self.bench_frames {
@@ -4211,6 +4493,7 @@ mod tests {
             filter_menu_col: None,
             start_tab: 0,
             start_search: String::new(),
+            backstage_section: 0,
             context_menu_pos: None,
             fill_palette_open: None,
             fg_palette_open: None,
@@ -4413,5 +4696,41 @@ mod tests {
         app.replaying_macro = false;
         assert!(!app.model.style_of(1, 1).bold);
         assert!(!app.model.style_of(1, 1).italic);
+    }
+
+    #[test]
+    fn range_formulas_evaluate_without_value_error() {
+        let mut app = test_app();
+        app.model.raw_cells.clear();
+        app.model.set_cell_raw(1, 1, "10");
+        app.model.set_cell_raw(1, 2, "20");
+        app.model.set_cell_raw(2, 1, "30");
+        app.model.set_cell_raw(3, 1, "50");
+
+        app.model.set_cell_raw(4, 1, "=SUM(A1:B1)");
+        app.model.set_cell_raw(4, 2, "=AVERAGE(A1:B1)");
+        app.model.set_cell_raw(4, 3, "=COUNT(A1:B1)");
+        app.model.set_cell_raw(4, 4, "=MIN(A1:B1)");
+        app.model.set_cell_raw(4, 5, "=MAX(A1:B1)");
+        app.model.set_cell_raw(4, 6, "=SUM(A1:A3)");
+
+        assert_eq!(app.model.display_of(4, 1), "30");
+        assert_eq!(app.model.display_of(4, 2), "15");
+        assert_eq!(app.model.display_of(4, 3), "2");
+        assert_eq!(app.model.display_of(4, 4), "10");
+        assert_eq!(app.model.display_of(4, 5), "20");
+        assert_eq!(app.model.display_of(4, 6), "90");
+    }
+
+    #[test]
+    fn autofit_col_expands_to_fit_longest_text() {
+        let mut app = test_app();
+        app.model.raw_cells.clear();
+        app.model.set_cell_raw(1, 1, "ClearGrid");
+        app.model.set_cell_raw(2, 1, "Demo Formula");
+        let before = app.cols.size_of(1);
+        let after = app.autofit_col(1);
+        assert!(after > before, "expected autofit ({after}) > default ({before})");
+        assert!(after >= 90, "expected autofit ({after}) to fit 'Demo Formula'");
     }
 }
