@@ -1802,3 +1802,181 @@ pub fn show_help_dialog(ctx: &Context, tokens: &Tokens, state: &mut HelpDialogSt
         state.open = false;
     }
 }
+
+#[derive(Debug, Clone, Default)]
+pub struct LinkDialogState {
+    pub open: bool,
+    pub url: String,
+    pub display_text: String,
+    pub error: String,
+}
+
+/// Compact hyperlink editor dialog. Returns `Some((url, display_text))` on OK.
+pub fn show_link_dialog(
+    ctx: &Context,
+    tokens: &Tokens,
+    state: &mut LinkDialogState,
+) -> Option<(String, String)> {
+    if !state.open {
+        return None;
+    }
+    let mut open = state.open;
+    let mut result = None;
+    Window::new("Insert Hyperlink")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(360.0, 175.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            egui::Grid::new("link_dlg_grid")
+                .num_columns(2)
+                .spacing([8.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Text to display:");
+                    ui.add(egui::TextEdit::singleline(&mut state.display_text).desired_width(220.0));
+                    ui.end_row();
+                    ui.label("URL / Address:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut state.url)
+                            .desired_width(220.0)
+                            .hint_text("https://example.com"),
+                    );
+                    ui.end_row();
+                });
+            if !state.error.is_empty() {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(&state.error).size(11.0).color(tokens.danger));
+            }
+            ui.add_space(10.0);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Cancel").clicked() {
+                        state.open = false;
+                        state.error.clear();
+                    }
+                    if ui.button("OK").clicked() {
+                        let u = state.url.trim();
+                        let valid = u.starts_with("http://")
+                            || u.starts_with("https://")
+                            || u.starts_with("mailto:")
+                            || u.starts_with('#');
+                        if valid && u.len() > 3 {
+                            let label = if state.display_text.trim().is_empty() {
+                                u.to_owned()
+                            } else {
+                                state.display_text.trim().to_owned()
+                            };
+                            result = Some((u.to_owned(), label));
+                            state.open = false;
+                            state.error.clear();
+                        } else {
+                            state.error = "Enter a valid http://, https://, mailto:, or # anchor.".to_owned();
+                        }
+                    }
+                });
+            });
+        });
+    if !open {
+        state.open = false;
+    }
+    result
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SymbolDialogState {
+    pub open: bool,
+    pub category: usize,
+}
+
+const SYMBOL_GROUPS: &[(&str, &[&str])] = &[
+    ("Math", &["±", "×", "÷", "≠", "≤", "≥", "≈", "∞", "√", "∑", "∏", "∫", "∆", "∂", "°", "‰"]),
+    ("Currency", &["$", "€", "£", "¥", "₴", "¢", "₹", "₩", "₽", "₺", "₪", "₫"]),
+    ("Greek", &["α", "β", "γ", "δ", "ε", "θ", "λ", "μ", "π", "σ", "τ", "φ", "ω", "Δ", "Σ", "Ω"]),
+    ("Arrows", &["←", "→", "↑", "↓", "↔", "↕", "⇐", "⇒", "⇑", "⇓", "↵", "↻"]),
+    ("Signs", &["©", "®", "™", "§", "¶", "•", "…", "—", "–", "✓", "✗", "★", "♦", "♥", "♣", "♠"]),
+];
+
+/// Grid picker dialog for common math, currency, Greek, arrow, and punctuation symbols.
+pub fn show_symbol_dialog(
+    ctx: &Context,
+    tokens: &Tokens,
+    state: &mut SymbolDialogState,
+) -> Option<String> {
+    if !state.open {
+        return None;
+    }
+    let mut open = state.open;
+    let mut picked = None;
+    Window::new("Insert Symbol")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(360.0, 225.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                for (idx, (cat, _)) in SYMBOL_GROUPS.iter().enumerate() {
+                    let active = state.category == idx;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(*cat)
+                                    .size(11.0)
+                                    .color(if active { tokens.text_on_accent } else { tokens.text_primary }),
+                            )
+                            .fill(if active { tokens.accent } else { tokens.bg_ribbon }),
+                        )
+                        .clicked()
+                    {
+                        state.category = idx;
+                    }
+                }
+            });
+            ui.separator();
+            ui.add_space(4.0);
+            let syms = SYMBOL_GROUPS.get(state.category).map(|(_, s)| *s).unwrap_or(SYMBOL_GROUPS[0].1);
+            for row in syms.chunks(8) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for &sym in row {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), egui::Sense::click());
+                        ui.painter().rect_filled(
+                            r,
+                            2.0,
+                            if resp.hovered() { tokens.bg_hover } else { tokens.bg_card },
+                        );
+                        ui.painter().rect_stroke(
+                            r,
+                            2.0,
+                            Stroke::new(1.0, tokens.border),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            sym,
+                            egui::FontId::proportional(15.0),
+                            tokens.text_primary,
+                        );
+                        if resp.clicked() {
+                            picked = Some(sym.to_owned());
+                            state.open = false;
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            }
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Close").clicked() {
+                    state.open = false;
+                }
+            });
+        });
+    if !open {
+        state.open = false;
+    }
+    picked
+}

@@ -39,6 +39,14 @@ pub enum PanelKind {
     Heatmap,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasteMode {
+    All,
+    Values,
+    Formulas,
+    Formatting,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HAlign {
     #[default]
@@ -233,6 +241,11 @@ pub struct DesktopModel {
     pub footer_text: String,
     pub ink_strokes: Vec<Vec<(f32, f32)>>,
     pub clipboard: String,
+    pub clip_raw: Vec<Vec<String>>,
+    pub clip_val: Vec<Vec<String>>,
+    pub clip_style: Vec<Vec<CellStyle>>,
+    pub column_filters: BTreeMap<u32, std::collections::BTreeSet<String>>,
+    pub recorded_actions: Vec<(String, String)>,
     pub status_msg: String,
     pub panel_kind: PanelKind,
     pub panel_title: String,
@@ -294,6 +307,11 @@ impl DesktopModel {
             footer_text: "Page &P".to_owned(),
             ink_strokes: Vec::new(),
             clipboard: String::new(),
+            clip_raw: Vec::new(),
+            clip_val: Vec::new(),
+            clip_style: Vec::new(),
+            column_filters: BTreeMap::new(),
+            recorded_actions: Vec::new(),
             status_msg: "Ready".to_owned(),
             panel_kind: PanelKind::None,
             panel_title: String::new(),
@@ -911,13 +929,26 @@ impl DesktopModel {
 
     pub fn copy_range(&mut self, r0: u32, c0: u32, r1: u32, c1: u32) -> (usize, usize) {
         let mut lines = Vec::with_capacity((r1 - r0 + 1) as usize);
+        let mut raw_mat = Vec::with_capacity((r1 - r0 + 1) as usize);
+        let mut val_mat = Vec::with_capacity((r1 - r0 + 1) as usize);
+        let mut sty_mat = Vec::with_capacity((r1 - r0 + 1) as usize);
         for r in r0..=r1 {
             let mut cols = Vec::with_capacity((c1 - c0 + 1) as usize);
+            let mut vr = Vec::with_capacity((c1 - c0 + 1) as usize);
+            let mut sr = Vec::with_capacity((c1 - c0 + 1) as usize);
             for c in c0..=c1 {
                 cols.push(self.raw_of(r, c).to_owned());
+                vr.push(self.display_of(r, c));
+                sr.push(self.style_of(r, c));
             }
             lines.push(cols.join("\t"));
+            raw_mat.push(cols);
+            val_mat.push(vr);
+            sty_mat.push(sr);
         }
+        self.clip_raw = raw_mat;
+        self.clip_val = val_mat;
+        self.clip_style = sty_mat;
         self.clipboard = lines.join("\n");
         ((r1 - r0 + 1) as usize, (c1 - c0 + 1) as usize)
     }
@@ -935,20 +966,90 @@ impl DesktopModel {
     }
 
     pub fn paste_range(&mut self, start_r: u32, start_c: u32) -> (usize, usize) {
-        let clip = self.clipboard.clone();
-        if clip.is_empty() {
-            return (0, 0);
+        self.paste_range_mode(start_r, start_c, PasteMode::All)
+    }
+
+    pub fn paste_range_mode(&mut self, start_r: u32, start_c: u32, mode: PasteMode) -> (usize, usize) {
+        if self.clip_raw.is_empty() && !self.clipboard.is_empty() {
+            let clip = self.clipboard.clone();
+            let rows: Vec<&str> = clip.split('\n').collect();
+            let mut max_cols = 0usize;
+            for (dr, line) in rows.iter().enumerate() {
+                let cols: Vec<&str> = line.split('\t').collect();
+                max_cols = max_cols.max(cols.len());
+                for (dc, val) in cols.iter().enumerate() {
+                    if mode != PasteMode::Formatting {
+                        self.set_cell_raw(start_r + dr as u32, start_c + dc as u32, val);
+                    }
+                }
+            }
+            return (rows.len(), max_cols);
         }
-        let rows: Vec<&str> = clip.split('\n').collect();
+        let rows = self.clip_raw.len();
         let mut max_cols = 0usize;
-        for (dr, line) in rows.iter().enumerate() {
-            let cols: Vec<&str> = line.split('\t').collect();
-            max_cols = max_cols.max(cols.len());
-            for (dc, val) in cols.iter().enumerate() {
-                self.set_cell_raw(start_r + dr as u32, start_c + dc as u32, val);
+        for dr in 0..rows {
+            let cols = self.clip_raw[dr].len();
+            max_cols = max_cols.max(cols);
+            for dc in 0..cols {
+                let tr = start_r + dr as u32;
+                let tc = start_c + dc as u32;
+                match mode {
+                    PasteMode::All => {
+                        let raw = self.clip_raw[dr][dc].clone();
+                        self.set_cell_raw(tr, tc, &raw);
+                        self.set_style(tr, tc, self.clip_style[dr][dc]);
+                    }
+                    PasteMode::Values => {
+                        let val = self.clip_val[dr][dc].clone();
+                        self.set_cell_raw(tr, tc, &val);
+                    }
+                    PasteMode::Formulas => {
+                        let raw = self.clip_raw[dr][dc].clone();
+                        self.set_cell_raw(tr, tc, &raw);
+                    }
+                    PasteMode::Formatting => {
+                        self.set_style(tr, tc, self.clip_style[dr][dc]);
+                    }
+                }
             }
         }
-        (rows.len(), max_cols)
+        (rows, max_cols)
+    }
+
+    pub fn unique_values_in_col(&self, col: u32) -> Vec<String> {
+        let max_r = self.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
+        let mut set = std::collections::BTreeSet::new();
+        for r in 2..=max_r {
+            let v = self.display_of(r, col);
+            if !v.is_empty() {
+                set.insert(v);
+            }
+        }
+        set.into_iter().collect()
+    }
+
+    pub fn is_row_hidden_by_filter(&self, row: u32) -> bool {
+        if row <= 1 || self.column_filters.is_empty() {
+            return false;
+        }
+        for (&col, allowed) in &self.column_filters {
+            let v = self.display_of(row, col);
+            if !allowed.contains(&v) {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn set_column_filter(&mut self, col: u32, allowed: Option<std::collections::BTreeSet<String>>) {
+        match allowed {
+            Some(set) => {
+                self.column_filters.insert(col, set);
+            }
+            None => {
+                self.column_filters.remove(&col);
+            }
+        }
     }
 
     pub fn sort_range(

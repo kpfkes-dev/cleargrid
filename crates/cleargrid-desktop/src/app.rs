@@ -20,18 +20,20 @@ use engine_core::col_index_to_label;
 use ui_grid::{AxisLayout, Selection, MAX_COLS, MAX_ROWS};
 
 use crate::app_model::{
-    BorderPreset, CellStyle, CondPreset, DesktopModel, HAlign, NumberFmt, PanelKind, VAlign,
+    BorderPreset, CellStyle, CondPreset, DesktopModel, HAlign, NumberFmt, PanelKind, PasteMode,
+    VAlign,
 };
 use crate::control::{ControlRequest, ControlServer};
 use crate::dialogs::{
     show_chart_builder_dialog, show_command_palette, show_comment_dialog, show_cond_fmt_dialog,
     show_find_dialog, show_format_dialog, show_goal_seek_dialog, show_help_dialog,
-    show_insert_fn_dialog, show_name_manager_dialog, show_pivot_pane, show_print_preview_dialog,
-    show_settings_dialog, show_text_to_cols_dialog, show_validation_dialog,
-    ChartBuilderDialogState, CommandPaletteState, CommentDialogState, CondFmtDialogState,
-    FindDialogState, FormatDialogState, GoalSeekDialogState, HelpDialogState, InsertFnDialogState,
-    NameManagerState, PivotPaneState, PrintPreviewDialogState, SettingsDialogState,
-    TextToColsDialogState, ValidationDialogState,
+    show_insert_fn_dialog, show_link_dialog, show_name_manager_dialog, show_pivot_pane,
+    show_print_preview_dialog, show_settings_dialog, show_symbol_dialog,
+    show_text_to_cols_dialog, show_validation_dialog, ChartBuilderDialogState,
+    CommandPaletteState, CommentDialogState, CondFmtDialogState, FindDialogState,
+    FormatDialogState, GoalSeekDialogState, HelpDialogState, InsertFnDialogState,
+    LinkDialogState, NameManagerState, PivotPaneState, PrintPreviewDialogState,
+    SettingsDialogState, SymbolDialogState, TextToColsDialogState, ValidationDialogState,
 };
 use crate::icons::{self, Icon};
 use crate::snapshot::save_color_image_png;
@@ -177,6 +179,7 @@ pub struct ClearGridApp {
     view_mode: u8,
     draw_mode: u8, // 0=Select, 1=Pen
     recording_macro: bool,
+    replaying_macro: bool,
     format_painter_style: Option<CellStyle>,
     selection: Selection,
     formula_text: String,
@@ -200,6 +203,9 @@ pub struct ClearGridApp {
     print_dialog: PrintPreviewDialogState,
     comment_dialog: CommentDialogState,
     help_dialog: HelpDialogState,
+    link_dialog: LinkDialogState,
+    symbol_dialog: SymbolDialogState,
+    filter_menu_col: Option<(u32, Pos2)>,
     start_tab: usize,
     start_search: String,
     context_menu_pos: Option<Pos2>,
@@ -295,6 +301,7 @@ impl ClearGridApp {
             view_mode: 0,
             draw_mode: 0,
             recording_macro: false,
+            replaying_macro: false,
             format_painter_style: None,
             selection: Selection::range(1, 1, 1, 1),
             formula_text,
@@ -317,6 +324,9 @@ impl ClearGridApp {
             print_dialog: PrintPreviewDialogState::default(),
             comment_dialog: CommentDialogState::default(),
             help_dialog: HelpDialogState::default(),
+            link_dialog: LinkDialogState::default(),
+            symbol_dialog: SymbolDialogState::default(),
+            filter_menu_col: None,
             start_tab: 0,
             start_search: String::new(),
             context_menu_pos: None,
@@ -393,12 +403,26 @@ impl ClearGridApp {
                     app.pivot_pane.auto_pick_value_col(&app.model);
                     app.pivot_pane.open = true;
                 }
-                "print" => app.print_dialog.open = true,
+                "link" => {
+                    app.link_dialog.display_text = "ClearGrid Docs".to_owned();
+                    app.link_dialog.url = "https://cleargrid.dev".to_owned();
+                    app.link_dialog.open = true;
+                }
+                "symbol" => app.symbol_dialog.open = true,
+                "filter" => {
+                    app.filter_active = true;
+                    app.filter_menu_col = Some((1, Pos2::new(112.0, 186.0)));
+                }
                 "freeze" => {
                     app.freeze_panes = true;
-                    app.scroll_y = 48.0;
-                    app.scroll_x = 104.0;
+                    app.scroll_y = 40.0;
+                    app.scroll_x = 74.0;
                 }
+                "trace" => {
+                    app.model.set_cell_raw(4, 2, "=B2+B3");
+                    app.model.compute_trace_precedents(4, 2);
+                }
+                "print" => app.print_dialog.open = true,
                 "comment" => {
                     app.comment_dialog.text = "Verify Q4 total".to_owned();
                     app.comment_dialog.open = true;
@@ -473,6 +497,9 @@ impl ClearGridApp {
     }
 
     fn run_command(&mut self, ctx: &Context, id: &str, arg: &str) -> DispatchResult {
+        if self.recording_macro && !self.replaying_macro && !id.starts_with("automate.") {
+            self.model.recorded_actions.push((id.to_owned(), arg.to_owned()));
+        }
         if id == "view.theme_toggle" {
             self.set_theme(ctx, self.theme_mode.toggle());
             return DispatchResult::Ok(format!("theme={}", self.theme_mode.as_str()));
@@ -482,6 +509,19 @@ impl ClearGridApp {
             self.model.status_msg = msg.clone();
         }
         res
+    }
+
+    fn replay_recorded_actions(&mut self, ctx: &Context) -> usize {
+        let actions = self.model.recorded_actions.clone();
+        self.replaying_macro = true;
+        let mut count = 0usize;
+        for (id, arg) in actions {
+            let _ = self.run_command(ctx, &id, &arg);
+            count += 1;
+        }
+        self.replaying_macro = false;
+        self.model.status_msg = format!("Replayed {count} recorded step(s)");
+        count
     }
 
     fn handle_shortcuts(&mut self, ctx: &Context) {
@@ -1551,6 +1591,47 @@ impl ClearGridApp {
                             }
                         });
                     }
+                    if tab_idx == 9 {
+                        let rec_count = self.model.recorded_actions.len();
+                        let mut do_replay = false;
+                        let mut do_clear = false;
+                        widgets::ribbon_group(ui, &t, "Session Macro", |ui| {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                let status_lbl = if self.recording_macro {
+                                    format!("REC: {rec_count} step(s)")
+                                } else {
+                                    format!("{rec_count} step(s) saved")
+                                };
+                                ui.label(
+                                    egui::RichText::new(status_lbl)
+                                        .size(11.0)
+                                        .color(if self.recording_macro { t.danger } else { t.text_secondary }),
+                                );
+                                ui.horizontal(|ui| {
+                                    if widgets::mini_btn(ui, &t, "Replay", 54.0, false)
+                                        .on_hover_text("Replay recorded commands")
+                                        .clicked()
+                                    {
+                                        do_replay = true;
+                                    }
+                                    if widgets::mini_btn(ui, &t, "Clear", 46.0, false)
+                                        .on_hover_text("Clear recorded macro log")
+                                        .clicked()
+                                    {
+                                        do_clear = true;
+                                    }
+                                });
+                            });
+                        });
+                        if do_replay {
+                            self.replay_recorded_actions(ctx);
+                        }
+                        if do_clear {
+                            self.model.recorded_actions.clear();
+                            self.model.status_msg = "Cleared recorded macro steps".to_owned();
+                        }
+                    }
                 });
                 if let Some(cmd) = fired {
                     let _ = self.run_command(ctx, cmd, "");
@@ -1921,6 +2002,90 @@ impl ClearGridApp {
         );
         show_comment_dialog(ctx, &t, &mut self.comment_dialog, &mut self.model, active_rc, &active_label);
         show_help_dialog(ctx, &t, &mut self.help_dialog);
+        if let Some((url, text)) = show_link_dialog(ctx, &t, &mut self.link_dialog) {
+            let rc = (self.selection.active_row, self.selection.active_col);
+            self.model.hyperlinks.insert(rc, url.clone());
+            self.model.set_cell_raw(rc.0, rc.1, &text);
+            let mut st = self.model.style_of(rc.0, rc.1);
+            st.fg_rgb = Some([0x1D, 0x5F, 0xA8]);
+            st.underline = true;
+            self.model.set_style(rc.0, rc.1, st);
+            self.sync_formula_bar();
+            self.model.status_msg = format!("Linked {text} -> {url}");
+        }
+        if let Some(sym) = show_symbol_dialog(ctx, &t, &mut self.symbol_dialog) {
+            let (r, c) = (self.selection.active_row, self.selection.active_col);
+            let cur = self.model.raw_of(r, c).to_owned();
+            let next = format!("{cur}{sym}");
+            self.model.set_cell_raw(r, c, &next);
+            self.sync_formula_bar();
+            self.model.status_msg = format!("Inserted symbol {sym}");
+        }
+        // AutoFilter dropdown popover
+        if let Some((fcol, fpos)) = self.filter_menu_col {
+            let mut close_filter = false;
+            let unique_vals = self.model.unique_values_in_col(fcol);
+            let col_lbl = col_index_to_label(fcol).unwrap_or_default();
+            egui::Area::new(egui::Id::new("autofilter_pop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(fpos)
+                .show(ctx, |ui| {
+                    Frame::new()
+                        .fill(t.bg_card)
+                        .stroke(Stroke::new(1.0, t.border))
+                        .corner_radius(3.0)
+                        .inner_margin(Margin::same(8))
+                        .show(ui, |ui| {
+                            ui.set_width(184.0);
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(format!("Filter Col {col_lbl}")).strong().size(11.5));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("X").clicked() {
+                                        close_filter = true;
+                                    }
+                                });
+                            });
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Select All").clicked() {
+                                    self.model.set_column_filter(fcol, None);
+                                }
+                                if ui.small_button("Clear").clicked() {
+                                    self.model.set_column_filter(fcol, Some(std::collections::BTreeSet::new()));
+                                }
+                            });
+                            ui.separator();
+                            egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
+                                for val in &unique_vals {
+                                    let mut checked = match self.model.column_filters.get(&fcol) {
+                                        None => true,
+                                        Some(set) => set.contains(val),
+                                    };
+                                    if ui.checkbox(&mut checked, val).changed() {
+                                        let mut next = self
+                                            .model
+                                            .column_filters
+                                            .get(&fcol)
+                                            .cloned()
+                                            .unwrap_or_else(|| unique_vals.iter().cloned().collect());
+                                        if checked {
+                                            next.insert(val.clone());
+                                        } else {
+                                            next.remove(val);
+                                        }
+                                        if next.len() == unique_vals.len() {
+                                            self.model.set_column_filter(fcol, None);
+                                        } else {
+                                            self.model.set_column_filter(fcol, Some(next));
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                });
+            if close_filter {
+                self.filter_menu_col = None;
+            }
+        }
 
         // Right-click Compact Mini-Toolbar + Vertical Context Menu
         if let Some(pos) = self.context_menu_pos {
@@ -2582,9 +2747,15 @@ impl ClearGridApp {
                 .show(ctx, |ui| {
                     Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(4)).show(ui, |ui| {
                         ui.set_min_width(130.0);
-                        for (lbl, cmd) in [("Paste Values", "home.paste"), ("Paste Formulas", "home.paste"), ("Paste Formatting", "home.format_painter")] {
+                        for (lbl, mode) in [
+                            ("Paste Values", PasteMode::Values),
+                            ("Paste Formulas", PasteMode::Formulas),
+                            ("Paste Formatting", PasteMode::Formatting),
+                        ] {
                             if ui.selectable_label(false, lbl).clicked() {
-                                fired = Some(cmd);
+                                let (rows, cols) = self.model.paste_range_mode(ar, ac, mode);
+                                self.sync_formula_bar();
+                                self.model.status_msg = format!("{lbl} ({rows}x{cols})");
                                 close_popovers = true;
                             }
                         }
@@ -2678,11 +2849,22 @@ impl ClearGridApp {
         let hfont = FontId::proportional((10.5 * z).clamp(8.5, 16.0));
 
         let (r0, c0, r1, c1) = self.selection.bounds();
+        let mut filter_click_hit: Option<(u32, Pos2)> = None;
 
         // Rows, gridlines, active row highlight, and cell values
+        let mut screen_row_offset = 0.0f32;
         for row in r_first..=r_last {
-            let ry = grid_origin.y + (self.rows.offset_of(row) as f32 - self.scroll_y) * z;
+            if self.filter_active && self.model.is_row_hidden_by_filter(row) {
+                continue;
+            }
             let rh = self.rows.size_of(row) as f32 * z;
+            let ry = if self.filter_active && !self.model.column_filters.is_empty() {
+                let y = grid_origin.y + screen_row_offset;
+                screen_row_offset += rh;
+                y
+            } else {
+                grid_origin.y + (self.rows.offset_of(row) as f32 - self.scroll_y) * z
+            };
             if ry > rect.bottom() {
                 break;
             }
@@ -2835,7 +3017,37 @@ impl ClearGridApp {
                         Stroke::new(1.0, Color32::from_rgb(0x2F, 0x7A, 0xB8)),
                     );
                 }
+                // AutoFilter dropdown chevron in header row 1
+                if self.filter_active && row == 1 && col <= 12 {
+                    let fb = Rect::from_min_size(
+                        Pos2::new(cell_rect.right() - 15.0, cell_rect.top() + 3.0),
+                        Vec2::new(13.0, (cell_rect.height() - 6.0).max(10.0)),
+                    );
+                    let is_filtered = self.model.column_filters.contains_key(&col);
+                    painter.rect_filled(fb, 2.0, if is_filtered { t.accent } else { t.bg_header });
+                    painter.rect_stroke(fb, 2.0, Stroke::new(1.0, if is_filtered { t.accent } else { t.border }), egui::StrokeKind::Inside);
+                    icons::draw(
+                        &painter,
+                        Icon::ChevronDown,
+                        fb.shrink(2.0),
+                        if is_filtered { t.text_on_accent } else { t.icon_primary },
+                    );
+                    if resp.clicked() {
+                        if let Some(p) = resp.interact_pointer_pos() {
+                            if fb.expand(3.0).contains(p) {
+                                filter_click_hit = Some((col, fb.left_bottom()));
+                            }
+                        }
+                    }
+                }
             }
+        }
+        if let Some(hit) = filter_click_hit {
+            self.filter_menu_col = if self.filter_menu_col.map(|x| x.0) == Some(hit.0) {
+                None
+            } else {
+                Some(hit)
+            };
         }
 
         // Vertical lines & column headers
@@ -2920,12 +3132,101 @@ impl ClearGridApp {
             );
         }
 
-        // Visual Freeze Panes divider (pins row 1 & col A conceptually with crisp split line)
+        // Real split-scroll Freeze Panes (pins row 1 & column A over scrolled grid)
         if self.freeze_panes {
-            let fy = grid_origin.y + self.rows.size_of(1) as f32 * z;
-            let fx = grid_origin.x + self.cols.size_of(1) as f32 * z;
+            let fy_h = self.rows.size_of(1) as f32 * z;
+            let fx_w = self.cols.size_of(1) as f32 * z;
+            let fy = grid_origin.y + fy_h;
+            let fx = grid_origin.x + fx_w;
+            // Pin row 1 across visible columns
+            let row1_band = Rect::from_min_max(Pos2::new(rect.left(), grid_origin.y), Pos2::new(rect.right(), fy));
+            painter.rect_filled(row1_band, 0.0, t.bg_grid);
+            if self.show_headers {
+                painter.rect_filled(Rect::from_min_size(Pos2::new(rect.left(), grid_origin.y), Vec2::new(rh_w, fy_h)), 0.0, t.bg_header);
+                painter.text(Pos2::new(rect.left() + rh_w * 0.5, grid_origin.y + fy_h * 0.5), Align2::CENTER_CENTER, "1", hfont.clone(), t.text_secondary);
+            }
+            for col in c_first..=c_last {
+                let cx = grid_origin.x + (self.cols.offset_of(col) as f32 - self.scroll_x) * z;
+                let cw = self.cols.size_of(col) as f32 * z;
+                if cx > rect.right() { break; }
+                let cr = Rect::from_min_size(Pos2::new(cx, grid_origin.y), Vec2::new(cw, fy_h));
+                if self.show_gridlines {
+                    painter.rect_stroke(cr, 0.0, Stroke::new(1.0, t.grid_line), egui::StrokeKind::Inside);
+                }
+                let txt = self.model.display_styled(1, col);
+                if !txt.is_empty() {
+                    let cp = painter.with_clip_rect(cr.shrink2(Vec2::new(4.0, 0.0)));
+                    cp.text(Pos2::new(cx + 6.0, cr.center().y), Align2::LEFT_CENTER, txt, cell_font_id(11.5 * z, true, false), t.text_grid);
+                }
+            }
+            // Pin column A across visible rows
+            let col1_band = Rect::from_min_max(Pos2::new(grid_origin.x, grid_origin.y), Pos2::new(fx, rect.bottom()));
+            painter.rect_filled(col1_band, 0.0, t.bg_grid);
+            for row in r_first..=r_last {
+                if self.filter_active && self.model.is_row_hidden_by_filter(row) {
+                    continue;
+                }
+                let rh = self.rows.size_of(row) as f32 * z;
+                let ry = grid_origin.y + (self.rows.offset_of(row) as f32 - self.scroll_y) * z;
+                if ry < fy - 1.0 || ry > rect.bottom() { continue; }
+                let cr = Rect::from_min_size(Pos2::new(grid_origin.x, ry), Vec2::new(fx_w, rh));
+                if self.show_gridlines {
+                    painter.rect_stroke(cr, 0.0, Stroke::new(1.0, t.grid_line), egui::StrokeKind::Inside);
+                }
+                let txt = self.model.display_styled(row, 1);
+                if !txt.is_empty() {
+                    let cp = painter.with_clip_rect(cr.shrink2(Vec2::new(4.0, 0.0)));
+                    cp.text(Pos2::new(grid_origin.x + 6.0, cr.center().y), Align2::LEFT_CENTER, txt, font.clone(), t.text_grid);
+                }
+            }
+            // Frozen A1 corner cell & pinned column A header
+            if self.show_headers {
+                let col_a_hdr = Rect::from_min_size(Pos2::new(grid_origin.x, rect.top()), Vec2::new(fx_w, ch_h));
+                painter.rect_filled(col_a_hdr, 0.0, t.bg_header);
+                painter.text(col_a_hdr.center(), Align2::CENTER_CENTER, "A", hfont.clone(), t.text_secondary);
+            }
+            let a1_r = Rect::from_min_size(grid_origin, Vec2::new(fx_w, fy_h));
+            painter.rect_filled(a1_r, 0.0, t.bg_grid);
+            if self.show_gridlines {
+                painter.rect_stroke(a1_r, 0.0, Stroke::new(1.0, t.grid_line), egui::StrokeKind::Inside);
+            }
+            let a1_txt = self.model.display_styled(1, 1);
+            if !a1_txt.is_empty() {
+                let cp = painter.with_clip_rect(a1_r.shrink2(Vec2::new(4.0, 0.0)));
+                cp.text(Pos2::new(a1_r.left() + 6.0, a1_r.center().y), Align2::LEFT_CENTER, a1_txt, cell_font_id(11.5 * z, true, false), t.text_grid);
+            }
             painter.line_segment([Pos2::new(rect.left(), fy), Pos2::new(rect.right(), fy)], Stroke::new(2.0, Color32::from_rgb(0x4A, 0x54, 0x62)));
             painter.line_segment([Pos2::new(fx, rect.top()), Pos2::new(fx, rect.bottom())], Stroke::new(2.0, Color32::from_rgb(0x4A, 0x54, 0x62)));
+        }
+
+        // Vector Trace Precedents / Dependents arrows
+        if let Some((or, oc)) = self.model.trace_origin {
+            let cell_center = |rr: u32, cc: u32| -> Pos2 {
+                let x = grid_origin.x + (self.cols.offset_of(cc) as f32 + self.cols.size_of(cc) as f32 * 0.5 - self.scroll_x) * z;
+                let y = grid_origin.y + (self.rows.offset_of(rr) as f32 + self.rows.size_of(rr) as f32 * 0.5 - self.scroll_y) * z;
+                Pos2::new(x, y)
+            };
+            let draw_arrow = |from: Pos2, to: Pos2, color: Color32| {
+                painter.circle_filled(from, 3.5, color);
+                painter.line_segment([from, to], Stroke::new(1.8, color));
+                let dir = to - from;
+                let len = dir.length();
+                if len > 6.0 {
+                    let u = dir / len;
+                    let n = Vec2::new(-u.y, u.x);
+                    let tip = to;
+                    let left = to - u * 8.0 + n * 4.0;
+                    let right = to - u * 8.0 - n * 4.0;
+                    painter.add(egui::Shape::convex_polygon(vec![tip, left, right], color, Stroke::NONE));
+                }
+            };
+            let origin_pt = cell_center(or, oc);
+            for &(pr, pc) in &self.model.trace_precedents {
+                draw_arrow(cell_center(pr, pc), origin_pt, t.icon_blue);
+            }
+            for &(dr, dc) in &self.model.trace_dependents {
+                draw_arrow(origin_pt, cell_center(dr, dc), t.accent);
+            }
         }
 
         // Ink overlay strokes (Draw tab)
@@ -3476,23 +3777,19 @@ impl CommandHandler for ClearGridApp {
             }
             "insert.link" => {
                 let rc = (self.selection.active_row, self.selection.active_col);
-                self.model.hyperlinks.insert(rc, "https://cleargrid.local".to_owned());
-                let mut st = self.model.style_of(rc.0, rc.1);
-                st.fg_rgb = Some([0x2F, 0x7A, 0xB8]);
-                self.model.set_style(rc.0, rc.1, st);
-                DispatchResult::Ok("Attached hyperlink".to_owned())
+                self.link_dialog.url = self.model.hyperlinks.get(&rc).cloned().unwrap_or_default();
+                self.link_dialog.display_text = self.model.raw_of(rc.0, rc.1).to_owned();
+                self.link_dialog.error.clear();
+                self.link_dialog.open = true;
+                DispatchResult::Ok("Insert Hyperlink".to_owned())
             }
             "insert.header_footer" | "page.setup" => {
                 self.print_dialog.open = true;
                 DispatchResult::Ok("Print Preview / Page Setup".to_owned())
             }
             "insert.symbol" => {
-                let (r, c) = (self.selection.active_row, self.selection.active_col);
-                let cur = self.model.raw_of(r, c).to_owned();
-                let next = format!("{cur}±");
-                self.model.set_cell_raw(r, c, &next);
-                self.sync_formula_bar();
-                DispatchResult::Ok("Inserted symbol ±".to_owned())
+                self.symbol_dialog.open = true;
+                DispatchResult::Ok("Insert Symbol".to_owned())
             }
             "insert.comment" | "review.comment_add" => {
                 let rc = (self.selection.active_row, self.selection.active_col);
@@ -3549,7 +3846,12 @@ impl CommandHandler for ClearGridApp {
             }
             "automate.record" => {
                 self.recording_macro = !self.recording_macro;
-                DispatchResult::Ok(if self.recording_macro { "Recording actions...".to_owned() } else { "Recording stopped".to_owned() })
+                let n = self.model.recorded_actions.len();
+                DispatchResult::Ok(if self.recording_macro {
+                    format!("Recording actions ({n} logged)")
+                } else {
+                    format!("Recording stopped ({n} logged)")
+                })
             }
             "automate.run_script" => {
                 self.model.recalculate_volatile();
@@ -3715,6 +4017,10 @@ impl CommandHandler for ClearGridApp {
             }
             "data.filter" => {
                 self.filter_active = !self.filter_active;
+                if !self.filter_active {
+                    self.model.column_filters.clear();
+                    self.filter_menu_col = None;
+                }
                 DispatchResult::Ok(format!("Filter={}", self.filter_active))
             }
             "formulas.recalc" => {
@@ -3877,6 +4183,7 @@ mod tests {
             view_mode: 0,
             draw_mode: 0,
             recording_macro: false,
+            replaying_macro: false,
             format_painter_style: None,
             selection: Selection::range(1, 1, 1, 1),
             formula_text,
@@ -3899,6 +4206,9 @@ mod tests {
             print_dialog: PrintPreviewDialogState::default(),
             comment_dialog: CommentDialogState::default(),
             help_dialog: HelpDialogState::default(),
+            link_dialog: LinkDialogState::default(),
+            symbol_dialog: SymbolDialogState::default(),
+            filter_menu_col: None,
             start_tab: 0,
             start_search: String::new(),
             context_menu_pos: None,
@@ -4012,5 +4322,96 @@ mod tests {
         assert_eq!(i18n_locales::ui_text("uk", "ctx_copy"), "Копіювати");
         assert_eq!(i18n_locales::ui_text("uk", "start_new"), "Створити");
         assert_eq!(i18n_locales::ui_text("de", "options_title"), "Optionen");
+    }
+
+    #[test]
+    fn autofilter_hides_non_matching_rows() {
+        let mut app = test_app();
+        app.model.raw_cells.clear();
+        app.model.set_cell_raw(1, 1, "Category");
+        app.model.set_cell_raw(2, 1, "Alpha");
+        app.model.set_cell_raw(3, 1, "Beta");
+        app.model.set_cell_raw(4, 1, "Alpha");
+        app.filter_active = true;
+
+        let vals = app.model.unique_values_in_col(1);
+        assert_eq!(vals, vec!["Alpha".to_owned(), "Beta".to_owned()]);
+
+        let mut allowed = std::collections::BTreeSet::new();
+        allowed.insert("Alpha".to_owned());
+        app.model.set_column_filter(1, Some(allowed));
+        assert!(!app.model.is_row_hidden_by_filter(1)); // header never hidden
+        assert!(!app.model.is_row_hidden_by_filter(2));
+        assert!(app.model.is_row_hidden_by_filter(3));
+        assert!(!app.model.is_row_hidden_by_filter(4));
+
+        // Toggling filter off clears column filters
+        let _ = dispatch_command(&mut app, "data.filter", "");
+        assert!(!app.filter_active);
+        assert!(app.model.column_filters.is_empty());
+    }
+
+    #[test]
+    fn paste_values_formulas_and_formatting_are_distinct() {
+        let mut app = test_app();
+        app.model.raw_cells.clear();
+        app.model.set_cell_raw(1, 1, "10");
+        app.model.set_cell_raw(1, 2, "20");
+        app.model.set_cell_raw(1, 3, "=A1+B1");
+        assert_eq!(app.model.display_of(1, 3), "30");
+        let mut st = CellStyle::default();
+        st.bold = true;
+        st.bg_rgb = Some([0xD8, 0xF3, 0xE6]);
+        app.model.set_style(1, 3, st);
+        app.model.copy_range(1, 3, 1, 3);
+
+        // Paste Values writes computed "30" without formula
+        app.model.paste_range_mode(2, 1, PasteMode::Values);
+        assert_eq!(app.model.raw_of(2, 1), "30");
+        assert!(!app.model.style_of(2, 1).bold);
+
+        // Paste Formulas writes raw "=A1+B1"
+        app.model.paste_range_mode(2, 2, PasteMode::Formulas);
+        assert_eq!(app.model.raw_of(2, 2), "=A1+B1");
+
+        // Paste Formatting preserves target text and copies only style
+        app.model.set_cell_raw(2, 3, "KeepMe");
+        app.model.paste_range_mode(2, 3, PasteMode::Formatting);
+        assert_eq!(app.model.raw_of(2, 3), "KeepMe");
+        assert!(app.model.style_of(2, 3).bold);
+        assert_eq!(app.model.style_of(2, 3).bg_rgb, Some([0xD8, 0xF3, 0xE6]));
+    }
+
+    #[test]
+    fn automate_record_logs_and_replays_commands() {
+        let mut app = test_app();
+        let _ = dispatch_command(&mut app, "automate.record", "");
+        assert!(app.recording_macro);
+
+        // Simulate run_command logging directly (no egui::Context needed for non-theme commands)
+        let log_cmd = |app: &mut ClearGridApp, id: &str| {
+            if app.recording_macro && !app.replaying_macro && !id.starts_with("automate.") {
+                app.model.recorded_actions.push((id.to_owned(), String::new()));
+            }
+            dispatch_command(app, id, "")
+        };
+        app.selection = Selection::range(1, 1, 1, 1);
+        let _ = log_cmd(&mut app, "home.bold");
+        let _ = log_cmd(&mut app, "home.italic");
+        let _ = dispatch_command(&mut app, "automate.record", "");
+        assert!(!app.recording_macro);
+        assert_eq!(app.model.recorded_actions.len(), 2);
+        assert_eq!(app.model.recorded_actions[0].0, "home.bold");
+        assert_eq!(app.model.recorded_actions[1].0, "home.italic");
+
+        // Replay toggles bold & italic back cleanly
+        let actions = app.model.recorded_actions.clone();
+        app.replaying_macro = true;
+        for (id, arg) in actions {
+            let _ = dispatch_command(&mut app, &id, &arg);
+        }
+        app.replaying_macro = false;
+        assert!(!app.model.style_of(1, 1).bold);
+        assert!(!app.model.style_of(1, 1).italic);
     }
 }
