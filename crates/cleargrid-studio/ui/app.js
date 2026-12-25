@@ -1,6 +1,12 @@
 // ClearGrid Studio — Main UI Controller (100% offline, Tauri v2 IPC, zero stubs)
 (function () {
-  const { esc, ic, renderBackstage, renderPivotPane, renderBottomDrawer, renderChartSvg } = window.CG_VIEWS;
+  const { esc, ic, brText, renderBackstage, renderPivotPane, renderBottomDrawer, renderChartSvg } = window.CG_VIEWS;
+  const t = (key, vars) => (window.CG_I18N ? window.CG_I18N.makeT(state.snap)(key, vars) : key);
+  const TAB_KEYS = {
+    "Home": "tab_home", "Insert": "tab_insert", "Draw": "tab_draw",
+    "Page Layout": "tab_page_layout", "Formulas": "tab_formulas", "Data": "tab_data",
+    "Review": "tab_review", "View": "tab_view", "Automate": "tab_automate", "Help": "tab_help",
+  };
   const invoke = (cmd, args) => {
     const tauriInvoke =
       (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) ||
@@ -85,9 +91,22 @@
     const t = state.snap.settings.theme;
     const isDark = t === "dark" || (t === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
     html.classList.toggle("dark", isDark);
+    html.classList.toggle("high-contrast", !!state.snap.settings.highContrast);
+    html.classList.toggle("reduced-motion", !!state.snap.settings.reducedMotion);
+    html.classList.toggle("a11y-hints", !!state.snap.settings.a11yHints);
     html.dir = state.snap.locale.direction === "rtl" ? "rtl" : "ltr";
     html.lang = state.snap.locale.code || "en";
     document.title = `ClearGrid Studio — ${state.snap.fileName}`;
+  }
+
+  function localizedStatus(msg) {
+    if (!msg) return "";
+    if (msg === "Ready") return t("status_ready");
+    if (msg === "Options saved") return t("opt_saved");
+    if (msg.startsWith("Language set to ") && state.snap && state.snap.locale) {
+      return t("lang_set_toast", { name: state.snap.locale.nativeName });
+    }
+    return msg;
   }
 
   async function runCmd(cmd, payload, opts) {
@@ -95,7 +114,7 @@
       const res = await invoke("dispatch_command", { cmd, payload: payload || {} });
       state.snap = res.snapshot;
       applyThemeAndLocale();
-      if (opts && opts.silent !== true && res.message) showToast(res.message);
+      if (opts && opts.silent !== true && res.message) showToast(localizedStatus(res.message));
       if (cmd === "formulas.xray" || cmd === "formulas.heatmap") {
         state.xray = res.data;
         state.drawer = "xray";
@@ -152,281 +171,281 @@
     if (state.tab === "Insert") {
       return `
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="insert.pivot">${ic("pivot")}<span>PivotTable</span></button>
-          <button class="rib-big" data-cmd="insert.table">${ic("table")}<span>Table</span></button>
-        </div><div class="rib-group-foot">Tables</div></div>
+          <button class="rib-big" data-cmd="insert.pivot">${ic("pivot")}<span>${esc(t("pivot_table"))}</span></button>
+          <button class="rib-big" data-cmd="insert.table">${ic("table")}<span>${esc(t("table"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_tables"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="insert.chart_bar">${ic("chartBar")}<span>Bar Chart</span></button>
-          <button class="rib-big" data-cmd="insert.chart_line">${ic("chartLine")}<span>Line Chart</span></button>
-          <button class="rib-big" data-cmd="insert.chart_pie">${ic("chartPie")}<span>Pie Chart</span></button>
-        </div><div class="rib-group-foot">Charts</div></div>
+          <button class="rib-big" data-cmd="insert.chart_bar">${ic("chartBar")}<span>${esc(t("bar_chart"))}</span></button>
+          <button class="rib-big" data-cmd="insert.chart_line">${ic("chartLine")}<span>${esc(t("line_chart"))}</span></button>
+          <button class="rib-big" data-cmd="insert.chart_pie">${ic("chartPie")}<span>${esc(t("pie_chart"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_charts"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="insert.sparkline">${ic("sparkline")}<span>Sparkline</span></button>
-          <button class="rib-big" data-cmd="insert.checkbox">${ic("checkbox")}<span>Checkbox</span></button>
-        </div><div class="rib-group-foot">Micro</div></div>
+          <button class="rib-big" data-cmd="insert.sparkline">${ic("sparkline")}<span>${esc(t("sparkline"))}</span></button>
+          <button class="rib-big" data-cmd="insert.checkbox">${ic("checkbox")}<span>${esc(t("checkbox"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_micro"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-open-modal="link">${ic("link")}<span>Link</span></button>
-          <button class="rib-big" data-open-modal="comment">${ic("comment")}<span>Comment</span></button>
-          <button class="rib-big" data-open-modal="symbol">${ic("symbol")}<span>Symbol</span></button>
-        </div><div class="rib-group-foot">Links &amp; Text</div></div>
+          <button class="rib-big" data-open-modal="link">${ic("link")}<span>${esc(t("link"))}</span></button>
+          <button class="rib-big" data-open-modal="comment">${ic("comment")}<span>${esc(t("comment"))}</span></button>
+          <button class="rib-big" data-open-modal="symbol">${ic("symbol")}<span>${esc(t("symbol"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_links_text"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="insert.sheet">${ic("plus")}<span>New Sheet</span></button>
-        </div><div class="rib-group-foot">Sheets</div></div>`;
+          <button class="rib-big" data-cmd="insert.sheet">${ic("plus")}<span>${esc(t("new_sheet"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_sheets"))}</div></div>`;
     }
 
     if (state.tab === "Draw") {
-      const tools = [["select", "cursor", "Select"], ["pen", "pen", "Pen"], ["highlighter", "brush", "Highlighter"]];
+      const tools = [["select", "cursor", t("tool_select")], ["pen", "pen", t("tool_pen")], ["highlighter", "brush", t("tool_highlighter")]];
       const colors = ["#0F7643", "#2563EB", "#D97706", "#DC2626", "#7C3AED", "#191C1E"];
       return `
         <div class="rib-group"><div class="rib-group-body">
-          ${tools.map(([id, icon, lbl]) => `<button class="rib-big ${s.drawTool === id ? "active" : ""}" data-cmd="draw.tool" data-arg-tool="${id}">${ic(icon)}<span>${lbl}</span></button>`).join("")}
-        </div><div class="rib-group-foot">Tools</div></div>
+          ${tools.map(([id, icon, lbl]) => `<button class="rib-big ${s.drawTool === id ? "active" : ""}" data-cmd="draw.tool" data-arg-tool="${id}">${ic(icon)}<span>${esc(lbl)}</span></button>`).join("")}
+        </div><div class="rib-group-foot">${esc(t("grp_tools"))}</div></div>
         <div class="rib-group"><div class="rib-group-body" style="align-items:center;gap:6px;padding-top:12px">
           ${colors.map((c) => `<button class="swatch" style="background:${c};${s.drawColor === c ? "outline:2px solid var(--accent);outline-offset:1px" : ""}" title="${c}" data-cmd="draw.color" data-arg-color="${c}"></button>`).join("")}
-        </div><div class="rib-group-foot">Ink Color</div></div>
+        </div><div class="rib-group-foot">${esc(t("grp_ink_color"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="draw.clear">${ic("trash")}<span>Clear Ink</span></button>
-        </div><div class="rib-group-foot">Edit</div></div>`;
+          <button class="rib-big" data-cmd="draw.clear">${ic("trash")}<span>${esc(t("clear_ink"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_edit"))}</div></div>`;
     }
 
     if (state.tab === "Page Layout") {
       return `
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="page.orientation">${ic("pageLayout")}<span>${s.settings.pageOrientation === "landscape" ? "Landscape" : "Portrait"}</span></button>
+          <button class="rib-big" data-cmd="page.orientation">${ic("pageLayout")}<span>${esc(s.settings.pageOrientation === "landscape" ? t("landscape") : t("portrait"))}</span></button>
           <div class="rib-col" style="justify-content:center;gap:4px">
             <select class="rib-select" id="rib-page-size">${["A4", "Letter", "Legal"].map((p) => `<option ${s.settings.pageSize === p ? "selected" : ""}>${p}</option>`).join("")}</select>
-            <select class="rib-select" id="rib-page-margins">${["normal", "narrow", "wide"].map((m) => `<option value="${m}" ${s.settings.pageMargins === m ? "selected" : ""}>Margins: ${m}</option>`).join("")}</select>
+            <select class="rib-select" id="rib-page-margins">${["normal", "narrow", "wide"].map((m) => `<option value="${m}" ${s.settings.pageMargins === m ? "selected" : ""}>${esc(t("margins_lbl"))}: ${esc(t(`margin_${m}`))}</option>`).join("")}</select>
           </div>
-          <button class="rib-big" data-cmd="page.print_area">${ic("table")}<span>Print Area</span></button>
-        </div><div class="rib-group-foot">Page Setup</div></div>
+          <button class="rib-big" data-cmd="page.print_area">${ic("table")}<span>${esc(t("print_area"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_page_setup"))}</div></div>
         <div class="rib-group"><div class="rib-group-body" style="align-items:center;gap:6px">
           <button class="rib-sm" data-cmd="page.scale" data-arg-value="${Math.max(50, s.settings.pageScale - 10)}">−10%</button>
           <b style="min-width:42px;text-align:center">${s.settings.pageScale}%</b>
           <button class="rib-sm" data-cmd="page.scale" data-arg-value="${Math.min(200, s.settings.pageScale + 10)}">+10%</button>
-        </div><div class="rib-group-foot">Scale to Fit</div></div>
+        </div><div class="rib-group-foot">${esc(t("grp_scale_fit"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-open-bs="print">${ic("print")}<span>Print Preview</span></button>
-        </div><div class="rib-group-foot">Output</div></div>`;
+          <button class="rib-big" data-open-bs="print">${ic("print")}<span>${esc(t("print_preview"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_output"))}</div></div>`;
     }
 
     if (state.tab === "Formulas") {
       return `
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-open-modal="fn">${ic("fx")}<span>Insert<br>Function</span></button>
-          <button class="rib-big" data-cmd="home.autosum" data-arg-func="SUM">${ic("sum")}<span>AutoSum</span></button>
+          <button class="rib-big" data-open-modal="fn">${ic("fx")}<span>${brText(t("insert_fn"))}</span></button>
+          <button class="rib-big" data-cmd="home.autosum" data-arg-func="SUM">${ic("sum")}<span>${esc(t("autosum"))}</span></button>
           <div class="rib-col">
-            <button class="rib-sm" data-open-fn-cat="Financial">Financial</button>
-            <button class="rib-sm" data-open-fn-cat="Logical">Logical</button>
-            <button class="rib-sm" data-open-fn-cat="Lookup">Lookup &amp; Ref</button>
+            <button class="rib-sm" data-open-fn-cat="Financial">${esc(t("fn_financial"))}</button>
+            <button class="rib-sm" data-open-fn-cat="Logical">${esc(t("fn_logical"))}</button>
+            <button class="rib-sm" data-open-fn-cat="Lookup">${esc(t("fn_lookup"))}</button>
           </div>
           <div class="rib-col">
-            <button class="rib-sm" data-open-fn-cat="Math">Math &amp; Trig</button>
-            <button class="rib-sm" data-open-fn-cat="Stats">Statistical</button>
-            <button class="rib-sm" data-open-fn-cat="Text">Text &amp; Date</button>
+            <button class="rib-sm" data-open-fn-cat="Math">${esc(t("fn_math"))}</button>
+            <button class="rib-sm" data-open-fn-cat="Stats">${esc(t("fn_stats"))}</button>
+            <button class="rib-sm" data-open-fn-cat="Text">${esc(t("fn_text"))}</button>
           </div>
-        </div><div class="rib-group-foot">Function Library (${s.fnCount})</div></div>
+        </div><div class="rib-group-foot">${esc(t("grp_fn_lib", { n: s.fnCount }))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-open-modal="names">${ic("format")}<span>Name<br>Manager</span></button>
-        </div><div class="rib-group-foot">Defined Names</div></div>
+          <button class="rib-big" data-open-modal="names">${ic("format")}<span>${brText(t("name_manager"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_defined_names"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
           <div class="rib-col">
-            <button class="rib-sm" data-cmd="formulas.trace_precedents">${ic("chevR")} Trace Precedents</button>
-            <button class="rib-sm" data-cmd="formulas.trace_dependents">${ic("chevL")} Trace Dependents</button>
-            <button class="rib-sm" data-cmd="formulas.remove_arrows">${ic("x")} Remove Arrows</button>
+            <button class="rib-sm" data-cmd="formulas.trace_precedents">${ic("chevR")} ${esc(t("trace_prec"))}</button>
+            <button class="rib-sm" data-cmd="formulas.trace_dependents">${ic("chevL")} ${esc(t("trace_dep"))}</button>
+            <button class="rib-sm" data-cmd="formulas.remove_arrows">${ic("x")} ${esc(t("remove_arrows"))}</button>
           </div>
-          <button class="rib-big ${state.drawer === "xray" && state.xrayTab === "trace" ? "active" : ""}" data-open-xray="trace">${ic("xray")}<span>X-Ray<br>Debugger</span></button>
-          <button class="rib-big ${state.drawer === "xray" && state.xrayTab === "heatmap" ? "active" : ""}" data-cmd="formulas.heatmap">${ic("heatmap")}<span>Recalc<br>Heatmap</span></button>
-        </div><div class="rib-group-foot">Formula Auditing</div></div>
+          <button class="rib-big ${state.drawer === "xray" && state.xrayTab === "trace" ? "active" : ""}" data-open-xray="trace">${ic("xray")}<span>${brText(t("xray_dbg"))}</span></button>
+          <button class="rib-big ${state.drawer === "xray" && state.xrayTab === "heatmap" ? "active" : ""}" data-cmd="formulas.heatmap">${ic("heatmap")}<span>${brText(t("recalc_heatmap"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_fn_audit"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="formulas.recalc">${ic("play")}<span>Calculate<br>Now</span></button>
-          <button class="rib-big ${s.settings.showFormulas ? "active" : ""}" data-cmd="formulas.show_formulas">${ic("fx")}<span>Show<br>Formulas</span></button>
-        </div><div class="rib-group-foot">Calculation</div></div>`;
+          <button class="rib-big" data-cmd="formulas.recalc">${ic("play")}<span>${brText(t("calc_now"))}</span></button>
+          <button class="rib-big ${s.settings.showFormulas ? "active" : ""}" data-cmd="formulas.show_formulas">${ic("fx")}<span>${brText(t("show_formulas"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_calculation"))}</div></div>`;
     }
 
     if (state.tab === "Data") {
       return `
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="data.import_csv">${ic("download")}<span>From CSV</span></button>
-        </div><div class="rib-group-foot">Get Data</div></div>
+          <button class="rib-big" data-cmd="data.import_csv">${ic("download")}<span>${esc(t("from_csv"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_get_data"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="data.sort_asc">${ic("sortAsc")}<span>Sort A→Z</span></button>
-          <button class="rib-big" data-cmd="data.sort_desc">${ic("sortDesc")}<span>Sort Z→A</span></button>
-          <button class="rib-big ${s.filterRange ? "active" : ""}" data-cmd="data.filter_toggle">${ic("filter")}<span>Filter</span></button>
-          <button class="rib-sm" style="align-self:center" data-cmd="data.filter_clear">Clear</button>
-        </div><div class="rib-group-foot">Sort &amp; Filter</div></div>
+          <button class="rib-big" data-cmd="data.sort_asc">${ic("sortAsc")}<span>${esc(t("sort_az"))}</span></button>
+          <button class="rib-big" data-cmd="data.sort_desc">${ic("sortDesc")}<span>${esc(t("sort_za"))}</span></button>
+          <button class="rib-big ${s.filterRange ? "active" : ""}" data-cmd="data.filter_toggle">${ic("filter")}<span>${esc(t("filter"))}</span></button>
+          <button class="rib-sm" style="align-self:center" data-cmd="data.filter_clear">${esc(t("clear"))}</button>
+        </div><div class="rib-group-foot">${esc(t("grp_sort_filter"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="data.text_to_columns" data-open-modal="textcols">${ic("table")}<span>Text to<br>Columns</span></button>
-          <button class="rib-big" data-cmd="data.dedupe">${ic("deleteRow")}<span>Remove<br>Duplicates</span></button>
-          <button class="rib-big" data-open-modal="goalseek">${ic("goalSeek")}<span>Goal Seek</span></button>
-          <button class="rib-big" data-cmd="data.subtotal">${ic("sum")}<span>Subtotal</span></button>
-        </div><div class="rib-group-foot">Data Tools</div></div>
+          <button class="rib-big" data-cmd="data.text_to_columns" data-open-modal="textcols">${ic("table")}<span>${brText(t("text_to_cols"))}</span></button>
+          <button class="rib-big" data-cmd="data.dedupe">${ic("deleteRow")}<span>${brText(t("remove_dups"))}</span></button>
+          <button class="rib-big" data-open-modal="goalseek">${ic("goalSeek")}<span>${brText(t("goal_seek"))}</span></button>
+          <button class="rib-big" data-cmd="data.subtotal">${ic("sum")}<span>${brText(t("subtotal"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_data_tools"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big ${s.pivot.open ? "active" : ""}" data-cmd="data.pivot_toggle">${ic("pivot")}<span>Pivot Fields</span></button>
-        </div><div class="rib-group-foot">Analyze</div></div>`;
+          <button class="rib-big ${s.pivot.open ? "active" : ""}" data-cmd="data.pivot_toggle">${ic("pivot")}<span>${esc(t("pivot_fields"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_analyze"))}</div></div>`;
     }
 
     if (state.tab === "Review") {
       return `
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big ${state.drawer === "pr" ? "active" : ""}" data-open-pr="1">${ic("prDiff")}<span>Agent PR<br>Diff (${prCount})</span></button>
+          <button class="rib-big ${state.drawer === "pr" ? "active" : ""}" data-open-pr="1">${ic("prDiff")}<span>${brText(t("agent_pr_lbl", { n: prCount }))}</span></button>
           <div class="rib-pr-stack">
-            <button class="btn-accent-sm" data-cmd="review.pr_accept_all">${ic("check")} Accept Change</button>
-            <button class="btn-danger-outline" data-cmd="review.pr_reject_all">${ic("x")} Reject Change</button>
+            <button class="btn-accent-sm" data-cmd="review.pr_accept_all">${ic("check")} ${esc(t("accept_change"))}</button>
+            <button class="btn-danger-outline" data-cmd="review.pr_reject_all">${ic("x")} ${esc(t("reject_change"))}</button>
           </div>
-        </div><div class="rib-group-foot">Agent PR Diff</div></div>
+        </div><div class="rib-group-foot">${esc(t("grp_agent_pr"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="review.risk_audit" data-open-xray="1">${ic("risk")}<span>Risk Audit</span></button>
-          <button class="rib-big" data-open-bs="info">${ic("info")}<span>Workbook<br>Stats</span></button>
-        </div><div class="rib-group-foot">Audit</div></div>
+          <button class="rib-big" data-cmd="review.risk_audit" data-open-xray="1">${ic("risk")}<span>${brText(t("risk_audit"))}</span></button>
+          <button class="rib-big" data-open-bs="info">${ic("info")}<span>${brText(t("wb_stats"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_audit"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-open-modal="comment">${ic("comment")}<span>New<br>Comment</span></button>
-          <button class="rib-big ${s.settings.showComments ? "active" : ""}" data-cmd="review.comments_toggle">${ic("comment")}<span>Show<br>Comments</span></button>
-        </div><div class="rib-group-foot">Comments</div></div>
+          <button class="rib-big" data-open-modal="comment">${ic("comment")}<span>${brText(t("new_comment"))}</span></button>
+          <button class="rib-big ${s.settings.showComments ? "active" : ""}" data-cmd="review.comments_toggle">${ic("comment")}<span>${brText(t("show_comments"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_comments"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big ${s.protected ? "active" : ""}" data-cmd="review.protect_toggle">${ic("protect")}<span>${s.protected ? "Unprotect" : "Protect"}<br>Sheet</span></button>
-        </div><div class="rib-group-foot">Protect</div></div>`;
+          <button class="rib-big ${s.protected ? "active" : ""}" data-cmd="review.protect_toggle">${ic("protect")}<span>${brText(s.protected ? t("unprotect_sheet") : t("protect_sheet"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_protect"))}</div></div>`;
     }
 
     if (state.tab === "View") {
       return `
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big ${s.settings.viewMode === "normal" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="normal">${ic("normalView")}<span>Normal</span></button>
-          <button class="rib-big ${s.settings.viewMode === "break" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="break">${ic("pageBreak")}<span>Page Break</span></button>
-          <button class="rib-big ${s.settings.viewMode === "layout" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="layout">${ic("pageLayout")}<span>Page Layout</span></button>
-        </div><div class="rib-group-foot">Workbook Views</div></div>
+          <button class="rib-big ${s.settings.viewMode === "normal" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="normal">${ic("normalView")}<span>${esc(t("view_normal"))}</span></button>
+          <button class="rib-big ${s.settings.viewMode === "break" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="break">${ic("pageBreak")}<span>${esc(t("view_break"))}</span></button>
+          <button class="rib-big ${s.settings.viewMode === "layout" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="layout">${ic("pageLayout")}<span>${esc(t("view_layout"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_wb_views"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
           <div class="rib-col" style="padding:2px 4px;gap:2px">
-            <label class="rib-sm"><input type="checkbox" ${s.settings.showGridlines ? "checked" : ""} data-toggle-cmd="view.gridlines"> Gridlines</label>
-            <label class="rib-sm"><input type="checkbox" ${s.settings.showHeadings ? "checked" : ""} data-toggle-cmd="view.headings"> Headings</label>
+            <label class="rib-sm"><input type="checkbox" ${s.settings.showGridlines ? "checked" : ""} data-toggle-cmd="view.gridlines"> ${esc(t("gridlines"))}</label>
+            <label class="rib-sm"><input type="checkbox" ${s.settings.showHeadings ? "checked" : ""} data-toggle-cmd="view.headings"> ${esc(t("headings"))}</label>
           </div>
           <div class="rib-col" style="padding:2px 4px;gap:2px">
-            <label class="rib-sm"><input type="checkbox" ${s.settings.showFormulaBar ? "checked" : ""} data-toggle-cmd="view.formula_bar"> Formula Bar</label>
-            <label class="rib-sm"><input type="checkbox" ${s.settings.showRuler ? "checked" : ""} data-toggle-cmd="view.ruler"> Ruler</label>
+            <label class="rib-sm"><input type="checkbox" ${s.settings.showFormulaBar ? "checked" : ""} data-toggle-cmd="view.formula_bar"> ${esc(t("formula_bar"))}</label>
+            <label class="rib-sm"><input type="checkbox" ${s.settings.showRuler ? "checked" : ""} data-toggle-cmd="view.ruler"> ${esc(t("ruler"))}</label>
           </div>
-        </div><div class="rib-group-foot">Show</div></div>
+        </div><div class="rib-group-foot">${esc(t("grp_show"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-cmd="view.freeze_top_row">${ic("freeze")}<span>Freeze<br>Top Row</span></button>
-          <button class="rib-big" data-cmd="view.freeze_first_col">${ic("freeze")}<span>Freeze<br>First Col</span></button>
-          <button class="rib-big" data-cmd="view.freeze_panes">${ic("freeze")}<span>Freeze<br>Selection</span></button>
-          <button class="rib-sm" style="align-self:center" data-cmd="view.unfreeze">Unfreeze</button>
-        </div><div class="rib-group-foot">Window</div></div>
+          <button class="rib-big" data-cmd="view.freeze_top_row">${ic("freeze")}<span>${brText(t("freeze_top"))}</span></button>
+          <button class="rib-big" data-cmd="view.freeze_first_col">${ic("freeze")}<span>${brText(t("freeze_col"))}</span></button>
+          <button class="rib-big" data-cmd="view.freeze_panes">${ic("freeze")}<span>${brText(t("freeze_sel"))}</span></button>
+          <button class="rib-sm" style="align-self:center" data-cmd="view.unfreeze">${esc(t("unfreeze"))}</button>
+        </div><div class="rib-group-foot">${esc(t("grp_window"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
           <button class="rib-big" data-cmd="view.zoom" data-arg-value="100">${ic("search")}<span>100%</span></button>
-          <button class="rib-big" data-cmd="view.theme">${ic(s.settings.theme === "dark" ? "sun" : "moon")}<span>Theme</span></button>
-        </div><div class="rib-group-foot">Zoom &amp; Theme</div></div>`;
+          <button class="rib-big" data-cmd="view.theme">${ic(s.settings.theme === "dark" ? "sun" : "moon")}<span>${esc(t("theme"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_zoom_theme"))}</div></div>`;
     }
 
     if (state.tab === "Automate") {
       return `
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big ${s.settings.macroRecording ? "active" : ""}" data-cmd="automate.record_toggle">${ic("rec")}<span>${s.settings.macroRecording ? "Stop" : "Record"}<br>Steps</span></button>
-          <button class="rib-big" data-cmd="automate.replay">${ic("play")}<span>Replay<br>(${s.settings.recordedSteps.length})</span></button>
-          <button class="rib-big" data-cmd="automate.clear">${ic("trash")}<span>Clear</span></button>
-        </div><div class="rib-group-foot">Macro Recorder</div></div>
+          <button class="rib-big ${s.settings.macroRecording ? "active" : ""}" data-cmd="automate.record_toggle">${ic("rec")}<span>${brText(s.settings.macroRecording ? t("stop_steps") : t("rec_steps"))}</span></button>
+          <button class="rib-big" data-cmd="automate.replay">${ic("play")}<span>${brText(t("replay", { n: s.settings.recordedSteps.length }))}</span></button>
+          <button class="rib-big" data-cmd="automate.clear">${ic("trash")}<span>${esc(t("clear"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_macro_rec"))}</div></div>
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-open-pr="1">${ic("prDiff")}<span>Agent<br>Branches</span></button>
-          <button class="rib-big" data-cmd="review.pr_create_demo">${ic("plus")}<span>Load Demo<br>PR #42</span></button>
-        </div><div class="rib-group-foot">Agent Sandbox</div></div>`;
+          <button class="rib-big" data-open-pr="1">${ic("prDiff")}<span>${brText(t("agent_branches"))}</span></button>
+          <button class="rib-big" data-cmd="review.pr_create_demo">${ic("plus")}<span>${brText(t("load_demo_pr"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_agent_sandbox"))}</div></div>`;
     }
 
     if (state.tab === "Help") {
       return `
         <div class="rib-group"><div class="rib-group-body">
-          <button class="rib-big" data-open-modal="help">${ic("info")}<span>Shortcuts &amp;<br>About</span></button>
-          <button class="rib-big" data-open-modal="palette">${ic("search")}<span>Command<br>Search</span></button>
-          <button class="rib-big" data-open-modal="fn">${ic("fx")}<span>Function<br>Docs</span></button>
-        </div><div class="rib-group-foot">ClearGrid Studio Help</div></div>`;
+          <button class="rib-big" data-open-modal="help">${ic("info")}<span>${brText(t("shortcuts_about"))}</span></button>
+          <button class="rib-big" data-open-modal="palette">${ic("search")}<span>${brText(t("cmd_search"))}</span></button>
+          <button class="rib-big" data-open-modal="fn">${ic("fx")}<span>${brText(t("fn_docs"))}</span></button>
+        </div><div class="rib-group-foot">${esc(t("grp_help"))}</div></div>`;
     }
 
     // Default: Home (classic 7-group order matching Stitch screen)
     return `
       <div class="rib-group"><div class="rib-group-body">
-        <button class="rib-big" data-cmd="home.paste">${ic("paste")}<span>Paste</span></button>
+        <button class="rib-big" data-cmd="home.paste">${ic("paste")}<span>${esc(t("paste"))}</span></button>
         <div class="rib-col">
-          <button class="rib-sm" data-cmd="home.cut">${ic("cut")} Cut</button>
-          <button class="rib-sm" data-cmd="home.copy">${ic("copy")} Copy</button>
-          <button class="rib-sm ${s.formatPainterActive ? "active" : ""}" data-cmd="home.format_painter">${ic("brush")} Format Painter</button>
+          <button class="rib-sm" data-cmd="home.cut">${ic("cut")} ${esc(t("cut"))}</button>
+          <button class="rib-sm" data-cmd="home.copy">${ic("copy")} ${esc(t("copy"))}</button>
+          <button class="rib-sm ${s.formatPainterActive ? "active" : ""}" data-cmd="home.format_painter">${ic("brush")} ${esc(t("format_painter"))}</button>
         </div>
-      </div><div class="rib-group-foot">Clipboard<button class="rib-launcher" title="Paste Special" data-open-modal="paste_special">↘</button></div></div>
+      </div><div class="rib-group-foot">${esc(t("grp_clipboard"))}<button class="rib-launcher" title="${esc(t("paste_special"))}" data-open-modal="paste_special">↘</button></div></div>
 
       <div class="rib-group"><div class="rib-group-body">
         <div class="rib-col">
           <div class="rib-row">
-            <select class="rib-select" id="rib-font-fam" style="width:94px">${["Inter", "Segoe UI", "Calibri", "Arial", "Consolas"].map((f) => `<option ${(ac.fontFamily || "Inter") === f ? "selected" : ""}>${f}</option>`).join("")}</select>
-            <select class="rib-select" id="rib-font-sz" style="width:44px">${[9, 10, 11, 12, 13, 14, 16, 18, 20, 24].map((z) => `<option value="${z}" ${(ac.fontSize || 11) === z ? "selected" : ""}>${z}</option>`).join("")}</select>
-            <button class="rib-ico" title="Increase font size" data-cmd="home.font_inc"><b>A⁺</b></button>
-            <button class="rib-ico" title="Decrease font size" data-cmd="home.font_dec"><b>A⁻</b></button>
+            <select class="rib-select" id="rib-font-fam" style="width:94px">${["Inter", "Segoe UI", "Calibri", "Arial", "Consolas"].map((f) => `<option ${(ac.fontFamily || s.settings.defaultFont || "Inter") === f ? "selected" : ""}>${f}</option>`).join("")}</select>
+            <select class="rib-select" id="rib-font-sz" style="width:44px">${[9, 10, 11, 12, 13, 14, 16, 18, 20, 24].map((z) => `<option value="${z}" ${(ac.fontSize || s.settings.defaultFontSize || 11) === z ? "selected" : ""}>${z}</option>`).join("")}</select>
+            <button class="rib-ico" title="${esc(t("font_inc_tip"))}" data-cmd="home.font_inc"><b>A⁺</b></button>
+            <button class="rib-ico" title="${esc(t("font_dec_tip"))}" data-cmd="home.font_dec"><b>A⁻</b></button>
           </div>
           <div class="rib-row">
-            <button class="rib-ico ${ac.bold ? "active" : ""}" title="Bold (Ctrl+B)" data-cmd="home.bold"><b>B</b></button>
-            <button class="rib-ico ${ac.italic ? "active" : ""}" title="Italic (Ctrl+I)" data-cmd="home.italic"><i>I</i></button>
-            <button class="rib-ico ${ac.underline ? "active" : ""}" title="Underline (Ctrl+U)" data-cmd="home.underline"><u>U</u></button>
-            <button class="rib-ico ${ac.strikethrough ? "active" : ""}" title="Strikethrough" data-cmd="home.strike"><s>S</s></button>
+            <button class="rib-ico ${ac.bold ? "active" : ""}" title="${esc(t("bold_tip"))}" data-cmd="home.bold"><b>B</b></button>
+            <button class="rib-ico ${ac.italic ? "active" : ""}" title="${esc(t("italic_tip"))}" data-cmd="home.italic"><i>I</i></button>
+            <button class="rib-ico ${ac.underline ? "active" : ""}" title="${esc(t("underline_tip"))}" data-cmd="home.underline"><u>U</u></button>
+            <button class="rib-ico ${ac.strikethrough ? "active" : ""}" title="${esc(t("strike_tip"))}" data-cmd="home.strike"><s>S</s></button>
             <div class="rib-sep-v"></div>
-            <button class="rib-ico" title="All Borders" data-cmd="home.border" data-arg-style="all">${ic("borders")}</button>
-            <button class="rib-ico" title="Fill Color" data-open-color="bg">${ic("fill")}<span class="color-bar" style="background:${ac.bgColor || "#FEF08A"}"></span></button>
-            <button class="rib-ico" title="Font Color" data-open-color="fg"><b style="font-size:12px">A</b><span class="color-bar" style="background:${ac.fgColor || "#DC2626"}"></span></button>
+            <button class="rib-ico" title="${esc(t("borders_tip"))}" data-cmd="home.border" data-arg-style="all">${ic("borders")}</button>
+            <button class="rib-ico" title="${esc(t("fill_tip"))}" data-open-color="bg">${ic("fill")}<span class="color-bar" style="background:${ac.bgColor || "#FEF08A"}"></span></button>
+            <button class="rib-ico" title="${esc(t("fg_tip"))}" data-open-color="fg"><b style="font-size:12px">A</b><span class="color-bar" style="background:${ac.fgColor || "#DC2626"}"></span></button>
           </div>
         </div>
-      </div><div class="rib-group-foot">Font<button class="rib-launcher" title="Format Cells — Font" data-open-fmt="Font">↘</button></div></div>
+      </div><div class="rib-group-foot">${esc(t("grp_font"))}<button class="rib-launcher" title="${esc(t("mod_fmt_title"))} — ${esc(t("mod_fmt_font"))}" data-open-fmt="Font">↘</button></div></div>
 
       <div class="rib-group"><div class="rib-group-body">
         <div class="rib-col">
           <div class="rib-row">
-            <button class="rib-ico ${ac.vAlign === "top" ? "active" : ""}" title="Align Top" data-cmd="home.align_v" data-arg-value="top">${ic("alignTop")}</button>
-            <button class="rib-ico ${ac.vAlign === "middle" ? "active" : ""}" title="Align Middle" data-cmd="home.align_v" data-arg-value="middle">${ic("alignMid")}</button>
-            <button class="rib-ico ${ac.vAlign === "bottom" ? "active" : ""}" title="Align Bottom" data-cmd="home.align_v" data-arg-value="bottom">${ic("alignBot")}</button>
+            <button class="rib-ico ${ac.vAlign === "top" ? "active" : ""}" title="${esc(t("align_top"))}" data-cmd="home.align_v" data-arg-value="top">${ic("alignTop")}</button>
+            <button class="rib-ico ${ac.vAlign === "middle" ? "active" : ""}" title="${esc(t("align_mid"))}" data-cmd="home.align_v" data-arg-value="middle">${ic("alignMid")}</button>
+            <button class="rib-ico ${ac.vAlign === "bottom" ? "active" : ""}" title="${esc(t("align_bot"))}" data-cmd="home.align_v" data-arg-value="bottom">${ic("alignBot")}</button>
             <div class="rib-sep-v"></div>
-            <button class="rib-sm ${ac.wrap ? "active" : ""}" data-cmd="home.wrap">${ic("wrap")} Wrap Text</button>
+            <button class="rib-sm ${ac.wrap ? "active" : ""}" data-cmd="home.wrap">${ic("wrap")} ${esc(t("wrap_text"))}</button>
           </div>
           <div class="rib-row">
-            <button class="rib-ico ${ac.hAlign === "left" ? "active" : ""}" title="Align Left" data-cmd="home.align_h" data-arg-value="left">${ic("alignL")}</button>
-            <button class="rib-ico ${ac.hAlign === "center" ? "active" : ""}" title="Align Center" data-cmd="home.align_h" data-arg-value="center">${ic("alignC")}</button>
-            <button class="rib-ico ${ac.hAlign === "right" ? "active" : ""}" title="Align Right" data-cmd="home.align_h" data-arg-value="right">${ic("alignR")}</button>
+            <button class="rib-ico ${ac.hAlign === "left" ? "active" : ""}" title="${esc(t("align_left"))}" data-cmd="home.align_h" data-arg-value="left">${ic("alignL")}</button>
+            <button class="rib-ico ${ac.hAlign === "center" ? "active" : ""}" title="${esc(t("align_center"))}" data-cmd="home.align_h" data-arg-value="center">${ic("alignC")}</button>
+            <button class="rib-ico ${ac.hAlign === "right" ? "active" : ""}" title="${esc(t("align_right"))}" data-cmd="home.align_h" data-arg-value="right">${ic("alignR")}</button>
             <div class="rib-sep-v"></div>
-            <button class="rib-sm" data-cmd="home.merge">${ic("merge")} Merge &amp; Center</button>
+            <button class="rib-sm" data-cmd="home.merge">${ic("merge")} ${esc(t("merge_center"))}</button>
           </div>
         </div>
-      </div><div class="rib-group-foot">Alignment<button class="rib-launcher" title="Format Cells — Alignment" data-open-fmt="Alignment">↘</button></div></div>
+      </div><div class="rib-group-foot">${esc(t("grp_alignment"))}<button class="rib-launcher" title="${esc(t("mod_fmt_title"))} — ${esc(t("mod_fmt_align"))}" data-open-fmt="Alignment">↘</button></div></div>
 
       <div class="rib-group"><div class="rib-group-body">
         <div class="rib-col">
           <div class="rib-row">
             <select class="rib-select" id="rib-num-fmt" style="width:108px">
-              ${[["general", "General"], ["currency", "Accounting"], ["number2", "Number"], ["percent", "Percent"], ["comma", "Comma"], ["date", "Date"], ["time", "Time"]].map(([k, l]) => `<option value="${k}" ${(ac.numFmt || "general") === k ? "selected" : ""}>${l}</option>`).join("")}
+              ${[["general", t("fmt_general")], ["currency", t("fmt_accounting")], ["number2", t("fmt_number")], ["percent", t("fmt_percent")], ["comma", t("fmt_comma")], ["date", t("fmt_date")], ["time", t("fmt_time")]].map(([k, l]) => `<option value="${k}" ${(ac.numFmt || "general") === k ? "selected" : ""}>${esc(l)}</option>`).join("")}
             </select>
           </div>
           <div class="rib-row">
-            <button class="rib-ico" title="Currency" data-cmd="home.currency"><b>$</b></button>
-            <button class="rib-ico" title="Percent" data-cmd="home.percent"><b>%</b></button>
-            <button class="rib-ico" title="Comma" data-cmd="home.comma"><b>,</b></button>
-            <button class="rib-sm" title="Increase Decimal" data-cmd="home.dec_inc">.00</button>
-            <button class="rib-sm" title="Decrease Decimal" data-cmd="home.dec_dec">.0</button>
+            <button class="rib-ico" title="${esc(t("currency_tip"))}" data-cmd="home.currency"><b>$</b></button>
+            <button class="rib-ico" title="${esc(t("percent_tip"))}" data-cmd="home.percent"><b>%</b></button>
+            <button class="rib-ico" title="${esc(t("comma_tip"))}" data-cmd="home.comma"><b>,</b></button>
+            <button class="rib-sm" title="${esc(t("dec_inc_tip"))}" data-cmd="home.dec_inc">.00</button>
+            <button class="rib-sm" title="${esc(t("dec_dec_tip"))}" data-cmd="home.dec_dec">.0</button>
           </div>
         </div>
-      </div><div class="rib-group-foot">Number<button class="rib-launcher" title="Format Cells — Number" data-open-fmt="Number">↘</button></div></div>
+      </div><div class="rib-group-foot">${esc(t("grp_number"))}<button class="rib-launcher" title="${esc(t("mod_fmt_title"))} — ${esc(t("mod_fmt_number"))}" data-open-fmt="Number">↘</button></div></div>
 
       <div class="rib-group"><div class="rib-group-body">
-        <button class="rib-big" data-open-modal="condfmt">${ic("condFmt")}<span>Conditional<br>Formatting</span></button>
-        <button class="rib-big" data-cmd="home.format_table">${ic("table")}<span>Format as<br>Table</span></button>
-        <button class="rib-big" data-cmd="home.cell_style" data-arg-style="good">${ic("styles")}<span>Cell<br>Styles</span></button>
-      </div><div class="rib-group-foot">Styles</div></div>
+        <button class="rib-big" data-open-modal="condfmt">${ic("condFmt")}<span>${brText(t("cond_fmt"))}</span></button>
+        <button class="rib-big" data-cmd="home.format_table">${ic("table")}<span>${brText(t("format_table"))}</span></button>
+        <button class="rib-big" data-cmd="home.cell_style" data-arg-style="good">${ic("styles")}<span>${brText(t("cell_styles"))}</span></button>
+      </div><div class="rib-group-foot">${esc(t("grp_styles"))}</div></div>
 
       <div class="rib-group"><div class="rib-group-body">
-        <button class="rib-big" data-cmd="home.insert_row">${ic("insertRow")}<span>Insert</span></button>
-        <button class="rib-big" data-cmd="home.delete_row">${ic("deleteRow")}<span>Delete</span></button>
-        <button class="rib-big" data-open-fmt="Number">${ic("format")}<span>Format</span></button>
-      </div><div class="rib-group-foot">Cells</div></div>
+        <button class="rib-big" data-cmd="home.insert_row">${ic("insertRow")}<span>${esc(t("insert"))}</span></button>
+        <button class="rib-big" data-cmd="home.delete_row">${ic("deleteRow")}<span>${esc(t("delete"))}</span></button>
+        <button class="rib-big" data-open-fmt="Number">${ic("format")}<span>${esc(t("format"))}</span></button>
+      </div><div class="rib-group-foot">${esc(t("grp_cells"))}</div></div>
 
       <div class="rib-group"><div class="rib-group-body">
         <div class="rib-col">
-          <button class="rib-sm" data-cmd="home.autosum" data-arg-func="SUM">${ic("sum")} AutoSum</button>
-          <button class="rib-sm" data-cmd="home.fill_down">↓ Fill Down</button>
-          <button class="rib-sm" data-cmd="home.clear_contents">${ic("x")} Clear</button>
+          <button class="rib-sm" data-cmd="home.autosum" data-arg-func="SUM">${ic("sum")} ${esc(t("autosum"))}</button>
+          <button class="rib-sm" data-cmd="home.fill_down">↓ ${esc(t("fill_down"))}</button>
+          <button class="rib-sm" data-cmd="home.clear_contents">${ic("x")} ${esc(t("clear"))}</button>
         </div>
-        <button class="rib-big" data-cmd="data.filter_toggle">${ic("filter")}<span>Sort &amp;<br>Filter</span></button>
-        <button class="rib-big" data-open-modal="find">${ic("search")}<span>Find &amp;<br>Select</span></button>
-      </div><div class="rib-group-foot">Editing</div></div>`;
+        <button class="rib-big" data-cmd="data.filter_toggle">${ic("filter")}<span>${brText(t("sort_filter"))}</span></button>
+        <button class="rib-big" data-open-modal="find">${ic("search")}<span>${brText(t("find_select"))}</span></button>
+      </div><div class="rib-group-foot">${esc(t("grp_editing"))}</div></div>`;
   }
 
   function renderGrid() {
@@ -449,7 +468,7 @@
       for (let c = 0; c < numCols; c++) {
         const isAct = c >= s.selC0 && c <= s.selC1;
         const freezeStyle = c < s.freezeCols ? `style="position:sticky;left:${38 + c * 96}px;z-index:26"` : "";
-        thead += `<th class="col-hdr ${isAct ? "active" : ""}" data-col-hdr="${c}" ${freezeStyle}>${colLetters(c)}<span class="col-resize" data-resize-col="${c}" title="Drag to resize, double-click to AutoFit"></span></th>`;
+        thead += `<th class="col-hdr ${isAct ? "active" : ""}" data-col-hdr="${c}" ${freezeStyle}>${colLetters(c)}<span class="col-resize" data-resize-col="${c}" title="${esc(t("resize_col_tip"))}"></span></th>`;
       }
       thead += `</tr>`;
     }
@@ -494,6 +513,9 @@
           else if (cell.strikethrough) style += `text-decoration:line-through;`;
           if (cell.fontSize && cell.fontSize !== 11) style += `font-size:${cell.fontSize}px;`;
           if (cell.fontFamily && cell.fontFamily !== "Inter") style += `font-family:'${cell.fontFamily}',var(--font-ui);`;
+        } else {
+          if (s.settings.defaultFontSize && s.settings.defaultFontSize !== 11) style += `font-size:${s.settings.defaultFontSize}px;`;
+          if (s.settings.defaultFont && s.settings.defaultFont !== "Inter") style += `font-family:'${s.settings.defaultFont}',var(--font-ui);`;
         }
         if (s.freezeRows > 0 && r === s.freezeRows - 1) style += `border-bottom:2px solid var(--blue);`;
         if (s.freezeCols > 0 && c === s.freezeCols - 1) style += `border-right:2px solid var(--blue);`;
@@ -518,11 +540,11 @@
           inner += `<div class="cell-inner ${hAlign}">${iconHtml}<span>${disp}</span></div>`;
         }
         if (cell && cell.comment) inner += `<span class="comment-tri" title="${esc(cell.comment)}"></span>`;
-        if (cell && cell.inFilterRow) inner += `<button class="filter-arrow" data-filter-col="${c}" title="Filter column">▾</button>`;
+        if (cell && cell.inFilterRow) inner += `<button class="filter-arrow" data-filter-col="${c}" title="${esc(t("filter_col_tip"))}">▾</button>`;
         if (isAct && state.editing && state.editing.row === r && state.editing.col === c) {
           inner += `<input id="inline-editor" class="inline-editor" value="${esc(state.editing.text)}">`;
         }
-        if (isAct && !state.editing) inner += `<span class="fill-handle" data-fill-handle="1" title="Drag to fill down"></span>`;
+        if (isAct && !state.editing) inner += `<span class="fill-handle" data-fill-handle="1" title="${esc(t("fill_handle_tip"))}"></span>`;
         tbody += `<td class="${classes.join(" ")}" data-r="${r}" data-c="${c}" style="${style}">${inner}</td>`;
       }
       tbody += `</tr>`;
@@ -533,7 +555,7 @@
       <div class="chart-card" data-chart-id="${ch.id}" style="left:${ch.x}px;top:${ch.y}px;width:${ch.w}px;height:${ch.h}px">
         <div class="chart-head" data-chart-drag="${ch.id}">
           <div><span class="chart-title">${esc(ch.title)}</span></div>
-          <div style="display:flex;align-items:center;gap:8px"><span class="chart-sub">${esc(ch.subtitle)}</span><button class="qat-btn" style="width:18px;height:18px" title="Delete chart" data-cmd="insert.chart_delete" data-arg-id="${ch.id}">${ic("x")}</button></div>
+          <div style="display:flex;align-items:center;gap:8px"><span class="chart-sub">${esc(ch.subtitle)}</span><button class="qat-btn" style="width:18px;height:18px" title="${esc(t("delete_chart_tip"))}" data-cmd="insert.chart_delete" data-arg-id="${ch.id}">${ic("x")}</button></div>
         </div>
         <div class="chart-body">${renderChartSvg(ch, dark)}
           <div class="chart-legend">${(ch.series || []).map((sr) => `<span><i class="chart-dot" style="background:${sr.color}"></i>${esc(sr.name)}</span>`).join("")}</div>
@@ -559,42 +581,42 @@
     const s = state.snap;
     const ac = activeCell() || {};
     if (state.modal === "format") {
-      const tabs = ["Number", "Alignment", "Font", "Border", "Fill", "Protection"];
+      const tabs = [["Number", t("mod_fmt_number")], ["Alignment", t("mod_fmt_align")], ["Font", t("mod_fmt_font")], ["Border", t("mod_fmt_border")], ["Fill", t("mod_fmt_fill")], ["Protection", t("mod_fmt_prot")]];
       const cats = Object.keys(FMT_PRESETS);
       const presets = FMT_PRESETS[state.fmtCat] || ["general"];
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card">
-        <div class="modal-head"><span>${ic("format")} Format Cells <span class="badge-pill gray" style="margin-left:6px">${esc(s.activeAddr)}</span></span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${ic("format")} ${esc(t("mod_fmt_title"))} <span class="badge-pill gray" style="margin-left:6px">${esc(s.activeAddr)}</span></span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body">
-          <div class="modal-tabs">${tabs.map((t) => `<button class="modal-tab ${state.fmtTab === t ? "active" : ""}" data-fmt-tab="${t}">${t}</button>`).join("")}</div>
+          <div class="modal-tabs">${tabs.map(([id, lbl]) => `<button class="modal-tab ${state.fmtTab === id ? "active" : ""}" data-fmt-tab="${id}">${esc(lbl)}</button>`).join("")}</div>
           ${state.fmtTab === "Number" ? `
             <div style="display:grid;grid-template-columns:150px 1fr;gap:14px">
-              <div style="border:1px solid var(--ribbon-border);border-radius:6px;padding:4px">${cats.map((c) => `<button class="list-row-btn ${state.fmtCat === c ? "active" : ""}" data-fmt-cat="${c}">${c}</button>`).join("")}</div>
+              <div style="border:1px solid var(--ribbon-border);border-radius:6px;padding:4px">${cats.map((c) => `<button class="list-row-btn ${state.fmtCat === c ? "active" : ""}" data-fmt-cat="${c}">${esc(t(`fmt_${c.toLowerCase()}`))}</button>`).join("")}</div>
               <div>
-                <div class="sample-box"><div><div style="font-size:10px;color:var(--text-muted)">SAMPLE PREVIEW</div><div class="sample-pos">${esc(s.activeDisplay || "$230.00")}</div></div><div style="text-align:right"><div style="font-size:10px;color:var(--text-muted)">Negative value</div><div class="sample-neg">-230</div></div></div>
-                <label style="font-size:11px;font-weight:600">Type:<input class="field-input" id="fmt-custom" value="${esc(state.fmtCustom)}" style="margin-top:4px;font-family:var(--font-mono)"></label>
+                <div class="sample-box"><div><div style="font-size:10px;color:var(--text-muted)">${esc(t("mod_sample_prev"))}</div><div class="sample-pos">${esc(s.activeDisplay || "$230.00")}</div></div><div style="text-align:right"><div style="font-size:10px;color:var(--text-muted)">${esc(t("mod_neg_val"))}</div><div class="sample-neg">-230</div></div></div>
+                <label style="font-size:11px;font-weight:600">${esc(t("mod_type"))}<input class="field-input" id="fmt-custom" value="${esc(state.fmtCustom)}" style="margin-top:4px;font-family:var(--font-mono)"></label>
                 <div style="border:1px solid var(--ribbon-border);border-radius:6px;margin-top:8px;padding:4px;max-height:130px;overflow:auto">
                   ${presets.map((p) => `<button class="list-row-btn ${state.fmtCustom === p ? "active" : ""}" data-fmt-preset="${esc(p)}" style="font-family:var(--font-mono)">${esc(p)}</button>`).join("")}
                 </div>
               </div>
             </div>` : state.fmtTab === "Font" ? `
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-              <label>Font Family<select class="field-input" id="fmt-font-fam">${["Inter", "Segoe UI", "Calibri", "Arial", "Consolas"].map((f) => `<option ${ac.fontFamily === f ? "selected" : ""}>${f}</option>`).join("")}</select></label>
-              <label>Size (pt)<input class="field-input" type="number" id="fmt-font-sz" value="${ac.fontSize || 11}"></label>
-              <label><input type="checkbox" id="fmt-bold" ${ac.bold ? "checked" : ""}> Bold</label>
-              <label><input type="checkbox" id="fmt-italic" ${ac.italic ? "checked" : ""}> Italic</label>
-              <label><input type="checkbox" id="fmt-under" ${ac.underline ? "checked" : ""}> Underline</label>
-              <label><input type="checkbox" id="fmt-strike" ${ac.strikethrough ? "checked" : ""}> Strikethrough</label>
+              <label>${esc(t("mod_font_fam"))}<select class="field-input" id="fmt-font-fam">${["Inter", "Segoe UI", "Calibri", "Arial", "Consolas"].map((f) => `<option ${ac.fontFamily === f ? "selected" : ""}>${f}</option>`).join("")}</select></label>
+              <label>${esc(t("opt_font_size"))}<input class="field-input" type="number" id="fmt-font-sz" value="${ac.fontSize || 11}"></label>
+              <label><input type="checkbox" id="fmt-bold" ${ac.bold ? "checked" : ""}> ${esc(t("mod_bold"))}</label>
+              <label><input type="checkbox" id="fmt-italic" ${ac.italic ? "checked" : ""}> ${esc(t("mod_italic"))}</label>
+              <label><input type="checkbox" id="fmt-under" ${ac.underline ? "checked" : ""}> ${esc(t("mod_under"))}</label>
+              <label><input type="checkbox" id="fmt-strike" ${ac.strikethrough ? "checked" : ""}> ${esc(t("mod_strike"))}</label>
             </div>` : state.fmtTab === "Alignment" ? `
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-              <label>Horizontal<select class="field-input" id="fmt-halign">${["auto", "left", "center", "right"].map((a) => `<option ${ac.hAlign === a ? "selected" : ""}>${a}</option>`).join("")}</select></label>
-              <label>Vertical<select class="field-input" id="fmt-valign">${["top", "middle", "bottom"].map((a) => `<option ${ac.vAlign === a ? "selected" : ""}>${a}</option>`).join("")}</select></label>
-              <label><input type="checkbox" id="fmt-wrap" ${ac.wrap ? "checked" : ""}> Wrap Text</label>
+              <label>${esc(t("mod_halign"))}<select class="field-input" id="fmt-halign">${["auto", "left", "center", "right"].map((a) => `<option ${ac.hAlign === a ? "selected" : ""}>${a}</option>`).join("")}</select></label>
+              <label>${esc(t("mod_valign"))}<select class="field-input" id="fmt-valign">${["top", "middle", "bottom"].map((a) => `<option ${ac.vAlign === a ? "selected" : ""}>${a}</option>`).join("")}</select></label>
+              <label><input type="checkbox" id="fmt-wrap" ${ac.wrap ? "checked" : ""}> ${esc(t("wrap_text"))}</label>
             </div>` : state.fmtTab === "Border" ? `
             <div class="chip-row">${["none", "all", "bottom", "top", "top_bottom"].map((b) => `<button class="chip ${(ac.border || "none") === b ? "active" : ""}" data-cmd="home.border" data-arg-style="${b}">${b}</button>`).join("")}</div>` : state.fmtTab === "Fill" ? `
             <div class="swatch-grid" style="grid-template-columns:repeat(8,1fr)">${SWATCHES.map((c) => `<button class="swatch" style="background:${c};width:100%;height:28px" data-cmd="home.bg_color" data-arg-color="${c}"></button>`).join("")}</div>` : `
-            <div><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" ${s.protected ? "checked" : ""} data-toggle-cmd="review.protect_toggle"> Protect active sheet (${esc(s.activeSheet)})</label></div>`}
+            <div><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" ${s.protected ? "checked" : ""} data-toggle-cmd="review.protect_toggle"> ${esc(t("mod_protect_lbl", { s: s.activeSheet }))}</label></div>`}
         </div>
-        <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">Cancel</button><button class="btn-primary" id="btn-apply-fmt">OK</button></div>
+        <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button><button class="btn-primary" id="btn-apply-fmt">${esc(t("opt_ok"))}</button></div>
       </div></div>`;
     }
 
@@ -602,14 +624,14 @@
       const cats = ["All", "Recommended", "Financial", "Logical", "Lookup", "Math", "Stats", "Text", "Date", "Engineering"];
       const sel = state.fnResults.find((f) => f.name === state.fnSelected) || state.fnResults[0];
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card wide">
-        <div class="modal-head"><span>${ic("fx")} Insert Function <span class="badge-pill gray" style="margin-left:6px">${s.fnCount} functions</span></span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${ic("fx")} ${esc(t("mod_fn_title"))} <span class="badge-pill gray" style="margin-left:6px">${esc(t("mod_fn_count", { n: s.fnCount }))}</span></span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body">
-          <input class="field-input" id="fn-search-inp" placeholder="Search functions..." value="${esc(state.fnQuery)}">
+          <input class="field-input" id="fn-search-inp" placeholder="${esc(t("mod_fn_search"))}" value="${esc(state.fnQuery)}">
           <div class="chip-row">${cats.map((c) => `<button class="chip ${state.fnCat === c ? "active" : ""}" data-fn-cat="${c}">${c}</button>`).join("")}</div>
-          <div class="fn-list">${state.fnResults.map((f) => `<button class="fn-item ${sel && sel.name === f.name ? "active" : ""}" data-fn-pick="${esc(f.name)}"><b>${esc(f.name)}</b><span style="color:var(--text-muted);font-size:11px;text-align:right">${esc(f.category)} · ${esc(f.description.slice(0, 56))}</span></button>`).join("") || `<div style="padding:12px;color:var(--text-muted)">No matching functions.</div>`}</div>
+          <div class="fn-list">${state.fnResults.map((f) => `<button class="fn-item ${sel && sel.name === f.name ? "active" : ""}" data-fn-pick="${esc(f.name)}"><b>${esc(f.name)}</b><span style="color:var(--text-muted);font-size:11px;text-align:right">${esc(f.category)} · ${esc(f.description.slice(0, 56))}</span></button>`).join("") || `<div style="padding:12px;color:var(--text-muted)">${esc(t("mod_fn_none"))}</div>`}</div>
           ${sel ? `<div class="fn-doc-box"><div class="fn-sig">${esc(sel.signature)}</div><div style="font-size:11.5px;margin-top:4px">${esc(sel.description)}</div></div>` : ""}
         </div>
-        <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">Cancel</button><button class="btn-primary" id="btn-insert-fn" ${sel ? "" : "disabled"}>Insert</button></div>
+        <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button><button class="btn-primary" id="btn-insert-fn" ${sel ? "" : "disabled"}>${esc(t("mod_insert_btn"))}</button></div>
       </div></div>`;
     }
 
@@ -617,9 +639,9 @@
       const q = state.paletteQuery.toLowerCase();
       const list = state.commands.filter((c) => !q || c.label.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)).slice(0, 30);
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card">
-        <div class="modal-head"><span>${ic("search")} Command Search</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${ic("search")} ${esc(t("mod_pal_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body">
-          <input class="field-input" id="pal-inp" placeholder="Type a command..." value="${esc(state.paletteQuery)}" autofocus>
+          <input class="field-input" id="pal-inp" placeholder="${esc(t("mod_pal_ph"))}" value="${esc(state.paletteQuery)}" autofocus>
           <div class="fn-list" style="margin-top:10px;max-height:300px">
             ${list.map((c) => `<button class="fn-item" data-pal-cmd="${esc(c.id)}"><span><b>${esc(c.label)}</b> <span style="color:var(--text-muted);font-size:10.5px">${esc(c.tab)}</span></span><span style="color:var(--text-muted);font-size:10.5px">${esc(c.shortcut)}</span></button>`).join("")}
           </div>
@@ -629,17 +651,17 @@
 
     if (state.modal === "find") {
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card">
-        <div class="modal-head"><span>${ic("search")} Find &amp; Replace</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${ic("search")} ${esc(t("mod_find_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:8px">
-          <input class="field-input" id="find-inp" placeholder="Find..." value="${esc(state.findQuery)}">
-          <input class="field-input" id="repl-inp" placeholder="Replace with...">
+          <input class="field-input" id="find-inp" placeholder="${esc(t("mod_find_ph"))}" value="${esc(state.findQuery)}">
+          <input class="field-input" id="repl-inp" placeholder="${esc(t("mod_repl_ph"))}">
           <div style="display:flex;gap:6px">
-            <button class="btn-secondary" id="btn-find-go">Find All</button>
-            <button class="btn-secondary" id="btn-repl-one">Replace</button>
-            <button class="btn-primary" id="btn-repl-all">Replace All</button>
+            <button class="btn-secondary" id="btn-find-go">${esc(t("mod_find_all"))}</button>
+            <button class="btn-secondary" id="btn-repl-one">${esc(t("mod_replace"))}</button>
+            <button class="btn-primary" id="btn-repl-all">${esc(t("mod_replace_all"))}</button>
           </div>
           <div class="fn-list" style="max-height:180px">
-            ${state.findMatches.map((m) => `<button class="fn-item" data-jump-cell="${esc(m.sheet)}!${esc(m.addr)}"><b>${esc(m.sheet)}!${esc(m.addr)}</b><span style="color:var(--text-muted)">${esc(m.display)}</span></button>`).join("") || `<div style="padding:10px;color:var(--text-muted)">Enter a term and click Find All.</div>`}
+            ${state.findMatches.map((m) => `<button class="fn-item" data-jump-cell="${esc(m.sheet)}!${esc(m.addr)}"><b>${esc(m.sheet)}!${esc(m.addr)}</b><span style="color:var(--text-muted)">${esc(m.display)}</span></button>`).join("") || `<div style="padding:10px;color:var(--text-muted)">${esc(t("mod_find_empty"))}</div>`}
           </div>
         </div>
       </div></div>`;
@@ -647,57 +669,57 @@
 
     if (state.modal === "comment") {
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:420px">
-        <div class="modal-head"><span>${ic("comment")} Comment (${esc(s.activeAddr)})</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
-        <div class="modal-body"><textarea class="field-input" id="comment-txt" style="height:90px;padding:8px;resize:vertical" placeholder="Add a note for this cell...">${esc(ac.comment || "")}</textarea></div>
+        <div class="modal-head"><span>${ic("comment")} ${esc(t("mod_comment_title", { a: s.activeAddr }))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-body"><textarea class="field-input" id="comment-txt" style="height:90px;padding:8px;resize:vertical" placeholder="${esc(t("mod_comment_ph"))}">${esc(ac.comment || "")}</textarea></div>
         <div class="modal-foot">
-          ${ac.comment ? `<button class="btn-danger-outline" data-cmd="review.comment_delete" data-close-modal="1">Delete</button>` : ""}
-          <button class="btn-secondary" data-close-modal="1">Cancel</button>
-          <button class="btn-primary" id="btn-save-comment">Save</button>
+          ${ac.comment ? `<button class="btn-danger-outline" data-cmd="review.comment_delete" data-close-modal="1">${esc(t("delete"))}</button>` : ""}
+          <button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button>
+          <button class="btn-primary" id="btn-save-comment">${esc(t("mod_save"))}</button>
         </div>
       </div></div>`;
     }
 
     if (state.modal === "link") {
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:420px">
-        <div class="modal-head"><span>${ic("link")} Insert Hyperlink</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${ic("link")} ${esc(t("mod_link_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:8px">
-          <label>Display Text<input class="field-input" id="link-text" value="${esc(ac.raw || "")}" placeholder="ClearGrid Docs"></label>
-          <label>URL<input class="field-input" id="link-url" value="${esc(ac.hyperlink || "https://")}" placeholder="https://example.com"></label>
+          <label>${esc(t("mod_link_text"))}<input class="field-input" id="link-text" value="${esc(ac.raw || "")}" placeholder="ClearGrid Docs"></label>
+          <label>${esc(t("mod_link_url"))}<input class="field-input" id="link-url" value="${esc(ac.hyperlink || "https://")}" placeholder="https://example.com"></label>
         </div>
-        <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">Cancel</button><button class="btn-primary" id="btn-save-link">Insert</button></div>
+        <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button><button class="btn-primary" id="btn-save-link">${esc(t("mod_insert_btn"))}</button></div>
       </div></div>`;
     }
 
     if (state.modal === "symbol") {
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:420px">
-        <div class="modal-head"><span>${ic("symbol")} Insert Symbol</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${ic("symbol")} ${esc(t("mod_sym_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body"><div class="sym-grid">${SYMBOLS.map((sym) => `<button class="sym-btn" data-cmd="insert.symbol" data-arg-symbol="${esc(sym)}" data-close-modal="1">${esc(sym)}</button>`).join("")}</div></div>
       </div></div>`;
     }
 
     if (state.modal === "condfmt") {
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:440px">
-        <div class="modal-head"><span>${ic("condFmt")} Conditional Formatting (${esc(s.selRange)})</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${ic("condFmt")} ${esc(t("mod_cf_title", { r: s.selRange }))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:6px">
-          <button class="list-row-btn" data-cmd="home.cond_fmt_add" data-arg-preset="data_bar_blue" data-close-modal="1"><span>Blue Data Bars</span><span class="badge-pill blue">Range</span></button>
-          <button class="list-row-btn" data-cmd="home.cond_fmt_add" data-arg-preset="data_bar_green" data-close-modal="1"><span>Green Data Bars</span><span class="badge-pill green">Range</span></button>
-          <button class="list-row-btn" data-cmd="home.cond_fmt_add" data-arg-preset="icon_set_arrows" data-close-modal="1"><span>Directional Icon Set (▲ ▶ ▼)</span><span class="badge-pill amber">3-Tier</span></button>
-          <button class="list-row-btn" data-cmd="home.cond_fmt_add" data-arg-preset="negative_red" data-close-modal="1"><span>Highlight Negative Values</span><span class="badge-pill red">&lt; 0</span></button>
-          <button class="list-row-btn" data-cmd="home.cond_fmt_add" data-arg-preset="greater_than" data-close-modal="1"><span>Highlight Values &gt; 100</span><span class="badge-pill green">&gt; 100</span></button>
+          <button class="list-row-btn" data-cmd="home.cond_fmt_add" data-arg-preset="data_bar_blue" data-close-modal="1"><span>${esc(t("cf_blue"))}</span><span class="badge-pill blue">${esc(t("cf_range"))}</span></button>
+          <button class="list-row-btn" data-cmd="home.cond_fmt_add" data-arg-preset="data_bar_green" data-close-modal="1"><span>${esc(t("cf_green"))}</span><span class="badge-pill green">${esc(t("cf_range"))}</span></button>
+          <button class="list-row-btn" data-cmd="home.cond_fmt_add" data-arg-preset="icon_set_arrows" data-close-modal="1"><span>${esc(t("cf_arrows"))}</span><span class="badge-pill amber">${esc(t("cf_3tier"))}</span></button>
+          <button class="list-row-btn" data-cmd="home.cond_fmt_add" data-arg-preset="negative_red" data-close-modal="1"><span>${esc(t("cf_neg"))}</span><span class="badge-pill red">&lt; 0</span></button>
+          <button class="list-row-btn" data-cmd="home.cond_fmt_add" data-arg-preset="greater_than" data-close-modal="1"><span>${esc(t("cf_gt"))}</span><span class="badge-pill green">&gt; 100</span></button>
           <div class="ctx-sep"></div>
-          <button class="btn-danger-outline" data-cmd="home.cond_fmt_clear" data-close-modal="1">Clear Rules on Active Sheet</button>
+          <button class="btn-danger-outline" data-cmd="home.cond_fmt_clear" data-close-modal="1">${esc(t("cf_clear"))}</button>
         </div>
       </div></div>`;
     }
 
     if (state.modal === "names") {
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card">
-        <div class="modal-head"><span>Name Manager</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${esc(t("mod_names_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:8px">
           <div style="display:grid;grid-template-columns:1fr 1.4fr auto;gap:6px">
-            <input class="field-input" id="nr-name" placeholder="Name (e.g. Margin)">
+            <input class="field-input" id="nr-name" placeholder="${esc(t("mod_names_ph"))}">
             <input class="field-input" id="nr-ref" value="${esc(s.activeSheet)}!${esc(s.selRange)}">
-            <button class="btn-primary" id="btn-add-name">Add</button>
+            <button class="btn-primary" id="btn-add-name">${esc(t("mod_add"))}</button>
           </div>
           <div class="fn-list">${s.namedRanges.map((n) => `<div class="fn-item"><b>${esc(n.name)}</b><span style="font-family:var(--font-mono);color:var(--text-muted)">${esc(n.refersTo)}</span><button class="qat-btn" data-cmd="formulas.delete_name" data-arg-name="${esc(n.name)}">${ic("trash")}</button></div>`).join("")}</div>
         </div>
@@ -706,45 +728,45 @@
 
     if (state.modal === "goalseek") {
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:400px">
-        <div class="modal-head"><span>${ic("goalSeek")} Goal Seek</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${ic("goalSeek")} ${esc(t("mod_gs_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:8px">
-          <label>Set cell<input class="field-input" id="gs-target" value="C4"></label>
-          <label>To value<input class="field-input" type="number" id="gs-value" value="250"></label>
-          <label>By changing cell<input class="field-input" id="gs-change" value="C2"></label>
+          <label>${esc(t("mod_gs_set"))}<input class="field-input" id="gs-target" value="C4"></label>
+          <label>${esc(t("mod_gs_to"))}<input class="field-input" type="number" id="gs-value" value="250"></label>
+          <label>${esc(t("mod_gs_by"))}<input class="field-input" id="gs-change" value="C2"></label>
         </div>
-        <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">Cancel</button><button class="btn-primary" id="btn-run-gs">Solve</button></div>
+        <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button><button class="btn-primary" id="btn-run-gs">${esc(t("mod_gs_solve"))}</button></div>
       </div></div>`;
     }
 
     if (state.modal === "paste_special") {
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:360px">
-        <div class="modal-head"><span>Paste Special</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${esc(t("mod_ps_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:6px">
-          <button class="list-row-btn" data-cmd="home.paste" data-close-modal="1">Paste All (shift formula refs)</button>
-          <button class="list-row-btn" data-cmd="home.paste_values" data-close-modal="1">Paste Values Only</button>
-          <button class="list-row-btn" data-cmd="home.paste_formulas" data-close-modal="1">Paste Formulas Only</button>
-          <button class="list-row-btn" data-cmd="home.paste_format" data-close-modal="1">Paste Formatting Only</button>
-          <button class="list-row-btn" data-cmd="home.paste_transpose" data-close-modal="1">Paste Transposed</button>
+          <button class="list-row-btn" data-cmd="home.paste" data-close-modal="1">${esc(t("ps_all"))}</button>
+          <button class="list-row-btn" data-cmd="home.paste_values" data-close-modal="1">${esc(t("ps_val"))}</button>
+          <button class="list-row-btn" data-cmd="home.paste_formulas" data-close-modal="1">${esc(t("ps_form"))}</button>
+          <button class="list-row-btn" data-cmd="home.paste_format" data-close-modal="1">${esc(t("ps_fmt"))}</button>
+          <button class="list-row-btn" data-cmd="home.paste_transpose" data-close-modal="1">${esc(t("ps_trans"))}</button>
         </div>
       </div></div>`;
     }
 
     if (state.modal === "help") {
       return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:460px">
-        <div class="modal-head"><span>ClearGrid Studio — Shortcuts &amp; About</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-head"><span>${esc(t("mod_help_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body" style="display:flex;flex-direction:column;gap:6px;font-size:12px">
-          <div><b>Engine:</b> Pure Rust (<code>#![forbid(unsafe_code)]</code>), ${s.fnCount} worksheet functions</div>
-          <div><b>Clean-room:</b> 100% offline bundle, original SVG icons, zero third-party assets</div>
+          <div><b>${esc(t("mod_help_engine"))}</b> ${esc(t("mod_help_engine_v", { n: s.fnCount }))}</div>
+          <div><b>${esc(t("mod_help_clean"))}</b> ${esc(t("mod_help_clean_v"))}</div>
           <div class="ctx-sep"></div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px">
-            <span><code>F2</code> Edit active cell</span><span><code>Ctrl+K</code> Command search</span>
-            <span><code>Ctrl+Z / Y</code> Undo / Redo</span><span><code>Ctrl+C / X / V</code> Clipboard</span>
-            <span><code>Ctrl+B / I / U</code> Font style</span><span><code>Ctrl+1</code> Format Cells</span>
-            <span><code>Ctrl+F</code> Find &amp; Replace</span><span><code>F9</code> Recalculate</span>
-            <span><code>Ctrl+S / O</code> Save / Open</span><span><code>Alt+=</code> AutoSum</span>
+            <span><code>F2</code> ${esc(t("hk_edit"))}</span><span><code>Ctrl+K</code> ${esc(t("hk_pal"))}</span>
+            <span><code>Ctrl+Z / Y</code> ${esc(t("hk_undo"))}</span><span><code>Ctrl+C / X / V</code> ${esc(t("hk_clip"))}</span>
+            <span><code>Ctrl+B / I / U</code> ${esc(t("hk_style"))}</span><span><code>Ctrl+1</code> ${esc(t("hk_fmt"))}</span>
+            <span><code>Ctrl+F</code> ${esc(t("hk_find"))}</span><span><code>F9</code> ${esc(t("hk_recalc"))}</span>
+            <span><code>Ctrl+S / O</code> ${esc(t("hk_save"))}</span><span><code>Alt+=</code> ${esc(t("hk_sum"))}</span>
           </div>
         </div>
-        <div class="modal-foot"><button class="btn-primary" data-close-modal="1">Close</button></div>
+        <div class="modal-foot"><button class="btn-primary" data-close-modal="1">${esc(t("mod_close"))}</button></div>
       </div></div>`;
     }
     return "";
@@ -754,8 +776,9 @@
     if (!state.ctxMenu) return "";
     const { x, y } = state.ctxMenu;
     const ac = activeCell() || {};
+    const showMini = state.snap.settings.showMiniToolbar !== false;
     return `<div class="ctx-wrap" style="left:${Math.min(x, window.innerWidth - 240)}px;top:${Math.min(y, window.innerHeight - 360)}px">
-      <div class="mini-tb">
+      ${showMini ? `<div class="mini-tb">
         <div class="rib-row">
           <select class="rib-select" id="ctx-font" style="width:82px">${["Inter", "Segoe UI", "Calibri"].map((f) => `<option ${(ac.fontFamily || "Inter") === f ? "selected" : ""}>${f}</option>`).join("")}</select>
           <button class="rib-ico ${ac.bold ? "active" : ""}" data-cmd="home.bold"><b>B</b></button>
@@ -772,21 +795,21 @@
           <button class="rib-ico" data-cmd="home.percent"><b>%</b></button>
           <button class="rib-ico" data-cmd="home.border" data-arg-style="all">${ic("borders")}</button>
         </div>
-      </div>
+      </div>` : ""}
       <div class="ctx-menu">
-        <button class="ctx-item" data-cmd="home.cut" data-close-ctx="1"><span>Cut</span><span class="k">Ctrl+X</span></button>
-        <button class="ctx-item" data-cmd="home.copy" data-close-ctx="1"><span>Copy</span><span class="k">Ctrl+C</span></button>
-        <button class="ctx-item" data-open-modal="paste_special" data-close-ctx="1"><span>Paste Special…</span><span class="k">›</span></button>
+        <button class="ctx-item" data-cmd="home.cut" data-close-ctx="1"><span>${esc(t("ctx_cut"))}</span><span class="k">Ctrl+X</span></button>
+        <button class="ctx-item" data-cmd="home.copy" data-close-ctx="1"><span>${esc(t("ctx_copy"))}</span><span class="k">Ctrl+C</span></button>
+        <button class="ctx-item" data-open-modal="paste_special" data-close-ctx="1"><span>${esc(t("ctx_paste_spec"))}</span><span class="k">›</span></button>
         <div class="ctx-sep"></div>
-        <button class="ctx-item" data-cmd="home.insert_row" data-close-ctx="1"><span>Insert Row</span></button>
-        <button class="ctx-item" data-cmd="home.delete_row" data-close-ctx="1"><span>Delete Row</span></button>
+        <button class="ctx-item" data-cmd="home.insert_row" data-close-ctx="1"><span>${esc(t("ctx_insert_row"))}</span></button>
+        <button class="ctx-item" data-cmd="home.delete_row" data-close-ctx="1"><span>${esc(t("ctx_delete_row"))}</span></button>
         <div class="ctx-sep"></div>
-        <button class="ctx-item" data-cmd="data.filter_toggle" data-close-ctx="1"><span>Filter</span><span class="k">›</span></button>
-        <button class="ctx-item" data-cmd="data.sort_asc" data-close-ctx="1"><span>Sort A → Z</span></button>
+        <button class="ctx-item" data-cmd="data.filter_toggle" data-close-ctx="1"><span>${esc(t("ctx_filter"))}</span><span class="k">›</span></button>
+        <button class="ctx-item" data-cmd="data.sort_asc" data-close-ctx="1"><span>${esc(t("ctx_sort_az"))}</span></button>
         <div class="ctx-sep"></div>
-        <button class="ctx-item" data-open-modal="comment" data-close-ctx="1"><span>New Comment</span></button>
-        <button class="ctx-item" data-open-fmt="Number" data-close-ctx="1"><span>Format Cells…</span><span class="k">Ctrl+1</span></button>
-        <button class="ctx-item" data-open-xray="trace" data-close-ctx="1"><span>X-Ray Trace Formula</span><span class="k">F9</span></button>
+        <button class="ctx-item" data-open-modal="comment" data-close-ctx="1"><span>${esc(t("ctx_new_comment"))}</span></button>
+        <button class="ctx-item" data-open-fmt="Number" data-close-ctx="1"><span>${esc(t("ctx_format_cells"))}</span><span class="k">Ctrl+1</span></button>
+        <button class="ctx-item" data-open-xray="trace" data-close-ctx="1"><span>${esc(t("ctx_xray"))}</span><span class="k">F9</span></button>
       </div>
     </div>`;
   }
@@ -797,7 +820,7 @@
     const cmd = kind === "bg" ? "home.bg_color" : "home.fg_color";
     return `<div class="color-pop" style="left:${Math.min(x, window.innerWidth - 190)}px;top:${Math.min(y, window.innerHeight - 140)}px">
       <div class="swatch-grid">${SWATCHES.map((c) => `<button class="swatch" style="background:${c}" data-cmd="${cmd}" data-arg-color="${c}" data-close-color="1"></button>`).join("")}</div>
-      <button class="btn-secondary" style="width:100%;height:22px;margin-top:6px" data-cmd="${cmd}" data-arg-color="" data-close-color="1">Reset / No Color</button>
+      <button class="btn-secondary" style="width:100%;height:22px;margin-top:6px" data-cmd="${cmd}" data-arg-color="" data-close-color="1">${esc(t("ctx_reset_color"))}</button>
     </div>`;
   }
 
@@ -807,13 +830,13 @@
     if (!colDef) return "";
     const hidden = new Set(colDef.hiddenValues || []);
     return `<div class="color-pop" style="width:210px;left:${Math.min(state.filterPop.x, window.innerWidth - 220)}px;top:${state.filterPop.y}px">
-      <div style="font-weight:700;margin-bottom:6px">Filter: ${esc(colDef.label)}</div>
+      <div style="font-weight:700;margin-bottom:6px">${esc(t("flt_title"))} ${esc(colDef.label)}</div>
       <div style="max-height:160px;overflow:auto;display:flex;flex-direction:column;gap:2px">
-        ${colDef.uniqueValues.map((v) => `<label class="field-check"><input type="checkbox" class="flt-chk" value="${esc(v)}" ${hidden.has(v) ? "" : "checked"}><span>${esc(v || "(Blanks)")}</span></label>`).join("")}
+        ${colDef.uniqueValues.map((v) => `<label class="field-check"><input type="checkbox" class="flt-chk" value="${esc(v)}" ${hidden.has(v) ? "" : "checked"}><span>${esc(v || t("flt_blanks"))}</span></label>`).join("")}
       </div>
       <div style="display:flex;gap:6px;margin-top:8px">
-        <button class="btn-secondary" style="flex:1;height:24px" id="btn-flt-cancel">Cancel</button>
-        <button class="btn-primary" style="flex:1;height:24px" id="btn-flt-apply" data-col="${colDef.col}">Apply</button>
+        <button class="btn-secondary" style="flex:1;height:24px" id="btn-flt-cancel">${esc(t("opt_cancel"))}</button>
+        <button class="btn-primary" style="flex:1;height:24px" id="btn-flt-apply" data-col="${colDef.col}">${esc(t("flt_apply"))}</button>
       </div>
     </div>`;
   }
@@ -822,41 +845,43 @@
     if (!state.snap) return;
     const s = state.snap;
     const isDark = document.documentElement.classList.contains("dark");
+    const hiddenTabs = new Set(s.settings.hiddenRibbonTabs || []);
+    const hiddenQat = new Set(s.settings.hiddenQatItems || []);
     const tabButtons = [
-      `<button class="tab-btn" id="btn-file-bs">File</button>`,
-      ...TABS.map((t) => `<button class="tab-btn ${state.tab === t ? "active" : ""}" data-tab="${t}">${t}</button>`),
-      s.pivot.open ? `<button class="tab-btn contextual" data-tab="Data">PivotTable Analyze</button>` : "",
+      `<button class="tab-btn" id="btn-file-bs">${esc(t("tab_file"))}</button>`,
+      ...TABS.filter((tb) => !hiddenTabs.has(tb)).map((tb) => `<button class="tab-btn ${state.tab === tb ? "active" : ""}" data-tab="${tb}">${esc(t(TAB_KEYS[tb] || tb))}</button>`),
+      s.pivot.open ? `<button class="tab-btn contextual" data-tab="Data">${esc(t("tab_pivot_analyze"))}</button>` : "",
     ].join("");
 
     const html = `
       <header class="title-bar">
         <div class="title-left">
           <div class="brand-badge">${ic("logo")}</div>
-          <label class="autosave-wrap">AutoSave <button class="pill-switch ${s.settings.autosave ? "on" : ""}" data-cmd="file.toggle_autosave" aria-label="Toggle AutoSave"></button></label>
-          <button class="qat-btn" title="Save (Ctrl+S)" data-cmd="file.save">${ic("save")}</button>
-          <button class="qat-btn" title="Undo (Ctrl+Z)" data-cmd="home.undo" ${s.canUndo ? "" : "disabled"}>${ic("undo")}</button>
-          <button class="qat-btn" title="Redo (Ctrl+Y)" data-cmd="home.redo" ${s.canRedo ? "" : "disabled"}>${ic("redo")}</button>
+          ${hiddenQat.has("autosave") ? "" : `<label class="autosave-wrap">${esc(t("autosave"))} <button class="pill-switch ${s.settings.autosave ? "on" : ""}" data-cmd="file.toggle_autosave" aria-label="${esc(t("autosave"))}"></button></label>`}
+          ${hiddenQat.has("save") ? "" : `<button class="qat-btn" title="${esc(t("save_tip"))}" data-cmd="file.save">${ic("save")}</button>`}
+          ${hiddenQat.has("undo") ? "" : `<button class="qat-btn" title="${esc(t("undo_tip"))}" data-cmd="home.undo" ${s.canUndo ? "" : "disabled"}>${ic("undo")}</button>`}
+          ${hiddenQat.has("redo") ? "" : `<button class="qat-btn" title="${esc(t("redo_tip"))}" data-cmd="home.redo" ${s.canRedo ? "" : "disabled"}>${ic("redo")}</button>`}
         </div>
         <div class="title-center">${esc(s.fileName)}${s.dirty ? " *" : ""}</div>
         <div class="title-right">
-          <button class="cmd-search-trigger" data-open-modal="palette">${ic("search")}<span>Search commands… (Ctrl+K)</span></button>
-          ${s.settings.riskBadgeEnabled ? `<button class="risk-pill ${s.riskCount ? "" : "clean"}" data-open-xray="trace" title="Open Risk Audit &amp; X-Ray">${ic("risk")}<span>RISK ${s.riskCount}</span></button>` : ""}
-          <button class="qat-btn" title="Toggle Theme" data-cmd="view.theme">${ic(isDark ? "sun" : "moon")}</button>
+          ${hiddenQat.has("search") ? "" : `<button class="cmd-search-trigger" data-open-modal="palette">${ic("search")}<span>${esc(t("search_cmd_placeholder"))}</span></button>`}
+          ${s.settings.riskBadgeEnabled ? `<button class="risk-pill ${s.riskCount ? "" : "clean"}" data-open-xray="trace" title="${esc(t("open_risk_tip"))}">${ic("risk")}<span>${esc(t("risk_prefix"))} ${s.riskCount}</span></button>` : ""}
+          ${hiddenQat.has("theme") ? "" : `<button class="qat-btn" title="${esc(t("toggle_theme"))}" data-cmd="view.theme">${ic(isDark ? "sun" : "moon")}</button>`}
         </div>
       </header>
       <nav class="tab-strip">${tabButtons}</nav>
       <div class="ribbon-wrap"><div class="ribbon-card">${renderRibbon()}</div></div>
       ${s.settings.showFormulaBar ? `
         <div class="formula-bar">
-          <input class="name-box" id="name-box" value="${esc(s.activeAddr)}" title="Name Box">
+          <input class="name-box" id="name-box" value="${esc(s.activeAddr)}" title="${esc(t("name_box_tip"))}">
           <div class="fx-actions">
-            <button class="fx-btn cancel" title="Cancel edit (Esc)" id="fx-cancel">${ic("x")}</button>
-            <button class="fx-btn ok" title="Commit edit (Enter)" id="fx-ok">${ic("check")}</button>
-            <button class="fx-btn fx" title="Insert Function" data-open-modal="fn">fx</button>
+            <button class="fx-btn cancel" title="${esc(t("cancel_edit_tip"))}" id="fx-cancel">${ic("x")}</button>
+            <button class="fx-btn ok" title="${esc(t("commit_edit_tip"))}" id="fx-ok">${ic("check")}</button>
+            <button class="fx-btn fx" title="${esc(t("insert_fn_tip"))}" data-open-modal="fn">fx</button>
           </div>
-          <input class="formula-input" id="formula-input" value="${esc(s.activeFormula)}" placeholder="Enter value or formula (e.g. =SUM(C2:C3))">
+          <input class="formula-input" id="formula-input" value="${esc(s.activeFormula)}" placeholder="${esc(t("formula_placeholder"))}">
           ${state.drawer === "xray" ? `<span class="eval-badge">${s.activeEvalMs.toFixed(2)} ms</span>` : ""}
-          ${s.prBranch && s.prBranch.conflicts > 0 && state.drawer === "pr" ? `<span class="pr-conflict-tag">PR #42 Conflict</span>` : ""}
+          ${s.prBranch && s.prBranch.conflicts > 0 && state.drawer === "pr" ? `<span class="pr-conflict-tag">${esc(t("pr_conflict_tag"))}</span>` : ""}
         </div>` : ""}
       <div class="workspace">${renderGrid()}${renderPivotPane(state)}</div>
       ${renderBottomDrawer(state)}
@@ -864,23 +889,23 @@
         <div class="sheet-nav">
           <button class="qat-btn" style="width:18px;height:18px" id="btn-sheet-prev">${ic("chevL")}</button>
           <button class="qat-btn" style="width:18px;height:18px" id="btn-sheet-next">${ic("chevR")}</button>
-          <button class="qat-btn" style="width:18px;height:18px" id="btn-sheet-list" title="All Sheets">${ic("menu")}</button>
+          <button class="qat-btn" style="width:18px;height:18px" id="btn-sheet-list" title="${esc(t("all_sheets_tip"))}">${ic("menu")}</button>
         </div>
         <div class="sheet-tabs">
-          ${s.sheets.map((sh) => `<button class="sheet-tab ${sh.name === s.activeSheet ? "active" : ""}" data-sheet="${esc(sh.name)}" title="Double-click to rename">${esc(sh.name)}</button>`).join("")}
-          <button class="qat-btn" style="width:20px;height:20px" title="Add Sheet" data-cmd="insert.sheet">${ic("plus")}</button>
+          ${s.sheets.map((sh) => `<button class="sheet-tab ${sh.name === s.activeSheet ? "active" : ""}" data-sheet="${esc(sh.name)}" title="${esc(t("rename_sheet_tip"))}">${esc(sh.name)}</button>`).join("")}
+          <button class="qat-btn" style="width:20px;height:20px" title="${esc(t("add_sheet_tip"))}" data-cmd="insert.sheet">${ic("plus")}</button>
         </div>
         <div class="sheet-spacer">
           <div class="h-scroll-track" id="h-scroll-sync"><div class="h-scroll-thumb" id="h-scroll-thumb"></div></div>
         </div>
       </div>
       <footer class="status-bar">
-        <div class="status-left"><span>${esc(s.statusMessage)}</span>${s.protected ? `<span class="badge-pill amber">Protected</span>` : ""}</div>
+        <div class="status-left"><span>${esc(localizedStatus(s.statusMessage))}</span>${s.protected ? `<span class="badge-pill amber">${esc(t("protected_badge"))}</span>` : ""}</div>
         <div class="status-right">
-          ${s.stats.numCount > 0 ? `<span>Average: <b>${s.stats.average.toFixed(2)}</b></span><span>Count: <b>${s.stats.count}</b></span><span>Sum: <b>${s.stats.sum.toFixed(2)}</b></span>` : ""}
-          <button class="view-mode-btn ${s.settings.viewMode === "normal" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="normal" title="Normal">${ic("normalView")}</button>
-          <button class="view-mode-btn ${s.settings.viewMode === "break" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="break" title="Page Break">${ic("pageBreak")}</button>
-          <button class="view-mode-btn ${s.settings.viewMode === "layout" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="layout" title="Page Layout">${ic("pageLayout")}</button>
+          ${s.stats.numCount > 0 ? `<span>${esc(t("avg_lbl"))}: <b>${s.stats.average.toFixed(2)}</b></span><span>${esc(t("count_lbl"))}: <b>${s.stats.count}</b></span><span>${esc(t("sum_lbl"))}: <b>${s.stats.sum.toFixed(2)}</b></span>` : ""}
+          <button class="view-mode-btn ${s.settings.viewMode === "normal" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="normal" title="${esc(t("view_normal"))}">${ic("normalView")}</button>
+          <button class="view-mode-btn ${s.settings.viewMode === "break" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="break" title="${esc(t("view_break"))}">${ic("pageBreak")}</button>
+          <button class="view-mode-btn ${s.settings.viewMode === "layout" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="layout" title="${esc(t("view_layout"))}">${ic("pageLayout")}</button>
           <input type="range" class="zoom-slider" id="zoom-slider" min="50" max="200" step="10" value="${s.zoom}">
           <span style="min-width:34px;text-align:right">${s.zoom}%</span>
         </div>
@@ -1093,7 +1118,7 @@
     document.querySelectorAll("[data-sheet]").forEach((el) => {
       el.onclick = () => { state.sheetListOpen = false; runCmd("sheet.select", { name: el.dataset.sheet }, { silent: true }); };
       el.ondblclick = () => {
-        const next = window.prompt("Rename sheet:", el.dataset.sheet);
+        const next = window.prompt(t("rename_prompt"), el.dataset.sheet);
         if (next && next.trim()) runCmd("sheet.rename", { oldName: el.dataset.sheet, newName: next.trim() });
       };
     });
@@ -1129,22 +1154,48 @@
     document.querySelectorAll("[data-open-recent]").forEach((el) => el.onclick = () => { state.backstage = false; runCmd("file.open", { path: el.dataset.openRecent }); });
     document.querySelectorAll("[data-set-theme]").forEach((el) => el.onclick = () => runCmd("view.theme", { theme: el.dataset.setTheme }));
     document.querySelectorAll("[data-set-lang]").forEach((el) => el.onclick = () => runCmd("settings.language", { code: el.dataset.setLang }));
+    // Live Options persistence (never resets when switching categories)
+    document.querySelectorAll("[data-opt-field]").forEach((el) => {
+      el.onchange = () => {
+        const field = el.dataset.optField;
+        let val;
+        if (el.type === "checkbox") val = el.checked;
+        else if (el.dataset.optType === "num") val = Math.round(Number(el.value) || 0);
+        else if (el.dataset.optType === "float") val = Number(el.value) || 0.001;
+        else val = el.value;
+        runCmd("settings.save", { [field]: val }, { silent: true });
+      };
+    });
+    document.querySelectorAll("[data-opt-ribbon]").forEach((el) => {
+      el.onchange = () => {
+        const cur = new Set(state.snap.settings.hiddenRibbonTabs || []);
+        if (el.checked) cur.delete(el.dataset.optRibbon);
+        else cur.add(el.dataset.optRibbon);
+        runCmd("settings.save", { hiddenRibbonTabs: Array.from(cur) }, { silent: true });
+      };
+    });
+    document.querySelectorAll("[data-opt-qat]").forEach((el) => {
+      el.onchange = () => {
+        const cur = new Set(state.snap.settings.hiddenQatItems || []);
+        if (el.checked) cur.delete(el.dataset.optQat);
+        else cur.add(el.dataset.optQat);
+        runCmd("settings.save", { hiddenQatItems: Array.from(cur) }, { silent: true });
+      };
+    });
     if (q("btn-save-options")) q("btn-save-options").onclick = () => {
-      runCmd("settings.save", {
-        defaultFont: q("opt-font").value,
-        defaultFontSize: Number(q("opt-font-size").value),
-        showMiniToolbar: q("opt-mini").checked,
-        riskBadgeEnabled: q("opt-risk").checked,
-        autosave: q("opt-autosave").checked,
-        calcMode: q("opt-calc-mode").value,
-        maxIter: Number(q("opt-max-iter").value),
-        refStyle: q("opt-ref-style").value,
-        iterative: q("opt-iter").checked,
-        precisionAsDisplayed: q("opt-prec").checked,
-        spellCheck: q("opt-spell").checked,
-        allowPlugins: q("opt-plugins").checked,
-        a11yHints: q("opt-a11y").checked,
+      const payload = {};
+      document.querySelectorAll("[data-opt-field]").forEach((el) => {
+        const field = el.dataset.optField;
+        if (el.type === "checkbox") payload[field] = el.checked;
+        else if (el.dataset.optType === "num") payload[field] = Math.round(Number(el.value) || 0);
+        else if (el.dataset.optType === "float") payload[field] = Number(el.value) || 0.001;
+        else payload[field] = el.value;
       });
+      if (Object.keys(payload).length) {
+        runCmd("settings.save", payload);
+      } else {
+        showToast(t("opt_saved"));
+      }
       state.backstage = false;
       render();
     };

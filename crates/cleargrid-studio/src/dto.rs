@@ -277,6 +277,22 @@ pub struct SettingsDto {
     pub footer_text: String,
     pub macro_recording: bool,
     pub recorded_steps: Vec<String>,
+    pub csv_delimiter: String,
+    pub csv_bom: bool,
+    pub auto_filter_tables: bool,
+    pub query_row_limit: u32,
+    pub auto_correct: bool,
+    pub flag_duplicates: bool,
+    pub backup_on_save: bool,
+    pub default_save_format: String,
+    pub high_contrast: bool,
+    pub reduced_motion: bool,
+    pub aria_announcements: bool,
+    pub protected_view: bool,
+    pub allow_vba: bool,
+    pub allow_udf: bool,
+    pub hidden_ribbon_tabs: Vec<String>,
+    pub hidden_qat_items: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

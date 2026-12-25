@@ -285,6 +285,22 @@ impl StudioState {
             footer_text: "Page &P of &N".to_owned(),
             macro_recording: false,
             recorded_steps: Vec::new(),
+            csv_delimiter: ",".to_owned(),
+            csv_bom: true,
+            auto_filter_tables: true,
+            query_row_limit: 50_000,
+            auto_correct: true,
+            flag_duplicates: false,
+            backup_on_save: true,
+            default_save_format: "xlsx".to_owned(),
+            high_contrast: false,
+            reduced_motion: false,
+            aria_announcements: true,
+            protected_view: true,
+            allow_vba: false,
+            allow_udf: true,
+            hidden_ribbon_tabs: Vec::new(),
+            hidden_qat_items: Vec::new(),
         };
 
         let mut bridge = agent_bridge::BridgeSession::new();
@@ -3003,23 +3019,23 @@ impl StudioState {
 
             // === SETTINGS ===
             "settings.save" => {
-                if let Some(v) = payload.get("theme").and_then(Value::as_str) { self.settings.theme = v.to_owned(); }
+                if let Some(v) = payload.get("theme").and_then(Value::as_str) { self.settings.theme = ThemeMode::parse(v).as_str().to_owned(); }
                 if let Some(v) = payload.get("defaultFont").and_then(Value::as_str) { self.settings.default_font = v.to_owned(); }
-                if let Some(v) = payload.get("defaultFontSize").and_then(Value::as_u64) { self.settings.default_font_size = v.clamp(8, 24) as u16; }
-                if let Some(v) = payload.get("sheetsInNew").and_then(Value::as_u64) { self.settings.sheets_in_new = v.clamp(1, 20) as u32; }
+                if let Some(v) = payload.get("defaultFontSize").and_then(Value::as_u64) { self.settings.default_font_size = u16::from(settings_engine::clamp_font_size(v as u32)); }
+                if let Some(v) = payload.get("sheetsInNew").and_then(Value::as_u64) { self.settings.sheets_in_new = u32::from(settings_engine::clamp_sheet_count(v as u32)); }
                 if let Some(v) = payload.get("showMiniToolbar").and_then(Value::as_bool) { self.settings.show_mini_toolbar = v; }
-                if let Some(v) = payload.get("calcMode").and_then(Value::as_str) { self.settings.calc_mode = v.to_owned(); }
+                if let Some(v) = payload.get("calcMode").and_then(Value::as_str) { self.settings.calc_mode = CalcMode::from_xml(v).as_xml().to_owned(); }
                 if let Some(v) = payload.get("iterative").and_then(Value::as_bool) { self.settings.iterative = v; }
-                if let Some(v) = payload.get("maxIter").and_then(Value::as_u64) { self.settings.max_iter = v.clamp(1, 10000) as u32; }
-                if let Some(v) = payload.get("maxChange").and_then(Value::as_f64) { self.settings.max_change = v; }
+                if let Some(v) = payload.get("maxIter").and_then(Value::as_u64) { self.settings.max_iter = v.clamp(1, 32_767) as u32; }
+                if let Some(v) = payload.get("maxChange").and_then(Value::as_f64) { if v > 0.0 { self.settings.max_change = v; } }
                 if let Some(v) = payload.get("refStyle").and_then(Value::as_str) {
                     let _ = if v == "R1C1" { RefStyle::R1C1 } else { RefStyle::A1 };
-                    self.settings.ref_style = v.to_owned();
+                    self.settings.ref_style = if v == "R1C1" { "R1C1" } else { "A1" }.to_owned();
                 }
                 if let Some(v) = payload.get("precisionAsDisplayed").and_then(Value::as_bool) { self.settings.precision_as_displayed = v; }
                 if let Some(v) = payload.get("spellCheck").and_then(Value::as_bool) { self.settings.spell_check = v; }
                 if let Some(v) = payload.get("autosave").and_then(Value::as_bool) { self.settings.autosave = v; }
-                if let Some(v) = payload.get("autosaveInterval").and_then(Value::as_u64) { self.settings.autosave_interval = v.clamp(5, 600) as u32; }
+                if let Some(v) = payload.get("autosaveInterval").and_then(Value::as_u64) { self.settings.autosave_interval = settings_engine::clamp_autosave_secs(v as u32); }
                 if let Some(v) = payload.get("language").and_then(Value::as_str) {
                     if supported_locales().contains(&v) {
                         self.settings.language = v.to_owned();
@@ -3028,6 +3044,32 @@ impl StudioState {
                 if let Some(v) = payload.get("a11yHints").and_then(Value::as_bool) { self.settings.a11y_hints = v; }
                 if let Some(v) = payload.get("allowPlugins").and_then(Value::as_bool) { self.settings.allow_plugins = v; }
                 if let Some(v) = payload.get("riskBadgeEnabled").and_then(Value::as_bool) { self.settings.risk_badge_enabled = v; }
+                if let Some(v) = payload.get("showGridlines").and_then(Value::as_bool) { self.settings.show_gridlines = v; }
+                if let Some(v) = payload.get("showHeadings").and_then(Value::as_bool) { self.settings.show_headings = v; }
+                if let Some(v) = payload.get("showFormulaBar").and_then(Value::as_bool) { self.settings.show_formula_bar = v; }
+                if let Some(v) = payload.get("showRuler").and_then(Value::as_bool) { self.settings.show_ruler = v; }
+                if let Some(v) = payload.get("showFormulas").and_then(Value::as_bool) { self.settings.show_formulas = v; }
+                if let Some(v) = payload.get("zoom").and_then(Value::as_u64) { self.zoom = v.clamp(50, 200) as u16; }
+                if let Some(v) = payload.get("csvDelimiter").and_then(Value::as_str) { self.settings.csv_delimiter = v.to_owned(); }
+                if let Some(v) = payload.get("csvBom").and_then(Value::as_bool) { self.settings.csv_bom = v; }
+                if let Some(v) = payload.get("autoFilterTables").and_then(Value::as_bool) { self.settings.auto_filter_tables = v; }
+                if let Some(v) = payload.get("queryRowLimit").and_then(Value::as_u64) { self.settings.query_row_limit = v.clamp(100, 1_048_576) as u32; }
+                if let Some(v) = payload.get("autoCorrect").and_then(Value::as_bool) { self.settings.auto_correct = v; }
+                if let Some(v) = payload.get("flagDuplicates").and_then(Value::as_bool) { self.settings.flag_duplicates = v; }
+                if let Some(v) = payload.get("backupOnSave").and_then(Value::as_bool) { self.settings.backup_on_save = v; }
+                if let Some(v) = payload.get("defaultSaveFormat").and_then(Value::as_str) { self.settings.default_save_format = v.to_owned(); }
+                if let Some(v) = payload.get("highContrast").and_then(Value::as_bool) { self.settings.high_contrast = v; }
+                if let Some(v) = payload.get("reducedMotion").and_then(Value::as_bool) { self.settings.reduced_motion = v; }
+                if let Some(v) = payload.get("ariaAnnouncements").and_then(Value::as_bool) { self.settings.aria_announcements = v; }
+                if let Some(v) = payload.get("protectedView").and_then(Value::as_bool) { self.settings.protected_view = v; }
+                if let Some(v) = payload.get("allowVba").and_then(Value::as_bool) { self.settings.allow_vba = v; }
+                if let Some(v) = payload.get("allowUdf").and_then(Value::as_bool) { self.settings.allow_udf = v; }
+                if let Some(arr) = payload.get("hiddenRibbonTabs").and_then(Value::as_array) {
+                    self.settings.hidden_ribbon_tabs = arr.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                }
+                if let Some(arr) = payload.get("hiddenQatItems").and_then(Value::as_array) {
+                    self.settings.hidden_qat_items = arr.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                }
                 msg = "Options saved".to_owned();
             }
             "settings.language" => {

@@ -631,3 +631,10 @@ html.dark .tpl-preview { background: #1B1D21; border-color: #353941; }
 html[dir="rtl"] .bs-rail { border-left: 1px solid rgba(255,255,255,0.12); }
 html[dir="rtl"] .rib-group { border-right: none; border-left: 1px solid var(--ribbon-border); }
 html[dir="rtl"] .side-pane { border-left: none; border-right: 1px solid var(--ribbon-border); }
+html[dir="rtl"] .opt-cats { border-right: none; border-left: 1px solid var(--ribbon-border); padding-right: 0; padding-left: 12px; }
+
+/* Accessibility & Motion Options */
+html.high-contrast td.cell.active-cell { outline: 3px solid #000000 !important; box-shadow: inset 0 0 0 1px #FFFFFF; }
+html.dark.high-contrast td.cell.active-cell { outline: 3px solid #FDE047 !important; }
+html.reduced-motion * { transition: none !important; animation: none !important; }
+html.a11y-hints button:focus-visible, html.a11y-hints input:focus-visible, html.a11y-hints select:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
