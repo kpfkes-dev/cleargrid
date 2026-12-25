@@ -193,6 +193,8 @@ pub struct RecentEntry {
     pub name: String,
     pub path: PathBuf,
     pub subtitle: String,
+    pub modified: String,
+    pub pinned: bool,
 }
 
 pub struct DesktopModel {
@@ -218,6 +220,12 @@ pub struct DesktopModel {
     pub panel_title: String,
     pub panel_lines: Vec<String>,
     pub active_branch: Option<String>,
+    pub app_settings: settings_engine::AppSettings,
+    pub wb_settings: settings_engine::WorkbookSettings,
+    pub allow_plugins: bool,
+    pub allow_vba: bool,
+    pub spell_check: bool,
+    pub a11y_hints: bool,
 }
 
 impl DesktopModel {
@@ -257,6 +265,12 @@ impl DesktopModel {
             panel_title: String::new(),
             panel_lines: Vec::new(),
             active_branch: None,
+            app_settings: settings_engine::AppSettings::default(),
+            wb_settings: settings_engine::WorkbookSettings::default(),
+            allow_plugins: true,
+            allow_vba: false,
+            spell_check: true,
+            a11y_hints: true,
         };
 
         let seed: &[(u32, u32, &str)] = &[
@@ -283,8 +297,66 @@ impl DesktopModel {
     pub fn reset_blank(&mut self) {
         let mut fresh = Self::new();
         fresh.recent_files = self.recent_files.clone();
+        fresh.app_settings = self.app_settings.clone();
+        fresh.wb_settings = self.wb_settings.clone();
+        fresh.allow_plugins = self.allow_plugins;
+        fresh.allow_vba = self.allow_vba;
+        fresh.spell_check = self.spell_check;
+        fresh.a11y_hints = self.a11y_hints;
         fresh.status_msg = "New workbook".to_owned();
         *self = fresh;
+    }
+
+    pub fn load_template(&mut self, template_id: &str) {
+        self.reset_blank();
+        self.raw_cells.clear();
+        self.cell_styles.clear();
+        let rows: &[(u32, u32, &str)] = match template_id {
+            "budget" => &[
+                (1, 1, "Category"), (1, 2, "Planned"), (1, 3, "Actual"), (1, 4, "Delta"),
+                (2, 1, "Housing"), (2, 2, "1200"), (2, 3, "1200"), (2, 4, "=C2-B2"),
+                (3, 1, "Food"), (3, 2, "450"), (3, 3, "410"), (3, 4, "=C3-B3"),
+                (4, 1, "Utilities"), (4, 2, "180"), (4, 3, "195"), (4, 4, "=C4-B4"),
+                (5, 1, "Total"), (5, 2, "=SUM(B2:B4)"), (5, 3, "=SUM(C2:C4)"), (5, 4, "=SUM(D2:D4)"),
+            ],
+            "tracker" => &[
+                (1, 1, "Task"), (1, 2, "Owner"), (1, 3, "Status"), (1, 4, "Progress"),
+                (2, 1, "Core Engine"), (2, 2, "Alex"), (2, 3, "Done"), (2, 4, "1.0"),
+                (3, 1, "UI Shell"), (3, 2, "Mila"), (3, 3, "In Progress"), (3, 4, "0.75"),
+                (4, 1, "Docs"), (4, 2, "Sam"), (4, 3, "Queued"), (4, 4, "0.25"),
+                (5, 1, "Average"), (5, 2, ""), (5, 3, ""), (5, 4, "=AVERAGE(D2:D4)"),
+            ],
+            "schedule" => &[
+                (1, 1, "Phase"), (1, 2, "Start Day"), (1, 3, "Duration"), (1, 4, "End Day"),
+                (2, 1, "Discovery"), (2, 2, "1"), (2, 3, "5"), (2, 4, "=B2+C2"),
+                (3, 1, "Build"), (3, 2, "=D2"), (3, 3, "14"), (3, 4, "=B3+C3"),
+                (4, 1, "QA"), (4, 2, "=D3"), (4, 3, "4"), (4, 4, "=B4+C4"),
+            ],
+            _ => &[
+                (1, 1, "ClearGrid"), (1, 2, "Native Rust"), (1, 3, "Status"),
+                (2, 1, "Rows"), (2, 2, "1048576"), (2, 3, "Virtualized"),
+                (3, 1, "Cols"), (3, 2, "16384"), (3, 3, "Virtualized"),
+                (4, 1, "Demo Formula"), (4, 2, "=SUM(10,20,30)"), (4, 3, "=ROUND(3.14159,2)"),
+            ],
+        };
+        for &(r, c, raw) in rows {
+            self.apply_raw_no_history(r, c, raw);
+        }
+        for c in 1..=4 {
+            if self.raw_cells.contains_key(&(1, c)) {
+                self.set_style(
+                    1,
+                    c,
+                    CellStyle {
+                        bold: true,
+                        bg_rgb: Some([0xE6, 0xF2, 0xEC]),
+                        ..CellStyle::default()
+                    },
+                );
+            }
+        }
+        self.recalculate_and_audit();
+        self.status_msg = format!("Loaded template: {template_id}");
     }
 
     pub fn add_sheet(&mut self) {
@@ -605,6 +677,12 @@ impl DesktopModel {
             .and_then(|p| p.to_str())
             .unwrap_or("")
             .to_owned();
+        let was_pinned = self
+            .recent_files
+            .iter()
+            .find(|e| e.path == path)
+            .map(|e| e.pinned)
+            .unwrap_or(false);
         self.recent_files.retain(|e| e.path != path);
         self.recent_files.insert(
             0,
@@ -612,9 +690,11 @@ impl DesktopModel {
                 name,
                 path: path.to_path_buf(),
                 subtitle,
+                modified: "Recently".to_owned(),
+                pinned: was_pinned,
             },
         );
-        self.recent_files.truncate(8);
+        self.recent_files.truncate(12);
     }
 
     fn key(&self, r: u32, c: u32) -> CellKey {

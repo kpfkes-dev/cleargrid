@@ -25,8 +25,8 @@ use crate::app_model::{
 use crate::control::{ControlRequest, ControlServer};
 use crate::dialogs::{
     show_command_palette, show_cond_fmt_dialog, show_find_dialog, show_format_dialog,
-    show_validation_dialog, CommandPaletteState, CondFmtDialogState, FindDialogState,
-    FormatDialogState, ValidationDialogState,
+    show_settings_dialog, show_validation_dialog, CommandPaletteState, CondFmtDialogState,
+    FindDialogState, FormatDialogState, SettingsDialogState, ValidationDialogState,
 };
 use crate::icons::{self, Icon};
 use crate::snapshot::save_color_image_png;
@@ -37,6 +37,32 @@ const DEFAULT_ROW_H: u32 = 24;
 const DEFAULT_COL_W: u32 = 104;
 const ROW_HEADER_W: f32 = 54.0;
 const COL_HEADER_H: f32 = 24.0;
+
+fn install_native_ui_font(ctx: &Context) {
+    let candidates: &[&str] = &[
+        "C:\\Windows\\Fonts\\segoeui.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ];
+    for path in candidates {
+        if let Ok(bytes) = std::fs::read(path) {
+            let mut fonts = egui::FontDefinitions::default();
+            fonts.font_data.insert(
+                "native_ui".to_owned(),
+                egui::FontData::from_owned(bytes).into(),
+            );
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .insert(0, "native_ui".to_owned());
+            ctx.set_fonts(fonts);
+            return;
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
@@ -87,6 +113,9 @@ pub struct ClearGridApp {
     cond_dialog: CondFmtDialogState,
     validation_dialog: ValidationDialogState,
     palette: CommandPaletteState,
+    settings_dialog: SettingsDialogState,
+    start_tab: usize,
+    start_search: String,
     context_menu_pos: Option<Pos2>,
     // Sheet rename
     renaming_sheet: Option<usize>,
@@ -123,10 +152,12 @@ impl ClearGridApp {
         }
         let tokens = Tokens::for_mode(opts.initial_theme);
         tokens.apply(&cc.egui_ctx);
+        install_native_ui_font(&cc.egui_ctx);
 
         let mut style = (*cc.egui_ctx.style()).clone();
         style.spacing.item_spacing = Vec2::new(6.0, 4.0);
         style.spacing.button_padding = Vec2::new(8.0, 4.0);
+        style.animation_time = 0.0;
         style.visuals.widgets.noninteractive.corner_radius = 4.0.into();
         cc.egui_ctx.set_style(style);
 
@@ -174,6 +205,9 @@ impl ClearGridApp {
             cond_dialog: CondFmtDialogState::default(),
             validation_dialog: ValidationDialogState::default(),
             palette: CommandPaletteState::default(),
+            settings_dialog: SettingsDialogState::default(),
+            start_tab: 0,
+            start_search: String::new(),
             context_menu_pos: None,
             renaming_sheet: None,
             rename_buf: String::new(),
@@ -219,6 +253,15 @@ impl ClearGridApp {
                 "condfmt" => app.cond_dialog.open = true,
                 "validation" => app.validation_dialog.open = true,
                 "palette" => app.palette.open = true,
+                "settings" => {
+                    app.settings_dialog.app = app.model.app_settings.clone();
+                    app.settings_dialog.wb = app.model.wb_settings.clone();
+                    app.settings_dialog.allow_plugins = app.model.allow_plugins;
+                    app.settings_dialog.allow_vba = app.model.allow_vba;
+                    app.settings_dialog.spell_check = app.model.spell_check;
+                    app.settings_dialog.a11y_hints = app.model.a11y_hints;
+                    app.settings_dialog.open = true;
+                }
                 _ => {}
             }
         }
@@ -371,6 +414,7 @@ impl ClearGridApp {
             self.cond_dialog.open = false;
             self.validation_dialog.open = false;
             self.palette.open = false;
+            self.settings_dialog.open = false;
             self.format_painter_style = None;
             self.context_menu_pos = None;
             self.renaming_sheet = None;
@@ -657,108 +701,181 @@ impl ClearGridApp {
         }
     }
 
+    fn open_settings_dialog(&mut self) {
+        self.settings_dialog.app = self.model.app_settings.clone();
+        self.settings_dialog.wb = self.model.wb_settings.clone();
+        self.settings_dialog.allow_plugins = self.model.allow_plugins;
+        self.settings_dialog.allow_vba = self.model.allow_vba;
+        self.settings_dialog.spell_check = self.model.spell_check;
+        self.settings_dialog.a11y_hints = self.model.a11y_hints;
+        self.settings_dialog.open = true;
+    }
+
+    fn apply_settings_from_dialog(&mut self, ctx: &Context) {
+        self.model.app_settings = self.settings_dialog.app.clone();
+        self.model.wb_settings = self.settings_dialog.wb.clone();
+        self.model.allow_plugins = self.settings_dialog.allow_plugins;
+        self.model.allow_vba = self.settings_dialog.allow_vba;
+        self.model.spell_check = self.settings_dialog.spell_check;
+        self.model.a11y_hints = self.settings_dialog.a11y_hints;
+        self.autosave = self.model.app_settings.autosave_enabled;
+        match self.model.app_settings.theme {
+            settings_engine::ThemeMode::Light => self.set_theme(ctx, ThemeMode::Light),
+            settings_engine::ThemeMode::Dark => self.set_theme(ctx, ThemeMode::Dark),
+            settings_engine::ThemeMode::System => {}
+        }
+        self.model.status_msg = "Параметры сохранены".to_owned();
+    }
+
     fn draw_start_screen(&mut self, ctx: &Context) {
         let t = self.tokens;
         egui::SidePanel::left("start_sidebar")
-            .exact_width(228.0)
+            .exact_width(214.0)
             .resizable(false)
-            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::same(18)))
+            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::same(16)))
             .show(ctx, |ui| {
-                // Vector brand emblem
-                let (mark, _) = ui.allocate_exact_size(Vec2::new(36.0, 36.0), Sense::hover());
-                ui.painter().rect_filled(mark, 8.0, t.accent);
-                icons::draw(ui.painter(), Icon::Table, mark.shrink(7.0), t.text_on_accent);
-                ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new("ClearGrid")
-                        .size(22.0)
-                        .strong()
-                        .color(t.text_primary),
-                );
-                ui.label(
-                    egui::RichText::new("v1.1  •  Native Rust Engine")
-                        .size(11.5)
-                        .color(t.text_secondary),
-                );
+                ui.horizontal(|ui| {
+                    let (mark, _) = ui.allocate_exact_size(Vec2::new(32.0, 32.0), Sense::hover());
+                    ui.painter().rect_filled(mark, 7.0, t.accent);
+                    icons::draw(ui.painter(), Icon::Table, mark.shrink(6.0), t.text_on_accent);
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("ClearGrid")
+                                .size(19.0)
+                                .strong()
+                                .color(t.text_primary),
+                        );
+                        ui.label(
+                            egui::RichText::new("v1.1  •  Native Rust")
+                                .size(10.5)
+                                .color(t.text_secondary),
+                        );
+                    });
+                });
                 ui.add_space(22.0);
 
-                if widgets::toggle_button(ui, &t, Icon::NewFile, "Создать книгу", 190.0, true)
-                    .clicked()
-                {
+                if widgets::toggle_button(ui, &t, Icon::Recent, "Главная", 180.0, true).clicked() {
+                    self.screen = Screen::Start;
+                }
+                ui.add_space(4.0);
+                if widgets::small_button(ui, &t, Icon::NewFile, "Создать", 180.0).clicked() {
                     let _ = self.run_command(ctx, "file.new", "");
                 }
-                ui.add_space(6.0);
-                if widgets::small_button(ui, &t, Icon::Open, "Открыть файл...", 190.0).clicked() {
+                ui.add_space(4.0);
+                if widgets::small_button(ui, &t, Icon::Open, "Открыть", 180.0).clicked() {
                     let _ = self.run_command(ctx, "file.open", "");
-                }
-                ui.add_space(6.0);
-                if widgets::small_button(
-                    ui,
-                    &t,
-                    Icon::SunMoon,
-                    match self.theme_mode {
-                        ThemeMode::Light => "Тёмная тема",
-                        ThemeMode::Dark => "Светлая тема",
-                    },
-                    190.0,
-                )
-                .clicked()
-                {
-                    let _ = self.run_command(ctx, "view.theme_toggle", "");
                 }
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
                     ui.label(
-                        egui::RichText::new("ECMA-376  •  502 fn  •  98.6% parity")
-                            .size(10.5)
+                        egui::RichText::new("ECMA-376 • 502 fn")
+                            .size(10.0)
                             .color(t.text_secondary),
                     );
+                    ui.add_space(6.0);
+                    if widgets::small_button(
+                        ui,
+                        &t,
+                        Icon::SunMoon,
+                        match self.theme_mode {
+                            ThemeMode::Light => "Тёмная тема",
+                            ThemeMode::Dark => "Светлая тема",
+                        },
+                        180.0,
+                    )
+                    .clicked()
+                    {
+                        let _ = self.run_command(ctx, "view.theme_toggle", "");
+                    }
+                    ui.add_space(4.0);
+                    if widgets::small_button(ui, &t, Icon::Palette, "Параметры", 180.0).clicked() {
+                        self.open_settings_dialog();
+                    }
                 });
             });
 
         CentralPanel::default()
-            .frame(Frame::new().fill(t.bg_window).inner_margin(Margin::same(28)))
+            .frame(Frame::new().fill(t.bg_window).inner_margin(Margin::same(26)))
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new("Начало работы")
+                    egui::RichText::new("Добро пожаловать")
                         .size(24.0)
                         .strong()
                         .color(t.text_primary),
                 );
-                ui.add_space(4.0);
+                ui.add_space(2.0);
                 ui.label(
-                    egui::RichText::new("Создайте новую таблицу или откройте существующий файл .xlsx / .cgrid")
-                        .size(13.0)
+                    egui::RichText::new("Создайте таблицу из шаблона или откройте .xlsx / .cgrid")
+                        .size(12.5)
                         .color(t.text_secondary),
                 );
-                ui.add_space(18.0);
+                ui.add_space(16.0);
 
-                // Action cards row: Создать / Открыть / Демо
+                ui.label(
+                    egui::RichText::new("Шаблоны")
+                        .size(13.0)
+                        .strong()
+                        .color(t.text_primary),
+                );
+                ui.add_space(8.0);
+
                 ui.horizontal(|ui| {
-                    if self.start_card(ui, Icon::NewFile, "Создать", "Пустая книга (1M × 16k)", true) {
+                    if self.start_card(ui, Icon::NewFile, "Пустая книга", "Чистый лист 1M × 16k", true) {
                         let _ = self.run_command(ctx, "file.new", "");
                     }
-                    ui.add_space(12.0);
-                    if self.start_card(ui, Icon::Open, "Открыть", "Файлы .xlsx, .xltx, .cgrid", false) {
-                        let _ = self.run_command(ctx, "file.open", "");
+                    ui.add_space(10.0);
+                    if self.start_card(ui, Icon::Table, "Бюджет", "План / Факт / Отклонение", false) {
+                        self.model.load_template("budget");
+                        self.screen = Screen::Grid;
+                        self.sync_formula_bar();
                     }
-                    ui.add_space(12.0);
-                    if self.start_card(ui, Icon::Table, "Демо-лист", "Открыть готовый пример", false) {
+                    ui.add_space(10.0);
+                    if self.start_card(ui, Icon::CondFmt, "Трекер задач", "Владелец и прогресс", false) {
+                        self.model.load_template("tracker");
+                        self.screen = Screen::Grid;
+                        self.sync_formula_bar();
+                    }
+                    ui.add_space(10.0);
+                    if self.start_card(ui, Icon::StylePreset, "Календарь", "Этапы и длительность", false) {
+                        self.model.load_template("schedule");
                         self.screen = Screen::Grid;
                         self.sync_formula_bar();
                     }
                 });
 
-                ui.add_space(28.0);
+                ui.add_space(22.0);
                 ui.horizontal(|ui| {
-                    let (ir, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                    icons::draw(ui.painter(), Icon::Recent, ir, t.icon_muted);
-                    ui.label(
-                        egui::RichText::new("Недавние файлы")
-                            .size(15.0)
-                            .strong()
-                            .color(t.text_primary),
-                    );
+                    for (idx, lbl) in ["Недавние", "Избранное"].iter().enumerate() {
+                        let active = self.start_tab == idx;
+                        let (r, resp) = ui.allocate_exact_size(Vec2::new(88.0, 26.0), Sense::click());
+                        if resp.hovered() && !active {
+                            ui.painter().rect_filled(r, 3.0, t.bg_hover);
+                        }
+                        if active {
+                            ui.painter().line_segment(
+                                [Pos2::new(r.left() + 6.0, r.bottom() - 1.0), Pos2::new(r.right() - 6.0, r.bottom() - 1.0)],
+                                Stroke::new(2.0, t.accent),
+                            );
+                        }
+                        ui.painter().text(
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            *lbl,
+                            FontId::proportional(12.5),
+                            if active { t.text_primary } else { t.text_secondary },
+                        );
+                        if resp.clicked() {
+                            self.start_tab = idx;
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.start_search)
+                                .desired_width(240.0)
+                                .hint_text("Поиск файла..."),
+                        );
+                    });
                 });
                 ui.add_space(8.0);
 
@@ -766,46 +883,114 @@ impl ClearGridApp {
                     .fill(t.bg_card)
                     .stroke(Stroke::new(1.0, t.border))
                     .corner_radius(6.0)
-                    .inner_margin(Margin::same(12))
+                    .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        if self.model.recent_files.is_empty() {
+                        ui.set_min_height(180.0);
+                        let q = self.start_search.trim().to_lowercase();
+                        let indices: Vec<usize> = self
+                            .model
+                            .recent_files
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, e)| {
+                                (self.start_tab == 0 || e.pinned)
+                                    && (q.is_empty()
+                                        || e.name.to_lowercase().contains(&q)
+                                        || e.subtitle.to_lowercase().contains(&q))
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+
+                        if indices.is_empty() {
                             ui.vertical_centered(|ui| {
-                                ui.add_space(18.0);
-                                ui.label(
-                                    egui::RichText::new("Недавних файлов пока нет")
-                                        .size(13.5)
-                                        .color(t.text_primary),
-                                );
+                                ui.add_space(52.0);
+                                let msg = if self.start_tab == 1 {
+                                    "В избранном пока нет закреплённых файлов"
+                                } else {
+                                    "Недавних файлов пока нет"
+                                };
+                                ui.label(egui::RichText::new(msg).size(13.5).color(t.text_primary));
                                 ui.add_space(4.0);
                                 ui.label(
-                                    egui::RichText::new("Откройте .xlsx или .cgrid — он появится здесь")
-                                        .size(12.0)
+                                    egui::RichText::new("Откройте .xlsx или .cgrid — он появится здесь с кнопкой Pin")
+                                        .size(11.5)
                                         .color(t.text_secondary),
                                 );
-                                ui.add_space(18.0);
                             });
                         } else {
-                            let recent = self.model.recent_files.clone();
-                            for entry in recent {
-                                let resp = ui.add(
-                                    egui::Button::new(
-                                        egui::RichText::new(format!("{}   {}", entry.name, entry.subtitle))
-                                            .size(12.5)
-                                            .color(t.text_primary),
-                                    )
-                                    .fill(Color32::TRANSPARENT),
+                            let mut open_path: Option<PathBuf> = None;
+                            let mut toggle_pin: Option<usize> = None;
+                            for i in indices {
+                                let e = &self.model.recent_files[i];
+                                let rw = ui.available_width();
+                                let (row_r, row_resp) = ui.allocate_exact_size(Vec2::new(rw, 42.0), Sense::click());
+                                if row_resp.hovered() {
+                                    ui.painter().rect_filled(row_r, 4.0, t.bg_hover);
+                                }
+                                let ir = Rect::from_center_size(
+                                    Pos2::new(row_r.left() + 20.0, row_r.center().y),
+                                    Vec2::splat(20.0),
                                 );
-                                if resp.clicked() {
-                                    if self.model.open_file(&entry.path).is_ok() {
-                                        self.screen = Screen::Grid;
-                                        self.sync_formula_bar();
-                                    }
+                                icons::draw_accented(ui.painter(), Icon::Table, ir, t.icon_primary, t.accent);
+                                ui.painter().text(
+                                    Pos2::new(row_r.left() + 42.0, row_r.top() + 14.0),
+                                    Align2::LEFT_CENTER,
+                                    &e.name,
+                                    FontId::proportional(12.5),
+                                    t.text_primary,
+                                );
+                                ui.painter().text(
+                                    Pos2::new(row_r.left() + 42.0, row_r.top() + 30.0),
+                                    Align2::LEFT_CENTER,
+                                    &e.subtitle,
+                                    FontId::proportional(10.5),
+                                    t.text_secondary,
+                                );
+                                ui.painter().text(
+                                    Pos2::new(row_r.right() - 88.0, row_r.center().y),
+                                    Align2::RIGHT_CENTER,
+                                    &e.modified,
+                                    FontId::proportional(11.0),
+                                    t.text_secondary,
+                                );
+                                let pin_r = Rect::from_center_size(
+                                    Pos2::new(row_r.right() - 36.0, row_r.center().y),
+                                    Vec2::new(56.0, 22.0),
+                                );
+                                let pin_resp = ui.interact(pin_r, ui.id().with(("pin", i)), Sense::click());
+                                if e.pinned || pin_resp.hovered() {
+                                    ui.painter().rect_filled(pin_r, 3.0, if e.pinned { t.bg_active } else { t.bg_input });
+                                }
+                                ui.painter().text(
+                                    pin_r.center(),
+                                    Align2::CENTER_CENTER,
+                                    if e.pinned { "Pinned" } else { "Pin" },
+                                    FontId::proportional(10.5),
+                                    if e.pinned { t.accent } else { t.text_secondary },
+                                );
+                                if pin_resp.clicked() {
+                                    toggle_pin = Some(i);
+                                } else if row_resp.clicked() {
+                                    open_path = Some(e.path.clone());
+                                }
+                            }
+                            if let Some(i) = toggle_pin {
+                                self.model.recent_files[i].pinned = !self.model.recent_files[i].pinned;
+                            }
+                            if let Some(p) = open_path {
+                                if self.model.open_file(&p).is_ok() {
+                                    self.screen = Screen::Grid;
+                                    self.sync_formula_bar();
                                 }
                             }
                         }
                     });
             });
+
+        if show_settings_dialog(ctx, &t, &mut self.settings_dialog) {
+            self.apply_settings_from_dialog(ctx);
+        }
     }
 
     fn start_card(&self, ui: &mut egui::Ui, icon: Icon, title: &str, sub: &str, primary: bool) -> bool {
@@ -827,7 +1012,7 @@ impl ClearGridApp {
                 .rect_stroke(rect, 8.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
         }
         let icon_rect = Rect::from_min_size(Pos2::new(rect.left() + 14.0, rect.top() + 14.0), Vec2::splat(24.0));
-        icons::draw(ui.painter(), icon, icon_rect, fg);
+        icons::draw_accented(ui.painter(), icon, icon_rect, fg, if primary { fg } else { t.accent });
         ui.painter().text(
             Pos2::new(rect.left() + 14.0, rect.top() + 56.0),
             Align2::LEFT_CENTER,
@@ -848,23 +1033,15 @@ impl ClearGridApp {
     fn draw_main_shell(&mut self, ctx: &Context) {
         let t = self.tokens;
 
-        // 1. Menu Bar
+        // 1. Unified Title / Quick Access Bar (no duplicate File/Edit/View menus)
         TopBottomPanel::top("menu_bar")
-            .exact_height(28.0)
-            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(8, 2)))
+            .exact_height(30.0)
+            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(8, 3)))
             .show(ctx, |ui| {
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
                 ui.horizontal_centered(|ui| {
-                    let (save_r, save_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-                    if save_resp.hovered() {
-                        ui.painter().rect_filled(save_r, 3.0, t.bg_hover);
-                    }
-                    icons::draw(ui.painter(), Icon::Save, save_r.shrink(4.0), t.icon_primary);
-                    if save_resp.on_hover_text("Save (Ctrl+S)").clicked() {
-                        let _ = self.run_command(ctx, "file.save", "");
-                    }
                     let auto_lbl = if self.autosave { "AutoSave ON" } else { "AutoSave" };
                     let auto_btn = egui::Button::new(
                         egui::RichText::new(auto_lbl)
@@ -878,80 +1055,36 @@ impl ClearGridApp {
                     if ui.add(auto_btn).on_hover_text("Toggle AutoSave").clicked() {
                         let _ = self.run_command(ctx, "file.autosave", "");
                     }
+                    ui.add_space(4.0);
+                    for (ic, tip, cmd) in [
+                        (Icon::Save, "Save (Ctrl+S)", "file.save"),
+                        (Icon::Undo, "Undo (Ctrl+Z)", "home.undo"),
+                        (Icon::Redo, "Redo (Ctrl+Y)", "home.redo"),
+                    ] {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                        if resp.hovered() {
+                            ui.painter().rect_filled(r, 3.0, t.bg_hover);
+                        }
+                        icons::draw(ui.painter(), ic, r.shrink(4.0), t.icon_primary);
+                        if resp.on_hover_text(tip).clicked() {
+                            let _ = self.run_command(ctx, cmd, "");
+                        }
+                    }
                     ui.separator();
-                    ui.menu_button("File", |ui| {
-                        if ui.button("Start Screen").clicked() {
-                            let _ = self.run_command(ctx, "file.start", "");
-                            ui.close_menu();
-                        }
-                        if ui.button("New  (Ctrl+N)").clicked() {
-                            let _ = self.run_command(ctx, "file.new", "");
-                            ui.close_menu();
-                        }
-                        if ui.button("Open...  (Ctrl+O)").clicked() {
-                            let _ = self.run_command(ctx, "file.open", "");
-                            ui.close_menu();
-                        }
-                        if ui.button("Save...  (Ctrl+S)").clicked() {
-                            let _ = self.run_command(ctx, "file.save", "");
-                            ui.close_menu();
-                        }
-                    });
-                    ui.menu_button("Edit", |ui| {
-                        if ui.button("Undo  (Ctrl+Z)").clicked() {
-                            let _ = self.run_command(ctx, "home.undo", "");
-                            ui.close_menu();
-                        }
-                        if ui.button("Redo  (Ctrl+Y)").clicked() {
-                            let _ = self.run_command(ctx, "home.redo", "");
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        if ui.button("Find...  (Ctrl+F)").clicked() {
-                            let _ = self.run_command(ctx, "home.find", "");
-                            ui.close_menu();
-                        }
-                        if ui.button("Replace...  (Ctrl+H)").clicked() {
-                            let _ = self.run_command(ctx, "home.replace", "");
-                            ui.close_menu();
-                        }
-                        if ui.button("Format Cells...  (Ctrl+1)").clicked() {
-                            let _ = self.run_command(ctx, "home.format_cells", "");
-                            ui.close_menu();
-                        }
-                        ui.separator();
-                        if ui.button("Clear Cell").clicked() {
-                            let _ = self.run_command(ctx, "home.clear", "");
-                            ui.close_menu();
-                        }
-                    });
-                    ui.menu_button("Formulas", |ui| {
-                        if ui.button("Recalculate  (F9)").clicked() {
-                            let _ = self.run_command(ctx, "formulas.recalc", "");
-                            ui.close_menu();
-                        }
-                        if ui.button("X-Ray Trace  (Ctrl+D)").clicked() {
-                            let _ = self.run_command(ctx, "formulas.xray", "");
-                            ui.close_menu();
-                        }
-                    });
-                    ui.menu_button("Review", |ui| {
-                        if ui.button("Agent PR Diff").clicked() {
-                            let _ = self.run_command(ctx, "review.pr_diff", "");
-                            ui.close_menu();
-                        }
-                    });
-                    ui.menu_button("View", |ui| {
-                        if ui.button("Toggle Theme").clicked() {
-                            let _ = self.run_command(ctx, "view.theme_toggle", "");
-                            ui.close_menu();
-                        }
-                        if ui.button("Reset Zoom  (100%)").clicked() {
-                            let _ = self.run_command(ctx, "view.zoom_reset", "");
-                            ui.close_menu();
-                        }
-                    });
-                    ui.add_space(10.0);
+                    let fname = self
+                        .model
+                        .active_file
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("Untitled");
+                    ui.label(
+                        egui::RichText::new(fname)
+                            .size(12.0)
+                            .strong()
+                            .color(t.text_primary),
+                    );
+                    ui.add_space(16.0);
                     let search_btn = egui::Button::new(
                         egui::RichText::new("Search commands...  (Ctrl+K)")
                             .size(11.0)
@@ -960,7 +1093,7 @@ impl ClearGridApp {
                     .fill(t.bg_input)
                     .stroke(Stroke::new(1.0, t.border))
                     .corner_radius(4.0)
-                    .min_size(Vec2::new(200.0, 20.0));
+                    .min_size(Vec2::new(220.0, 21.0));
                     if ui.add(search_btn).on_hover_text("Open Command Palette (Ctrl+K)").clicked() {
                         let _ = self.run_command(ctx, "file.search", "");
                     }
@@ -985,18 +1118,14 @@ impl ClearGridApp {
                         if ui.add(risk_btn).on_hover_text("Click to inspect risk audit").clicked() {
                             let _ = self.run_command(ctx, "review.risk", "");
                         }
-                        let fname = self
-                            .model
-                            .active_file
-                            .as_ref()
-                            .and_then(|p| p.file_name())
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("Untitled");
-                        ui.label(
-                            egui::RichText::new(fname)
-                                .size(11.5)
-                                .color(t.text_secondary),
-                        );
+                        let (theme_r, theme_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                        if theme_resp.hovered() {
+                            ui.painter().rect_filled(theme_r, 3.0, t.bg_hover);
+                        }
+                        icons::draw(ui.painter(), Icon::SunMoon, theme_r.shrink(4.0), t.icon_primary);
+                        if theme_resp.on_hover_text("Toggle Light / Dark theme").clicked() {
+                            let _ = self.run_command(ctx, "view.theme_toggle", "");
+                        }
                     });
                 });
             });
@@ -1018,31 +1147,17 @@ impl ClearGridApp {
                         let active = self.active_ribbon_tab == idx;
                         let tab_w = if name.len() > 8 { 94.0 } else { 70.0 };
                         let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 25.0), Sense::click());
-                        let bg = if active {
-                            t.bg_ribbon
-                        } else if resp.hovered() {
+                        let bg = if resp.hovered() && !active {
                             t.bg_hover
                         } else {
                             Color32::TRANSPARENT
                         };
                         ui.painter().rect_filled(rect, 3.0, bg);
                         if active {
-                            // Top accent bar + side hairline + seamless join to ribbon body
+                            // Crisp modern 2px bottom accent underline (no grey box border)
                             ui.painter().line_segment(
-                                [Pos2::new(rect.left(), rect.top()), Pos2::new(rect.left(), rect.bottom() + 1.0)],
-                                Stroke::new(1.0, t.border),
-                            );
-                            ui.painter().line_segment(
-                                [Pos2::new(rect.right(), rect.top()), Pos2::new(rect.right(), rect.bottom() + 1.0)],
-                                Stroke::new(1.0, t.border),
-                            );
-                            ui.painter().line_segment(
-                                [Pos2::new(rect.left() + 6.0, rect.top() + 1.0), Pos2::new(rect.right() - 6.0, rect.top() + 1.0)],
+                                [Pos2::new(rect.left() + 8.0, rect.bottom() - 1.0), Pos2::new(rect.right() - 8.0, rect.bottom() - 1.0)],
                                 Stroke::new(2.0, t.accent),
-                            );
-                            ui.painter().line_segment(
-                                [Pos2::new(rect.left() + 1.0, rect.bottom() + 0.5), Pos2::new(rect.right() - 1.0, rect.bottom() + 0.5)],
-                                Stroke::new(2.0, t.bg_ribbon),
                             );
                         }
                         ui.painter().text(
@@ -1509,64 +1624,161 @@ impl ClearGridApp {
         if let Some(cmd_id) = show_command_palette(ctx, &t, &mut self.palette) {
             let _ = self.run_command(ctx, cmd_id, "");
         }
+        if show_settings_dialog(ctx, &t, &mut self.settings_dialog) {
+            self.apply_settings_from_dialog(ctx);
+        }
 
-        // Right-click Context Menu overlay
+        // Right-click Compact Mini-Toolbar + Vertical Context Menu
         if let Some(pos) = self.context_menu_pos {
             let mut close_menu = false;
             let mut pending_cmd: Option<&'static str> = None;
+            let (ar, ac) = (self.selection.active_row, self.selection.active_col);
+            let mut st = self.model.style_of(ar, ac);
+            let mut style_dirty = false;
+
             egui::Area::new(egui::Id::new("cell_context_menu"))
                 .order(egui::Order::Foreground)
                 .fixed_pos(pos)
                 .show(ctx, |ui| {
-                    Frame::new()
-                        .fill(t.bg_card)
-                        .stroke(Stroke::new(1.0, t.border))
-                        .corner_radius(6.0)
-                        .inner_margin(Margin::same(6))
-                        .show(ui, |ui| {
-                            ui.set_min_width(178.0);
-                            let items: &[(&str, &str, Option<Icon>)] = &[
-                                ("Cut", "home.cut", Some(Icon::Cut)),
-                                ("Copy", "home.copy", Some(Icon::Copy)),
-                                ("Paste", "home.paste", Some(Icon::Paste)),
-                                ("---", "", None),
-                                ("Format Cells...", "home.format_cells", Some(Icon::Palette)),
-                                ("Merge & Center", "home.merge_center", Some(Icon::Merge)),
-                                ("Find & Replace...", "home.replace", Some(Icon::Search)),
-                                ("---", "", None),
-                                ("Insert Row", "home.insert_row", Some(Icon::RowInsert)),
-                                ("Delete Row", "home.delete_row", Some(Icon::Trash)),
-                                ("Clear Contents", "home.clear", Some(Icon::Clear)),
-                                ("---", "", None),
-                                ("X-Ray Trace", "formulas.xray", Some(Icon::XRay)),
-                            ];
-                            for &(label, cmd, ic) in items {
-                                if label == "---" {
-                                    ui.separator();
-                                } else {
-                                    let (rr, rr_resp) = ui.allocate_exact_size(Vec2::new(178.0, 24.0), Sense::click());
-                                    if rr_resp.hovered() {
-                                        ui.painter().rect_filled(rr, 4.0, t.bg_hover);
-                                    }
-                                    if let Some(icon) = ic {
-                                        let ir = Rect::from_center_size(Pos2::new(rr.left() + 14.0, rr.center().y), Vec2::splat(14.0));
-                                        icons::draw(ui.painter(), icon, ir, t.icon_primary);
-                                    }
-                                    ui.painter().text(
-                                        Pos2::new(rr.left() + 30.0, rr.center().y),
-                                        Align2::LEFT_CENTER,
-                                        label,
-                                        FontId::proportional(12.0),
-                                        t.text_primary,
-                                    );
-                                    if rr_resp.clicked() {
-                                        pending_cmd = Some(cmd);
-                                        close_menu = true;
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        // Compact Mini-Toolbar above the context menu
+                        Frame::new()
+                            .fill(t.bg_card)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .corner_radius(6.0)
+                            .inner_margin(Margin::symmetric(6, 5))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    ui.horizontal(|ui| {
+                                        let fsize = if st.font_size == 0 { 12 } else { st.font_size };
+                                        Frame::new()
+                                            .fill(t.bg_input)
+                                            .stroke(Stroke::new(1.0, t.border))
+                                            .corner_radius(3.0)
+                                            .inner_margin(Margin::symmetric(5, 2))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(54.0);
+                                                ui.label(egui::RichText::new("Sans").size(10.5).color(t.text_primary));
+                                            });
+                                        Frame::new()
+                                            .fill(t.bg_input)
+                                            .stroke(Stroke::new(1.0, t.border))
+                                            .corner_radius(3.0)
+                                            .inner_margin(Margin::symmetric(4, 2))
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(20.0);
+                                                ui.label(egui::RichText::new(format!("{fsize}")).size(10.5).color(t.text_primary));
+                                            });
+                                        if widgets::mini_btn(ui, &t, "B", 20.0, st.bold).clicked() {
+                                            st.bold = !st.bold;
+                                            style_dirty = true;
+                                        }
+                                        if widgets::mini_btn(ui, &t, "I", 20.0, st.italic).clicked() {
+                                            st.italic = !st.italic;
+                                            style_dirty = true;
+                                        }
+                                        if widgets::mini_btn(ui, &t, "Fill", 26.0, st.bg_rgb.is_some()).clicked() {
+                                            pending_cmd = Some("home.format_cells");
+                                            close_menu = true;
+                                        }
+                                        if widgets::mini_btn(ui, &t, "A", 20.0, st.fg_rgb.is_some()).clicked() {
+                                            pending_cmd = Some("home.format_cells");
+                                            close_menu = true;
+                                        }
+                                    });
+                                    ui.horizontal(|ui| {
+                                        if widgets::mini_icon_btn(ui, &t, Icon::AlignLeft, 22.0, st.align == HAlign::Left).clicked() {
+                                            st.align = HAlign::Left;
+                                            style_dirty = true;
+                                        }
+                                        if widgets::mini_icon_btn(ui, &t, Icon::AlignCenter, 22.0, st.align == HAlign::Center).clicked() {
+                                            st.align = HAlign::Center;
+                                            style_dirty = true;
+                                        }
+                                        if widgets::mini_icon_btn(ui, &t, Icon::AlignRight, 22.0, st.align == HAlign::Right).clicked() {
+                                            st.align = HAlign::Right;
+                                            style_dirty = true;
+                                        }
+                                        if widgets::mini_icon_btn(ui, &t, Icon::Borders, 22.0, st.border != BorderPreset::None).clicked() {
+                                            st.border = if st.border == BorderPreset::None {
+                                                BorderPreset::All
+                                            } else {
+                                                BorderPreset::None
+                                            };
+                                            style_dirty = true;
+                                        }
+                                        if widgets::mini_btn(ui, &t, "%", 22.0, st.num_fmt == NumberFmt::Percent).clicked() {
+                                            st.num_fmt = NumberFmt::Percent;
+                                            style_dirty = true;
+                                        }
+                                        if widgets::mini_btn(ui, &t, "000", 28.0, st.thousands).clicked() {
+                                            if st.num_fmt == NumberFmt::General {
+                                                st.num_fmt = NumberFmt::Number2;
+                                            }
+                                            st.thousands = !st.thousands;
+                                            style_dirty = true;
+                                        }
+                                    });
+                                });
+                            });
+
+                        // Vertical Context Menu
+                        Frame::new()
+                            .fill(t.bg_card)
+                            .stroke(Stroke::new(1.0, t.border))
+                            .corner_radius(6.0)
+                            .inner_margin(Margin::same(5))
+                            .show(ui, |ui| {
+                                ui.set_min_width(196.0);
+                                let items: &[(&str, &str, Option<Icon>)] = &[
+                                    ("Вырезать", "home.cut", Some(Icon::Cut)),
+                                    ("Копировать", "home.copy", Some(Icon::Copy)),
+                                    ("Специальная вставка", "home.paste", Some(Icon::Paste)),
+                                    ("---", "", None),
+                                    ("Вставить строку", "home.insert_row", Some(Icon::RowInsert)),
+                                    ("Удалить строку", "home.delete_row", Some(Icon::Trash)),
+                                    ("Очистить содержимое", "home.clear", Some(Icon::Clear)),
+                                    ("---", "", None),
+                                    ("Фильтр", "data.filter", Some(Icon::Filter)),
+                                    ("Сортировка (A–Z)", "data.sort_asc", Some(Icon::SortAsc)),
+                                    ("Примечание", "insert.comment", Some(Icon::Comment)),
+                                    ("Формат ячеек…", "home.format_cells", Some(Icon::Palette)),
+                                    ("Ссылка / X-Ray", "formulas.xray", Some(Icon::XRay)),
+                                ];
+                                for &(label, cmd, ic) in items {
+                                    if label == "---" {
+                                        ui.separator();
+                                    } else {
+                                        let (rr, rr_resp) = ui.allocate_exact_size(Vec2::new(196.0, 24.0), Sense::click());
+                                        if rr_resp.hovered() {
+                                            ui.painter().rect_filled(rr, 4.0, t.bg_hover);
+                                        }
+                                        if let Some(icon) = ic {
+                                            let ir = Rect::from_center_size(Pos2::new(rr.left() + 14.0, rr.center().y), Vec2::splat(14.0));
+                                            icons::draw_accented(ui.painter(), icon, ir, t.icon_primary, t.accent);
+                                        }
+                                        ui.painter().text(
+                                            Pos2::new(rr.left() + 30.0, rr.center().y),
+                                            Align2::LEFT_CENTER,
+                                            label,
+                                            FontId::proportional(11.5),
+                                            t.text_primary,
+                                        );
+                                        if rr_resp.clicked() {
+                                            pending_cmd = Some(cmd);
+                                            close_menu = true;
+                                        }
                                     }
                                 }
-                            }
-                        });
+                            });
+                    });
                 });
+            if style_dirty {
+                self.model.set_style(ar, ac, st);
+            }
             if let Some(cmd) = pending_cmd {
                 let _ = self.run_command(ctx, cmd, "");
             }
@@ -1663,7 +1875,7 @@ impl ClearGridApp {
                             style_dirty = true;
                         }
                         let border_active = st.border != BorderPreset::None;
-                        if widgets::mini_btn(ui, &t, "[]", 24.0, border_active)
+                        if widgets::mini_icon_btn(ui, &t, Icon::Borders, 24.0, border_active)
                             .on_hover_text("Cycle Borders")
                             .clicked()
                         {
@@ -1696,21 +1908,21 @@ impl ClearGridApp {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     ui.horizontal(|ui| {
-                        if widgets::mini_btn(ui, &t, "T", 22.0, st.valign == VAlign::Top)
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignTop, 22.0, st.valign == VAlign::Top)
                             .on_hover_text("Align Top")
                             .clicked()
                         {
                             st.valign = VAlign::Top;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "M", 22.0, st.valign == VAlign::Middle)
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignMid, 22.0, st.valign == VAlign::Middle)
                             .on_hover_text("Align Middle")
                             .clicked()
                         {
                             st.valign = VAlign::Middle;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "B", 22.0, st.valign == VAlign::Bottom)
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignBot, 22.0, st.valign == VAlign::Bottom)
                             .on_hover_text("Align Bottom")
                             .clicked()
                         {
@@ -1723,20 +1935,29 @@ impl ClearGridApp {
                         }
                     });
                     ui.horizontal(|ui| {
-                        if widgets::mini_btn(ui, &t, "L", 22.0, st.align == HAlign::Left).clicked() {
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignLeft, 22.0, st.align == HAlign::Left)
+                            .on_hover_text("Align Left")
+                            .clicked()
+                        {
                             st.align = HAlign::Left;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "C", 22.0, st.align == HAlign::Center).clicked() {
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignCenter, 22.0, st.align == HAlign::Center)
+                            .on_hover_text("Align Center")
+                            .clicked()
+                        {
                             st.align = HAlign::Center;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "R", 22.0, st.align == HAlign::Right).clicked() {
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignRight, 22.0, st.align == HAlign::Right)
+                            .on_hover_text("Align Right")
+                            .clicked()
+                        {
                             st.align = HAlign::Right;
                             style_dirty = true;
                         }
                         let merged_here = self.model.merged_ranges.contains(&self.selection.bounds());
-                        if widgets::mini_btn(ui, &t, "Merge", 44.0, merged_here)
+                        if widgets::toggle_button(ui, &t, Icon::Merge, "Merge", 60.0, merged_here)
                             .on_hover_text("Merge & Center selected range")
                             .clicked()
                         {

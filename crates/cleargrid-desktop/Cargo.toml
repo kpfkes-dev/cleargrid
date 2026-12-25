@@ -12,6 +12,7 @@ functions-core = { path = "../functions-core" }
 auditing-views = { path = "../auditing-views" }
 xlsx-io = { path = "../xlsx-io" }
 agent-bridge = { path = "../agent-bridge" }
+settings-engine = { path = "../settings-engine" }
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui = "0.31"
 png = "0.17"

@@ -6,6 +6,7 @@
 
 use agent_bridge::COMMAND_CATALOG;
 use egui::{Color32, Context, Stroke, Vec2, Window};
+use settings_engine::{AppSettings, CalcMode, RefStyle, ThemeMode as PrefTheme, WorkbookSettings};
 
 use crate::app_model::{
     BorderPreset, CellStyle, CondFormatRule, CondOp, CondPreset, DesktopModel, HAlign, NumberFmt,
@@ -517,8 +518,8 @@ pub fn show_command_palette(
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
-        .fixed_size(Vec2::new(450.0, 320.0))
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::new(0.0, 12.0))
+        .fixed_size(Vec2::new(470.0, 360.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::new(0.0, 14.0))
         .show(ctx, |ui| {
             let te = egui::TextEdit::singleline(&mut state.query)
                 .desired_width(ui.available_width())
@@ -527,7 +528,9 @@ pub fn show_command_palette(
             if state.query.is_empty() {
                 r.request_focus();
             }
+            ui.add_space(4.0);
             ui.separator();
+            ui.add_space(4.0);
             let q = state.query.trim().to_lowercase();
             let matches: Vec<_> = COMMAND_CATALOG
                 .iter()
@@ -540,24 +543,43 @@ pub fn show_command_palette(
                 .take(9)
                 .collect();
             egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
                 for spec in matches {
-                    let row_resp = ui.horizontal(|ui| {
-                        let btn = egui::Button::new(
-                            egui::RichText::new(format!("{}  —  {}", spec.label, spec.description))
-                                .size(11.5),
-                        )
-                        .min_size(Vec2::new(340.0, 24.0));
-                        let clicked = ui.add(btn).clicked();
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                egui::RichText::new(spec.shortcut)
-                                    .size(10.5)
-                                    .color(tokens.text_secondary),
-                            );
-                        });
-                        clicked
-                    });
-                    if row_resp.inner {
+                    let row_w = ui.available_width();
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(row_w, 28.0), egui::Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(rect, 4.0, tokens.bg_hover);
+                    }
+                    let label_galley = ui.painter().layout_no_wrap(
+                        spec.label.to_owned(),
+                        egui::FontId::proportional(12.0),
+                        tokens.text_primary,
+                    );
+                    let lx = rect.left() + 10.0;
+                    let cy = rect.center().y;
+                    let label_w = label_galley.size().x;
+                    ui.painter().galley(
+                        egui::Pos2::new(lx, cy - label_galley.size().y * 0.5),
+                        label_galley,
+                        tokens.text_primary,
+                    );
+                    ui.painter().text(
+                        egui::Pos2::new(lx + label_w + 10.0, cy),
+                        egui::Align2::LEFT_CENTER,
+                        spec.description,
+                        egui::FontId::proportional(11.0),
+                        tokens.text_secondary,
+                    );
+                    if !spec.shortcut.is_empty() {
+                        ui.painter().text(
+                            egui::Pos2::new(rect.right() - 10.0, cy),
+                            egui::Align2::RIGHT_CENTER,
+                            spec.shortcut,
+                            egui::FontId::proportional(10.5),
+                            tokens.text_secondary,
+                        );
+                    }
+                    if resp.clicked() {
                         picked = Some(spec.id);
                     }
                 }
@@ -567,4 +589,282 @@ pub fn show_command_palette(
         state.open = false;
     }
     picked
+}
+
+pub const SETTINGS_CATEGORIES: &[&str] = &[
+    "Общие",
+    "Формулы",
+    "Данные",
+    "Правописание",
+    "Сохранение",
+    "Язык",
+    "Специальные возможности",
+    "Дополнительно",
+    "Настройка ленты",
+    "Панель быстрого доступа",
+    "Надстройки",
+    "Безопасность",
+];
+
+#[derive(Debug, Clone)]
+pub struct SettingsDialogState {
+    pub open: bool,
+    pub category: usize,
+    pub app: AppSettings,
+    pub wb: WorkbookSettings,
+    pub allow_plugins: bool,
+    pub allow_vba: bool,
+    pub spell_check: bool,
+    pub a11y_hints: bool,
+}
+
+impl Default for SettingsDialogState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            category: 0,
+            app: AppSettings::default(),
+            wb: WorkbookSettings::default(),
+            allow_plugins: true,
+            allow_vba: false,
+            spell_check: true,
+            a11y_hints: true,
+        }
+    }
+}
+
+/// Two-pane Options modal backed by `settings-engine`. Returns `true` on OK.
+pub fn show_settings_dialog(
+    ctx: &Context,
+    tokens: &Tokens,
+    state: &mut SettingsDialogState,
+) -> bool {
+    if !state.open {
+        return false;
+    }
+    let mut accepted = false;
+    let mut open = state.open;
+    Window::new("Параметры")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(680.0, 440.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                // Left category rail
+                egui::Frame::new()
+                    .fill(tokens.bg_panel)
+                    .stroke(Stroke::new(1.0, tokens.border))
+                    .corner_radius(4.0)
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.set_min_width(196.0);
+                        ui.set_min_height(352.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            for (idx, cat) in SETTINGS_CATEGORIES.iter().enumerate() {
+                                let active = state.category == idx;
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    Vec2::new(192.0, 26.0),
+                                    egui::Sense::click(),
+                                );
+                                if active {
+                                    ui.painter().rect_filled(rect, 3.0, tokens.bg_active);
+                                    ui.painter().line_segment(
+                                        [
+                                            egui::Pos2::new(rect.left() + 2.0, rect.top() + 5.0),
+                                            egui::Pos2::new(rect.left() + 2.0, rect.bottom() - 5.0),
+                                        ],
+                                        Stroke::new(2.0, tokens.accent),
+                                    );
+                                } else if resp.hovered() {
+                                    ui.painter().rect_filled(rect, 3.0, tokens.bg_hover);
+                                }
+                                ui.painter().text(
+                                    egui::Pos2::new(rect.left() + 10.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    *cat,
+                                    egui::FontId::proportional(11.5),
+                                    if active { tokens.text_primary } else { tokens.text_secondary },
+                                );
+                                if resp.clicked() {
+                                    state.category = idx;
+                                }
+                            }
+                        });
+                    });
+
+                ui.add_space(10.0);
+
+                // Right scrollable settings pane
+                ui.vertical(|ui| {
+                    ui.set_min_width(430.0);
+                    ui.set_min_height(352.0);
+                    let heading = SETTINGS_CATEGORIES.get(state.category).copied().unwrap_or("Общие");
+                    ui.label(
+                        egui::RichText::new(heading)
+                            .size(15.0)
+                            .strong()
+                            .color(tokens.text_primary),
+                    );
+                    ui.separator();
+                    ui.add_space(4.0);
+
+                    egui::ScrollArea::vertical().max_height(312.0).show(ui, |ui| {
+                        match state.category {
+                            0 => {
+                                ui.label(egui::RichText::new("Тема оформления").strong());
+                                ui.horizontal(|ui| {
+                                    ui.selectable_value(&mut state.app.theme, PrefTheme::System, "Системная");
+                                    ui.selectable_value(&mut state.app.theme, PrefTheme::Light, "Светлая");
+                                    ui.selectable_value(&mut state.app.theme, PrefTheme::Dark, "Тёмная");
+                                });
+                                ui.add_space(8.0);
+                                ui.label(egui::RichText::new("Шрифт по умолчанию").strong());
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut state.app.default_font).desired_width(170.0));
+                                    ui.label("Размер:");
+                                    let mut sz = state.app.default_font_size as u32;
+                                    if ui.add(egui::DragValue::new(&mut sz).range(6..=72)).changed() {
+                                        state.app.default_font_size = settings_engine::clamp_font_size(sz);
+                                    }
+                                });
+                                ui.add_space(8.0);
+                                ui.label(egui::RichText::new("Листов в новой книге").strong());
+                                let mut sc = state.app.default_sheet_count as u32;
+                                if ui.add(egui::DragValue::new(&mut sc).range(1..=32)).changed() {
+                                    state.app.default_sheet_count = settings_engine::clamp_sheet_count(sc);
+                                }
+                            }
+                            1 => {
+                                ui.label(egui::RichText::new("Режим вычислений").strong());
+                                ui.horizontal(|ui| {
+                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::Automatic, "Автоматически");
+                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::AutomaticExceptTables, "Кроме таблиц");
+                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::Manual, "Вручную");
+                                });
+                                ui.add_space(8.0);
+                                ui.checkbox(&mut state.wb.iterative, "Включить итеративные вычисления");
+                                ui.horizontal(|ui| {
+                                    ui.label("Макс. итераций:");
+                                    ui.add(egui::DragValue::new(&mut state.wb.max_iter).range(1..=10000));
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Точность (delta):");
+                                    ui.add(egui::DragValue::new(&mut state.wb.max_change).speed(0.0001));
+                                });
+                                ui.add_space(8.0);
+                                ui.label(egui::RichText::new("Стиль ссылок").strong());
+                                ui.horizontal(|ui| {
+                                    ui.selectable_value(&mut state.wb.ref_style, RefStyle::A1, "A1");
+                                    ui.selectable_value(&mut state.wb.ref_style, RefStyle::R1C1, "R1C1");
+                                });
+                            }
+                            2 => {
+                                ui.checkbox(&mut state.wb.precision_as_displayed, "Точность как на экране");
+                                ui.label(
+                                    egui::RichText::new("Импорт CSV/TSV и Data Validation работают в offline-sandbox без внешних сетевых запросов.")
+                                        .size(11.5)
+                                        .color(tokens.text_secondary),
+                                );
+                            }
+                            3 => {
+                                ui.checkbox(&mut state.spell_check, "Проверять орфографию при вводе");
+                                ui.label(
+                                    egui::RichText::new("Словарь следует выбранному языку интерфейса.")
+                                        .size(11.5)
+                                        .color(tokens.text_secondary),
+                                );
+                            }
+                            4 => {
+                                ui.checkbox(&mut state.app.autosave_enabled, "Включить автосохранение");
+                                ui.horizontal(|ui| {
+                                    ui.label("Интервал (сек):");
+                                    let mut iv = state.app.autosave_interval_secs;
+                                    if ui.add(egui::DragValue::new(&mut iv).range(10..=3600)).changed() {
+                                        state.app.autosave_interval_secs = settings_engine::clamp_autosave_secs(iv);
+                                    }
+                                });
+                            }
+                            5 => {
+                                ui.label(egui::RichText::new("Язык интерфейса (i18n-locales)").strong());
+                                for (code, name) in [("ru", "Русский (ru)"), ("en", "English (en)"), ("uk", "Українська (uk)")] {
+                                    ui.selectable_value(&mut state.app.locale, code.to_owned(), name);
+                                }
+                            }
+                            6 => {
+                                ui.checkbox(&mut state.a11y_hints, "Показывать подсказки клавиш и фокуса (WCAG 2.x AA)");
+                                ui.label(
+                                    egui::RichText::new("Контрастность текста ≥ 4.5:1 и иконок ≥ 3.0:1 проверяется автотестами.")
+                                        .size(11.5)
+                                        .color(tokens.text_secondary),
+                                );
+                            }
+                            7 => {
+                                ui.label(
+                                    egui::RichText::new("Движок: native Rust, #![forbid(unsafe_code)], виртуализация 1,048,576 × 16,384.")
+                                        .size(11.5)
+                                        .color(tokens.text_secondary),
+                                );
+                                ui.label(
+                                    egui::RichText::new("Бюджеты: desktop RAM < 100 MB, core/CLI < 40 MB, бинарник < 25 MB.")
+                                        .size(11.5)
+                                        .color(tokens.text_secondary),
+                                );
+                            }
+                            8 | 9 => {
+                                ui.label(
+                                    egui::RichText::new("Все команды привязаны к единому каталогу agent-bridge::commands (UI / CLI / MCP).")
+                                        .size(11.5)
+                                        .color(tokens.text_secondary),
+                                );
+                                ui.label(
+                                    egui::RichText::new("Быстрый доступ: AutoSave, Save, Undo, Redo, Command Search (Ctrl+K).")
+                                        .size(11.5)
+                                        .color(tokens.text_secondary),
+                                );
+                            }
+                            10 => {
+                                ui.checkbox(&mut state.allow_plugins, "Разрешить локальные WASM-плагины (sandbox)");
+                                ui.label(
+                                    egui::RichText::new("Плагины проходят проверку заголовка WASM и блокировку WASI-доступа.")
+                                        .size(11.5)
+                                        .color(tokens.text_secondary),
+                                );
+                            }
+                            11 => {
+                                ui.label(egui::RichText::new("Безопасность макросов и надстроек").strong());
+                                ui.checkbox(&mut state.allow_vba, "Разрешить безопасное исполнение VBA-скриптов");
+                                ui.checkbox(&mut state.allow_plugins, "Разрешить доверенные UDF-надстройки");
+                                ui.label(
+                                    egui::RichText::new("По умолчанию VBA отключён; сетевые формулы работают в fail-closed offline-sandbox.")
+                                        .size(11.5)
+                                        .color(tokens.text_secondary),
+                                );
+                            }
+                            _ => {}
+                        }
+                    });
+                });
+            });
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Отмена").clicked() {
+                        state.open = false;
+                    }
+                    if ui.button("OK").clicked() {
+                        state.app.normalize();
+                        accepted = true;
+                        state.open = false;
+                    }
+                });
+            });
+        });
+    if !open {
+        state.open = false;
+    }
+    accepted
 }

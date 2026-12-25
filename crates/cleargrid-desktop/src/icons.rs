@@ -26,6 +26,13 @@ pub enum Icon {
     Sum,
     Search,
     Palette,
+    Borders,
+    AlignTop,
+    AlignMid,
+    AlignBot,
+    AlignLeft,
+    AlignCenter,
+    AlignRight,
     RowInsert,
     Trash,
     Margins,
@@ -61,11 +68,17 @@ pub enum Icon {
 
 /// Draw `icon` centered inside `rect` with stroke/fill color `color`.
 pub fn draw(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
+    draw_accented(painter, icon, rect, color, color);
+}
+
+/// Draw `icon` with a neutral primary color and an optional subtle two-tone accent color.
+pub fn draw_accented(painter: &Painter, icon: Icon, rect: Rect, color: Color32, accent: Color32) {
     let s = rect.width().min(rect.height()).max(8.0);
     let c = rect.center();
     let p = |dx: f32, dy: f32| Pos2::new(c.x + dx * s * 0.5, c.y + dy * s * 0.5);
     let stroke = Stroke::new((s * 0.08).clamp(1.0, 1.8), color);
     let thin = Stroke::new((s * 0.065).clamp(0.9, 1.4), color);
+    let acc_stroke = Stroke::new((s * 0.085).clamp(1.1, 1.9), accent);
 
     match icon {
         Icon::NewFile => {
@@ -134,36 +147,38 @@ pub fn draw(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
             let board = Rect::from_min_max(p(-0.56, -0.48), p(0.56, 0.74));
             painter.rect_stroke(board, 1.5, stroke, egui::StrokeKind::Inside);
             let clip = Rect::from_min_max(p(-0.26, -0.72), p(0.26, -0.34));
-            painter.rect_filled(clip, 1.0, color);
+            painter.rect_filled(clip, 1.0, accent);
+            let sheet = Rect::from_min_max(p(-0.28, -0.1), p(0.28, 0.44));
+            painter.rect_stroke(sheet, 0.5, thin, egui::StrokeKind::Inside);
         }
         Icon::Painter => {
             let brush = Rect::from_min_max(p(-0.48, -0.72), p(0.48, -0.18));
             painter.rect_stroke(brush, 1.0, stroke, egui::StrokeKind::Inside);
             painter.line_segment([p(0.0, -0.18), p(0.0, 0.16)], stroke);
             let handle = Rect::from_min_max(p(-0.14, 0.16), p(0.14, 0.72));
-            painter.rect_filled(handle, 1.0, color);
+            painter.rect_filled(handle, 1.0, accent);
         }
         Icon::Merge => {
             let r = Rect::from_min_max(p(-0.7, -0.46), p(0.7, 0.46));
             painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Inside);
-            painter.line_segment([p(-0.46, 0.0), p(-0.12, 0.0)], thin);
-            painter.line_segment([p(-0.24, -0.18), p(-0.12, 0.0)], thin);
-            painter.line_segment([p(-0.24, 0.18), p(-0.12, 0.0)], thin);
-            painter.line_segment([p(0.46, 0.0), p(0.12, 0.0)], thin);
-            painter.line_segment([p(0.24, -0.18), p(0.12, 0.0)], thin);
-            painter.line_segment([p(0.24, 0.18), p(0.12, 0.0)], thin);
+            painter.line_segment([p(-0.46, 0.0), p(-0.12, 0.0)], acc_stroke);
+            painter.line_segment([p(-0.24, -0.18), p(-0.12, 0.0)], acc_stroke);
+            painter.line_segment([p(-0.24, 0.18), p(-0.12, 0.0)], acc_stroke);
+            painter.line_segment([p(0.46, 0.0), p(0.12, 0.0)], acc_stroke);
+            painter.line_segment([p(0.24, -0.18), p(0.12, 0.0)], acc_stroke);
+            painter.line_segment([p(0.24, 0.18), p(0.12, 0.0)], acc_stroke);
         }
         Icon::CondFmt => {
             let r = Rect::from_min_max(p(-0.68, -0.62), p(0.68, 0.62));
             painter.rect_stroke(r, 1.0, thin, egui::StrokeKind::Inside);
-            painter.rect_filled(Rect::from_min_max(p(-0.56, -0.48), p(-0.08, -0.12)), 0.5, color);
-            painter.rect_filled(Rect::from_min_max(p(-0.56, 0.08), p(0.28, 0.44)), 0.5, color);
+            painter.rect_filled(Rect::from_min_max(p(-0.56, -0.48), p(-0.08, -0.12)), 0.5, accent);
+            painter.rect_filled(Rect::from_min_max(p(-0.56, 0.08), p(0.28, 0.44)), 0.5, Color32::from_rgb(0xC8, 0x8A, 0x1E));
             painter.line_segment([p(0.08, -0.3), p(0.56, -0.3)], thin);
         }
         Icon::StylePreset => {
             let r = Rect::from_min_max(p(-0.68, -0.58), p(0.68, 0.58));
             painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Inside);
-            painter.rect_filled(Rect::from_min_max(p(-0.68, -0.58), p(0.68, -0.18)), 0.0, color);
+            painter.rect_filled(Rect::from_min_max(p(-0.68, -0.58), p(0.68, -0.18)), 0.0, accent);
             painter.line_segment([p(-0.42, 0.18), p(0.42, 0.18)], thin);
         }
         Icon::Bold => {
@@ -191,13 +206,53 @@ pub fn draw(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
         }
         Icon::Search => {
             painter.circle_stroke(p(-0.12, -0.12), s * 0.27, stroke);
-            painter.line_segment([p(0.26, 0.26), p(0.68, 0.68)], stroke);
+            painter.line_segment([p(0.26, 0.26), p(0.68, 0.68)], acc_stroke);
         }
         Icon::Palette => {
-            painter.circle_stroke(c, s * 0.35, stroke);
-            painter.circle_filled(p(-0.26, -0.18), s * 0.07, color);
-            painter.circle_filled(p(0.16, -0.24), s * 0.07, color);
-            painter.circle_filled(p(0.28, 0.14), s * 0.07, color);
+            // Crisp spreadsheet cell/table with accented header bar and corner edit tab
+            let r = Rect::from_min_max(p(-0.68, -0.62), p(0.68, 0.62));
+            painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Inside);
+            painter.rect_filled(Rect::from_min_max(p(-0.68, -0.62), p(0.68, -0.26)), 0.5, accent);
+            painter.line_segment([p(-0.68, 0.16), p(0.68, 0.16)], thin);
+            painter.line_segment([p(-0.1, -0.26), p(-0.1, 0.62)], thin);
+            let corner = vec![p(0.28, 0.62), p(0.68, 0.62), p(0.68, 0.22)];
+            painter.add(egui::Shape::convex_polygon(corner, accent, Stroke::NONE));
+        }
+        Icon::Borders => {
+            let r = Rect::from_min_max(p(-0.68, -0.68), p(0.68, 0.68));
+            painter.rect_stroke(r, 0.5, stroke, egui::StrokeKind::Inside);
+            painter.line_segment([p(-0.68, 0.0), p(0.68, 0.0)], acc_stroke);
+            painter.line_segment([p(0.0, -0.68), p(0.0, 0.68)], acc_stroke);
+        }
+        Icon::AlignTop => {
+            painter.line_segment([p(-0.62, -0.52), p(0.62, -0.52)], stroke);
+            painter.line_segment([p(-0.42, -0.14), p(0.42, -0.14)], thin);
+            painter.line_segment([p(-0.56, 0.24), p(0.56, 0.24)], thin);
+        }
+        Icon::AlignMid => {
+            painter.line_segment([p(-0.62, -0.34), p(0.62, -0.34)], thin);
+            painter.line_segment([p(-0.42, 0.0), p(0.42, 0.0)], stroke);
+            painter.line_segment([p(-0.56, 0.34), p(0.56, 0.34)], thin);
+        }
+        Icon::AlignBot => {
+            painter.line_segment([p(-0.56, -0.24), p(0.56, -0.24)], thin);
+            painter.line_segment([p(-0.42, 0.14), p(0.42, 0.14)], thin);
+            painter.line_segment([p(-0.62, 0.52), p(0.62, 0.52)], stroke);
+        }
+        Icon::AlignLeft => {
+            painter.line_segment([p(-0.62, -0.44), p(0.62, -0.44)], stroke);
+            painter.line_segment([p(-0.62, 0.0), p(0.18, 0.0)], thin);
+            painter.line_segment([p(-0.62, 0.44), p(0.46, 0.44)], stroke);
+        }
+        Icon::AlignCenter => {
+            painter.line_segment([p(-0.62, -0.44), p(0.62, -0.44)], stroke);
+            painter.line_segment([p(-0.36, 0.0), p(0.36, 0.0)], thin);
+            painter.line_segment([p(-0.52, 0.44), p(0.52, 0.44)], stroke);
+        }
+        Icon::AlignRight => {
+            painter.line_segment([p(-0.62, -0.44), p(0.62, -0.44)], stroke);
+            painter.line_segment([p(-0.18, 0.0), p(0.62, 0.0)], thin);
+            painter.line_segment([p(-0.46, 0.44), p(0.62, 0.44)], stroke);
         }
         Icon::RowInsert => {
             let r = Rect::from_min_max(p(-0.68, -0.3), p(0.68, 0.3));
@@ -251,7 +306,7 @@ pub fn draw(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
         Icon::Table => {
             let r = Rect::from_min_max(p(-0.7, -0.58), p(0.7, 0.62));
             painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Inside);
-            painter.line_segment([p(-0.7, -0.18), p(0.7, -0.18)], stroke);
+            painter.rect_filled(Rect::from_min_max(p(-0.7, -0.58), p(0.7, -0.18)), 0.0, accent);
             painter.line_segment([p(-0.7, 0.22), p(0.7, 0.22)], thin);
             painter.line_segment([p(-0.12, -0.18), p(-0.12, 0.62)], thin);
             painter.line_segment([p(0.3, -0.18), p(0.3, 0.62)], thin);
@@ -259,9 +314,9 @@ pub fn draw(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
         Icon::Chart => {
             painter.line_segment([p(-0.68, -0.68), p(-0.68, 0.65)], thin);
             painter.line_segment([p(-0.68, 0.65), p(0.72, 0.65)], thin);
-            painter.rect_filled(Rect::from_min_max(p(-0.44, 0.1), p(-0.18, 0.62)), 0.5, color);
-            painter.rect_filled(Rect::from_min_max(p(-0.04, -0.32), p(0.22, 0.62)), 0.5, color);
-            painter.rect_filled(Rect::from_min_max(p(0.36, -0.58), p(0.62, 0.62)), 0.5, color);
+            painter.rect_filled(Rect::from_min_max(p(-0.44, 0.1), p(-0.18, 0.62)), 0.5, Color32::from_rgb(0x2F, 0x7A, 0xB8));
+            painter.rect_filled(Rect::from_min_max(p(-0.04, -0.32), p(0.22, 0.62)), 0.5, accent);
+            painter.rect_filled(Rect::from_min_max(p(0.36, -0.58), p(0.62, 0.62)), 0.5, Color32::from_rgb(0xC8, 0x8A, 0x1E));
         }
         Icon::Pivot => {
             let r = Rect::from_min_max(p(-0.68, -0.6), p(0.68, 0.6));

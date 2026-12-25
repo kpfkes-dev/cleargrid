@@ -615,6 +615,7 @@ dependencies = [
  "functions-core",
  "png 0.17.16",
  "rfd",
+ "settings-engine",
  "ui-grid",
  "xlsx-io",
 ]

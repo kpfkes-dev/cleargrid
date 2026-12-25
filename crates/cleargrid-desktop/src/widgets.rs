@@ -127,24 +127,14 @@ pub fn big_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, active:
         } else if resp.hovered() {
             tokens.bg_hover
         } else {
-            tokens.bg_ribbon
-        };
-        let border = if active {
-            Stroke::new(1.0, tokens.accent)
-        } else if resp.hovered() {
-            Stroke::new(1.0, tokens.border)
-        } else {
-            Stroke::NONE
+            egui::Color32::TRANSPARENT
         };
         ui.painter().rect_filled(rect, 4.0, bg);
-        if border != Stroke::NONE {
-            ui.painter().rect_stroke(rect, 4.0, border, egui::StrokeKind::Inside);
-        }
         let icon_rect = Rect::from_center_size(
             egui::Pos2::new(rect.center().x, rect.top() + 21.0),
             Vec2::splat(22.0),
         );
-        icons::draw(ui.painter(), icon, icon_rect, tokens.icon_primary);
+        icons::draw_accented(ui.painter(), icon, icon_rect, tokens.icon_primary, tokens.accent);
         ui.painter().text(
             egui::Pos2::new(rect.center().x, rect.bottom() - 12.0),
             Align2::CENTER_CENTER,
@@ -178,28 +168,18 @@ pub fn toggle_button(
         } else if resp.hovered() {
             tokens.bg_hover
         } else {
-            tokens.bg_ribbon
-        };
-        let border = if active {
-            Stroke::new(1.0, tokens.accent)
-        } else if resp.hovered() {
-            Stroke::new(1.0, tokens.border)
-        } else {
-            Stroke::NONE
+            egui::Color32::TRANSPARENT
         };
         ui.painter().rect_filled(rect, 3.0, bg);
-        if border != Stroke::NONE {
-            ui.painter().rect_stroke(rect, 3.0, border, egui::StrokeKind::Inside);
-        }
         if label.is_empty() {
             let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0));
-            icons::draw(ui.painter(), icon, icon_rect, tokens.icon_primary);
+            icons::draw_accented(ui.painter(), icon, icon_rect, tokens.icon_primary, tokens.accent);
         } else {
             let icon_rect = Rect::from_center_size(
                 egui::Pos2::new(rect.left() + 13.0, rect.center().y),
                 Vec2::splat(14.0),
             );
-            icons::draw(ui.painter(), icon, icon_rect, tokens.icon_primary);
+            icons::draw_accented(ui.painter(), icon, icon_rect, tokens.icon_primary, tokens.accent);
             ui.painter().text(
                 egui::Pos2::new(rect.left() + 25.0, rect.center().y),
                 Align2::LEFT_CENTER,
@@ -296,6 +276,7 @@ pub fn ribbon_group<R>(
 }
 
 /// Compact square text/symbol button for dense ribbon rows (`B`, `I`, `U`, `$`, `%`, `,`, etc.).
+/// Flat and borderless at rest; soft highlight only on hover/active.
 pub fn mini_btn(ui: &mut Ui, tokens: &Tokens, text: &str, width: f32, active: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -304,26 +285,35 @@ pub fn mini_btn(ui: &mut Ui, tokens: &Tokens, text: &str, width: f32, active: bo
         } else if resp.hovered() {
             tokens.bg_hover
         } else {
-            tokens.bg_ribbon
-        };
-        let border = if active {
-            Stroke::new(1.0, tokens.accent)
-        } else if resp.hovered() {
-            Stroke::new(1.0, tokens.border)
-        } else {
-            Stroke::NONE
+            egui::Color32::TRANSPARENT
         };
         ui.painter().rect_filled(rect, 3.0, bg);
-        if border != Stroke::NONE {
-            ui.painter().rect_stroke(rect, 3.0, border, egui::StrokeKind::Inside);
-        }
         ui.painter().text(
             rect.center(),
             Align2::CENTER_CENTER,
             text,
             FontId::proportional(11.5),
-            tokens.text_primary,
+            if active { tokens.accent } else { tokens.text_primary },
         );
+    }
+    resp
+}
+
+/// Compact flat icon-only button for dense ribbon rows (borders, alignment bars).
+pub fn mini_icon_btn(ui: &mut Ui, tokens: &Tokens, icon: Icon, width: f32, active: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let bg = if active {
+            tokens.bg_active
+        } else if resp.hovered() {
+            tokens.bg_hover
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, 3.0, bg);
+        let ir = Rect::from_center_size(rect.center(), Vec2::splat(14.0));
+        let col = if active { tokens.accent } else { tokens.icon_primary };
+        icons::draw_accented(ui.painter(), icon, ir, col, tokens.accent);
     }
     resp
 }

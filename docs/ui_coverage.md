@@ -5,7 +5,7 @@ Complete structural checklist of screens, ribbon tabs, dialogs, panels, and grid
 Legend: `[x]` implemented & visually verified | `[ ]` planned next
 
 ## 1. Top-Level Screens & Shell
-- [x] Start Screen (`Создать` / `Открыть` / `Демо-лист` / `Недавние файлы`)
+- [x] Start Screen (`Главная` / `Создать` / `Открыть` / `Параметры`, шаблоны `Пустая книга / Бюджет / Трекер задач / Календарь`, `Недавние / Избранное`, поиск, `Pin`)
 - [x] Main Window Shell (Menu bar, Ribbon tabs, Ribbon strip, Formula bar, Grid, Sheet tabs, Status bar)
 - [x] Light and Dark themes (`theme::Tokens`) with WCAG 2.x AA contrast tests (`>= 4.5:1` text, `>= 3.0:1` icons) and white worksheet canvas in Dark mode
 - [x] Vector icon set (`icons.rs`) drawn in code with theme colors (zero external assets)
@@ -36,7 +36,7 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 - [x] Find & Replace dialog (`Ctrl+F` / `Ctrl+H`): Query, Replacement, Match Case, Find Next, Replace, Replace All, live match count
 - [x] Conditional Formatting rule editor dialog
 - [x] Data Validation rule editor dialog
-- [x] Command Search palette (`Ctrl+K`)
+- [x] Two-pane `Параметры` Options modal backed by `settings-engine` (12 categories, theme, default font/size, calc mode, iterative, autosave, locale, plugin/VBA security)
 - [ ] Chart builder / properties dialog
 - [ ] Print Preview / Page Setup dialog
 - [ ] PivotTable field list pane
@@ -51,7 +51,8 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 - [x] Single-cell selection & keyboard arrow navigation
 - [x] Formula bar editing (`Enter` commits & moves down, `Esc` cancels) with `X` / `OK` / `fx` buttons
 - [x] Per-cell visual styling rendering (`CellStyle`: bold, italic, underline, bg fill, fg color, borders, alignment, number format)
-- [x] Right-click context menu on cells (Cut, Copy, Paste, Format Cells, Find, Insert Row, Delete Row, Clear, X-Ray Trace)
+- [x] Command Search palette (`Ctrl+K`) — flat borderless rows, native OS font (`Segoe UI`)
+- [x] Right-click cell mini-toolbar (`font`, `size`, `B/I`, `fill`, `text color`, `align`, `borders`, `%`, `000`) + full vertical context menu
 - [x] Column width & row height mouse drag resizing on headers
 - [x] Fill handle (bottom-right square of active cell) drag-fill for numbers/text-numbers
 - [x] Sheet tabs bar with `+` button to add sheets
