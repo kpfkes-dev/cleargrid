@@ -868,3 +868,376 @@ pub fn show_settings_dialog(
     }
     accepted
 }
+
+#[derive(Debug, Clone)]
+pub struct InsertFnDialogState {
+    pub open: bool,
+    pub query: String,
+    pub category: usize,
+    pub selected: String,
+}
+
+impl Default for InsertFnDialogState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            query: String::new(),
+            category: 0,
+            selected: "SUM".to_owned(),
+        }
+    }
+}
+
+/// Live searchable catalog of all 505 built-in `functions-core` functions.
+pub fn show_insert_fn_dialog(
+    ctx: &Context,
+    tokens: &Tokens,
+    state: &mut InsertFnDialogState,
+) -> Option<String> {
+    if !state.open {
+        return None;
+    }
+    let mut chosen = None;
+    let mut open = state.open;
+    let total = crate::fn_catalog::FUNCTION_CATALOG.len();
+    Window::new(format!("Insert Function ({total} functions)"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(540.0, 420.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut state.query)
+                    .desired_width(ui.available_width())
+                    .hint_text("Search function name (e.g. XLOOKUP, PMT, LINEST, GROUPBY)..."),
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                for (i, cat) in crate::fn_catalog::CATEGORIES.iter().enumerate() {
+                    let active = state.category == i;
+                    let btn = egui::Button::new(
+                        egui::RichText::new(*cat)
+                            .size(11.0)
+                            .color(if active { tokens.accent } else { tokens.text_secondary }),
+                    )
+                    .fill(if active { tokens.bg_active } else { Color32::TRANSPARENT })
+                    .stroke(Stroke::NONE)
+                    .corner_radius(3.0);
+                    if ui.add(btn).clicked() {
+                        state.category = i;
+                    }
+                }
+            });
+            ui.separator();
+
+            let q = state.query.trim().to_ascii_uppercase();
+            let active_cat = crate::fn_catalog::CATEGORIES.get(state.category).copied().unwrap_or("All");
+            let matches: Vec<_> = crate::fn_catalog::FUNCTION_CATALOG
+                .iter()
+                .filter(|e| {
+                    (active_cat == "All" || e.category == active_cat)
+                        && (q.is_empty() || e.name.contains(&q))
+                })
+                .collect();
+
+            ui.label(
+                egui::RichText::new(format!("Matches: {}", matches.len()))
+                    .size(10.5)
+                    .color(tokens.text_secondary),
+            );
+            egui::ScrollArea::vertical().max_height(225.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for entry in matches.iter().take(120) {
+                    let active = state.selected == entry.name;
+                    let rw = ui.available_width();
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(rw, 24.0), egui::Sense::click());
+                    if active {
+                        ui.painter().rect_filled(rect, 3.0, tokens.bg_active);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(rect, 3.0, tokens.bg_hover);
+                    }
+                    ui.painter().text(
+                        egui::Pos2::new(rect.left() + 8.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        entry.name,
+                        egui::FontId::monospace(11.5),
+                        if active { tokens.accent } else { tokens.text_primary },
+                    );
+                    ui.painter().text(
+                        egui::Pos2::new(rect.right() - 10.0, rect.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        entry.category,
+                        egui::FontId::proportional(10.5),
+                        tokens.text_secondary,
+                    );
+                    if resp.double_clicked() {
+                        chosen = Some(entry.name.to_owned());
+                    } else if resp.clicked() {
+                        state.selected = entry.name.to_owned();
+                    }
+                }
+            });
+
+            ui.separator();
+            let hint = crate::fn_catalog::syntax_hint(&state.selected);
+            ui.label(egui::RichText::new(hint).monospace().size(11.5).color(tokens.text_primary));
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Cancel").clicked() {
+                        state.open = false;
+                    }
+                    if ui.button("Insert").clicked() {
+                        chosen = Some(state.selected.clone());
+                    }
+                });
+            });
+        });
+    if chosen.is_some() || !open {
+        state.open = false;
+    }
+    chosen
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NameManagerState {
+    pub open: bool,
+    pub new_name: String,
+    pub new_ref: String,
+}
+
+pub fn show_name_manager_dialog(
+    ctx: &Context,
+    tokens: &Tokens,
+    state: &mut NameManagerState,
+    model: &mut DesktopModel,
+) {
+    if !state.open {
+        return;
+    }
+    let mut open = state.open;
+    Window::new("Name Manager")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(460.0, 310.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut state.new_name).desired_width(140.0).hint_text("Name (e.g. TaxRate)"));
+                ui.add(egui::TextEdit::singleline(&mut state.new_ref).desired_width(180.0).hint_text("Sheet1!$A$1:$A$10"));
+                if ui.button("Add").clicked() && !state.new_name.trim().is_empty() && !state.new_ref.trim().is_empty() {
+                    let k = state.new_name.trim().to_owned();
+                    let v = state.new_ref.trim().to_owned();
+                    model.named_ranges.insert(k.clone(), v);
+                    model.status_msg = format!("Defined name: {k}");
+                    state.new_name.clear();
+                    state.new_ref.clear();
+                }
+            });
+            ui.separator();
+            let mut del_key = None;
+            egui::ScrollArea::vertical().max_height(185.0).show(ui, |ui| {
+                if model.named_ranges.is_empty() {
+                    ui.label(egui::RichText::new("No defined names yet.").color(tokens.text_secondary));
+                } else {
+                    for (k, v) in &model.named_ranges {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(k).strong().size(11.5));
+                            ui.label(egui::RichText::new("→").color(tokens.text_secondary));
+                            ui.label(egui::RichText::new(v).monospace().size(11.5).color(tokens.text_secondary));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Delete").clicked() {
+                                    del_key = Some(k.clone());
+                                }
+                            });
+                        });
+                    }
+                }
+            });
+            if let Some(k) = del_key {
+                model.named_ranges.remove(&k);
+                model.status_msg = format!("Deleted name: {k}");
+            }
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Close").clicked() {
+                    state.open = false;
+                }
+            });
+        });
+    if !open {
+        state.open = false;
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GoalSeekDialogState {
+    pub open: bool,
+    pub target_cell: String,
+    pub goal_value: String,
+    pub changing_cell: String,
+    pub result_msg: String,
+}
+
+impl Default for GoalSeekDialogState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            target_cell: "B4".to_owned(),
+            goal_value: "100".to_owned(),
+            changing_cell: "B2".to_owned(),
+            result_msg: String::new(),
+        }
+    }
+}
+
+pub fn show_goal_seek_dialog(
+    ctx: &Context,
+    tokens: &Tokens,
+    state: &mut GoalSeekDialogState,
+    model: &mut DesktopModel,
+) {
+    if !state.open {
+        return;
+    }
+    let mut open = state.open;
+    Window::new("Goal Seek / Solver")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(360.0, 225.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            egui::Grid::new("goal_seek_grid")
+                .num_columns(2)
+                .spacing(Vec2::new(12.0, 6.0))
+                .show(ui, |ui| {
+                    ui.label("Set cell:");
+                    ui.add(egui::TextEdit::singleline(&mut state.target_cell).desired_width(140.0));
+                    ui.end_row();
+                    ui.label("To value:");
+                    ui.add(egui::TextEdit::singleline(&mut state.goal_value).desired_width(140.0));
+                    ui.end_row();
+                    ui.label("By changing:");
+                    ui.add(egui::TextEdit::singleline(&mut state.changing_cell).desired_width(140.0));
+                    ui.end_row();
+                });
+            if !state.result_msg.is_empty() {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(&state.result_msg).size(11.5).color(tokens.accent));
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Solve").clicked() {
+                    let t_rc = crate::app_model::parse_a1_ref(&state.target_cell);
+                    let c_rc = crate::app_model::parse_a1_ref(&state.changing_cell);
+                    let g = state.goal_value.trim().parse::<f64>();
+                    match (t_rc, c_rc, g) {
+                        (Some(trc), Some(crc), Ok(goal)) => {
+                            match model.run_goal_seek(trc, goal, crc) {
+                                Ok(v) => state.result_msg = format!("Converged: {} = {v:.4}", state.changing_cell),
+                                Err(e) => state.result_msg = e,
+                            }
+                        }
+                        _ => state.result_msg = "Invalid cell reference or target number".to_owned(),
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Close").clicked() {
+                        state.open = false;
+                    }
+                });
+            });
+        });
+    if !open {
+        state.open = false;
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct TextToColsDialogState {
+    pub open: bool,
+    pub delim_idx: usize,
+    pub custom: String,
+}
+
+impl Default for TextToColsDialogState {
+    fn default() -> Self {
+        Self {
+            open: false,
+            delim_idx: 0,
+            custom: "|".to_owned(),
+        }
+    }
+}
+
+pub fn show_text_to_cols_dialog(
+    ctx: &Context,
+    tokens: &Tokens,
+    state: &mut TextToColsDialogState,
+    model: &mut DesktopModel,
+    bounds: (u32, u32, u32, u32),
+) {
+    if !state.open {
+        return;
+    }
+    let mut open = state.open;
+    let labels = ["Comma (,)", "Semicolon (;)", "Tab (\\t)", "Space", "Custom"];
+    let active_delim = match state.delim_idx {
+        0 => ',',
+        1 => ';',
+        2 => '\t',
+        3 => ' ',
+        _ => state.custom.chars().next().unwrap_or(','),
+    };
+    Window::new("Text to Columns")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .fixed_size(Vec2::new(410.0, 235.0))
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.label(egui::RichText::new("Delimiter:").strong());
+            ui.horizontal_wrapped(|ui| {
+                for (i, lbl) in labels.iter().enumerate() {
+                    ui.selectable_value(&mut state.delim_idx, i, *lbl);
+                }
+            });
+            if state.delim_idx == 4 {
+                ui.horizontal(|ui| {
+                    ui.label("Character:");
+                    ui.add(egui::TextEdit::singleline(&mut state.custom).desired_width(48.0));
+                });
+            }
+            ui.separator();
+            ui.label(egui::RichText::new("Preview:").size(11.0).color(tokens.text_secondary));
+            for r in bounds.0..=bounds.2.min(bounds.0 + 2) {
+                let raw = model.raw_of(r, bounds.1);
+                let cols: Vec<&str> = raw.split(active_delim).map(str::trim).collect();
+                ui.label(
+                    egui::RichText::new(format!("R{r}: {}", cols.join("  |  ")))
+                        .monospace()
+                        .size(11.0)
+                        .color(tokens.text_primary),
+                );
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Apply Split").clicked() {
+                    model.text_to_columns(bounds.0, bounds.1, bounds.2, active_delim);
+                    state.open = false;
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Cancel").clicked() {
+                        state.open = false;
+                    }
+                });
+            });
+        });
+    if !open {
+        state.open = false;
+    }
+}

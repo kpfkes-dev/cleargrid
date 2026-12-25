@@ -26,8 +26,8 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 - [x] `Home` (Clipboard + Format Painter, Font, Alignment + VAlign + Merge & Center, Number + `,` thousands, Styles, Cells, Editing)
 - [x] `Insert` (Table, Pivot, Chart split, Function, Comment)
 - [x] `Page Layout` (Orientation, Size, Margins, Print Gridlines, Print Headers)
-- [x] `Formulas` (Recalc, X-Ray, Heatmap, Show fx)
-- [x] `Data` (Sort A-Z, Sort Z-A, Filter, Validate, Dedupe)
+- [x] `Formulas` (Insert Function 505 fn, AutoSum, Name Manager, Trace Precedents/Dependents/Clear, X-Ray, Heatmap, Recalc, Show fx)
+- [x] `Data` (From CSV, Sort A-Z, Sort Z-A, Filter, Text to Columns, Dedupe, Data Validation, Goal Seek/Solver, Group, Subtotal)
 - [x] `Review` (PR Diff, Accept, Reject, Risk, Protect)
 - [x] `View` (Theme, Zoom +, Zoom -, 100%, Gridlines, Headers, Freeze)
 
@@ -37,6 +37,10 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 - [x] Conditional Formatting rule editor dialog
 - [x] Data Validation rule editor dialog
 - [x] Two-pane `Параметры` Options modal backed by `settings-engine` (12 categories, theme, default font/size, calc mode, iterative, autosave, locale, plugin/VBA security)
+- [x] Insert Function dialog (`Shift+F3` / `fx`): searchable catalog of all 505 `functions-core` functions, category tabs, syntax hint
+- [x] Name Manager dialog: add/delete defined names
+- [x] Goal Seek / Solver dialog (backed by `analytics-solver::goal_seek`)
+- [x] Text to Columns dialog (delimiter selector + live 3-row preview)
 - [ ] Chart builder / properties dialog
 - [ ] Print Preview / Page Setup dialog
 - [ ] PivotTable field list pane

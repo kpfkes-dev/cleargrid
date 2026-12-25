@@ -4,6 +4,7 @@ mod app;
 mod app_model;
 mod control;
 mod dialogs;
+mod fn_catalog;
 mod icons;
 mod snapshot;
 mod theme;

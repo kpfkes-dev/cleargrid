@@ -607,12 +607,14 @@ name = "cleargrid-desktop"
 version = "0.1.0"
 dependencies = [
  "agent-bridge",
+ "analytics-solver",
  "auditing-views",
  "calc-graph",
  "eframe",
  "egui",
  "engine-core",
  "functions-core",
+ "legacy-formats",
  "png 0.17.16",
  "rfd",
  "settings-engine",

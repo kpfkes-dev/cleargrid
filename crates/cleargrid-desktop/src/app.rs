@@ -25,8 +25,10 @@ use crate::app_model::{
 use crate::control::{ControlRequest, ControlServer};
 use crate::dialogs::{
     show_command_palette, show_cond_fmt_dialog, show_find_dialog, show_format_dialog,
-    show_settings_dialog, show_validation_dialog, CommandPaletteState, CondFmtDialogState,
-    FindDialogState, FormatDialogState, SettingsDialogState, ValidationDialogState,
+    show_goal_seek_dialog, show_insert_fn_dialog, show_name_manager_dialog, show_settings_dialog,
+    show_text_to_cols_dialog, show_validation_dialog, CommandPaletteState, CondFmtDialogState,
+    FindDialogState, FormatDialogState, GoalSeekDialogState, InsertFnDialogState, NameManagerState,
+    SettingsDialogState, TextToColsDialogState, ValidationDialogState,
 };
 use crate::icons::{self, Icon};
 use crate::snapshot::save_color_image_png;
@@ -114,6 +116,10 @@ pub struct ClearGridApp {
     validation_dialog: ValidationDialogState,
     palette: CommandPaletteState,
     settings_dialog: SettingsDialogState,
+    insert_fn_dialog: InsertFnDialogState,
+    name_mgr_dialog: NameManagerState,
+    goal_seek_dialog: GoalSeekDialogState,
+    text_cols_dialog: TextToColsDialogState,
     start_tab: usize,
     start_search: String,
     context_menu_pos: Option<Pos2>,
@@ -206,6 +212,10 @@ impl ClearGridApp {
             validation_dialog: ValidationDialogState::default(),
             palette: CommandPaletteState::default(),
             settings_dialog: SettingsDialogState::default(),
+            insert_fn_dialog: InsertFnDialogState::default(),
+            name_mgr_dialog: NameManagerState::default(),
+            goal_seek_dialog: GoalSeekDialogState::default(),
+            text_cols_dialog: TextToColsDialogState::default(),
             start_tab: 0,
             start_search: String::new(),
             context_menu_pos: None,
@@ -262,6 +272,10 @@ impl ClearGridApp {
                     app.settings_dialog.a11y_hints = app.model.a11y_hints;
                     app.settings_dialog.open = true;
                 }
+                "fn" => app.insert_fn_dialog.open = true,
+                "names" => app.name_mgr_dialog.open = true,
+                "goalseek" => app.goal_seek_dialog.open = true,
+                "textcols" => app.text_cols_dialog.open = true,
                 _ => {}
             }
         }
@@ -415,6 +429,10 @@ impl ClearGridApp {
             self.validation_dialog.open = false;
             self.palette.open = false;
             self.settings_dialog.open = false;
+            self.insert_fn_dialog.open = false;
+            self.name_mgr_dialog.open = false;
+            self.goal_seek_dialog.open = false;
+            self.text_cols_dialog.open = false;
             self.format_painter_style = None;
             self.context_menu_pos = None;
             self.renaming_sheet = None;
@@ -1215,13 +1233,17 @@ impl ClearGridApp {
                             ("Sheet Options", &active_items[4..]),
                         ],
                         4 => vec![
-                            ("Calculation", &active_items[0..1]),
-                            ("Auditing", &active_items[2..4]),
-                            ("Display", &active_items[4..]),
+                            ("Function Library", &active_items[0..2]),
+                            ("Defined Names", &active_items[3..4]),
+                            ("Formula Auditing", &active_items[5..11]),
+                            ("Calculation", &active_items[12..]),
                         ],
                         5 => vec![
-                            ("Sort & Filter", &active_items[0..4]),
-                            ("Data Tools", &active_items[4..]),
+                            ("Get Data", &active_items[0..1]),
+                            ("Sort & Filter", &active_items[2..5]),
+                            ("Data Tools", &active_items[6..9]),
+                            ("Forecast", &active_items[10..11]),
+                            ("Outline", &active_items[12..]),
                         ],
                         6 => vec![
                             ("Agent Sandbox", &active_items[0..3]),
@@ -1382,7 +1404,7 @@ impl ClearGridApp {
                         ui.painter().rect_filled(fx_rect, 3.0, t.bg_hover);
                     }
                     icons::draw(ui.painter(), Icon::Function, fx_rect.shrink(2.0), t.accent);
-                    let fx_clicked = fx_resp.on_hover_text("Insert formula (=)").clicked();
+                    let fx_clicked = fx_resp.on_hover_text("Insert Function (Shift+F3)").clicked();
 
                     let te = egui::TextEdit::singleline(&mut self.formula_text)
                         .desired_width(ui.available_width())
@@ -1390,11 +1412,7 @@ impl ClearGridApp {
                         .margin(Margin::symmetric(6, 3));
                     let resp = ui.add(te);
                     if fx_clicked {
-                        if !self.formula_text.starts_with('=') {
-                            self.formula_text = format!("={}", self.formula_text);
-                        }
-                        self.formula_editing = true;
-                        resp.request_focus();
+                        self.insert_fn_dialog.open = true;
                     }
                     if resp.gained_focus() {
                         self.formula_editing = true;
@@ -1627,6 +1645,14 @@ impl ClearGridApp {
         if show_settings_dialog(ctx, &t, &mut self.settings_dialog) {
             self.apply_settings_from_dialog(ctx);
         }
+        if let Some(fn_name) = show_insert_fn_dialog(ctx, &t, &mut self.insert_fn_dialog) {
+            self.formula_text = format!("={fn_name}()");
+            self.formula_editing = true;
+            self.model.status_msg = format!("Inserted {fn_name}()");
+        }
+        show_name_manager_dialog(ctx, &t, &mut self.name_mgr_dialog, &mut self.model);
+        show_goal_seek_dialog(ctx, &t, &mut self.goal_seek_dialog, &mut self.model);
+        show_text_to_cols_dialog(ctx, &t, &mut self.text_cols_dialog, &mut self.model, sel_bounds);
 
         // Right-click Compact Mini-Toolbar + Vertical Context Menu
         if let Some(pos) = self.context_menu_pos {
@@ -2250,6 +2276,11 @@ impl ClearGridApp {
                     let dot = Pos2::new(cell_rect.right() - 4.0, cell_rect.top() + 4.0);
                     painter.circle_filled(dot, 2.5, t.danger);
                 }
+                if self.model.trace_precedents.contains(&(row, col)) {
+                    painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0, Color32::from_rgb(0x2F, 0x7A, 0xB8)), egui::StrokeKind::Inside);
+                } else if self.model.trace_dependents.contains(&(row, col)) {
+                    painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0, Color32::from_rgb(0xC8, 0x8A, 0x1E)), egui::StrokeKind::Inside);
+                }
             }
         }
 
@@ -2577,6 +2608,68 @@ impl CommandHandler for ClearGridApp {
             "data.validation" => {
                 self.validation_dialog.open = true;
                 DispatchResult::Ok("Data Validation".to_owned())
+            }
+            "data.from_csv" => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("CSV / TSV", &["csv", "tsv", "txt"])
+                    .pick_file()
+                {
+                    match self.model.import_csv_file(&path) {
+                        Ok(_) => {
+                            self.screen = Screen::Grid;
+                            self.sync_formula_bar();
+                        }
+                        Err(e) => self.model.status_msg = e,
+                    }
+                }
+                DispatchResult::Ok(self.model.status_msg.clone())
+            }
+            "data.text_to_cols" => {
+                self.text_cols_dialog.open = true;
+                DispatchResult::Ok("Text to Columns".to_owned())
+            }
+            "data.goal_seek" => {
+                self.goal_seek_dialog.target_cell = format!(
+                    "{}{}",
+                    col_index_to_label(self.selection.active_col).unwrap_or_default(),
+                    self.selection.active_row
+                );
+                self.goal_seek_dialog.result_msg.clear();
+                self.goal_seek_dialog.open = true;
+                DispatchResult::Ok("Goal Seek".to_owned())
+            }
+            "data.group" => {
+                let (r0, _, r1, _) = self.selection.bounds();
+                self.model.toggle_group_rows(r0, r1);
+                DispatchResult::Ok(self.model.status_msg.clone())
+            }
+            "data.subtotal" => {
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                self.model.insert_subtotal(r0, c0, r1, c1);
+                self.sync_formula_bar();
+                DispatchResult::Ok(self.model.status_msg.clone())
+            }
+            "formulas.insert_fn" | "insert.function" => {
+                self.insert_fn_dialog.open = true;
+                DispatchResult::Ok("Insert Function".to_owned())
+            }
+            "formulas.name_manager" => {
+                self.name_mgr_dialog.open = true;
+                DispatchResult::Ok("Name Manager".to_owned())
+            }
+            "formulas.trace_precedents" => {
+                self.model
+                    .compute_trace_precedents(self.selection.active_row, self.selection.active_col);
+                DispatchResult::Ok(self.model.status_msg.clone())
+            }
+            "formulas.trace_dependents" => {
+                self.model
+                    .compute_trace_dependents(self.selection.active_row, self.selection.active_col);
+                DispatchResult::Ok(self.model.status_msg.clone())
+            }
+            "formulas.trace_clear" => {
+                self.model.clear_traces();
+                DispatchResult::Ok(self.model.status_msg.clone())
             }
             "view.mode_normal" => {
                 self.view_mode = 0;

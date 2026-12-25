@@ -214,6 +214,11 @@ pub struct DesktopModel {
     pub cond_rules: Vec<CondFormatRule>,
     pub validations: BTreeMap<(u32, u32), ValidationRuleDef>,
     pub merged_ranges: Vec<(u32, u32, u32, u32)>,
+    pub named_ranges: BTreeMap<String, String>,
+    pub trace_origin: Option<(u32, u32)>,
+    pub trace_precedents: Vec<(u32, u32)>,
+    pub trace_dependents: Vec<(u32, u32)>,
+    pub grouped_rows: Vec<(u32, u32)>,
     pub clipboard: String,
     pub status_msg: String,
     pub panel_kind: PanelKind,
@@ -259,6 +264,11 @@ impl DesktopModel {
             cond_rules: Vec::new(),
             validations: BTreeMap::new(),
             merged_ranges: Vec::new(),
+            named_ranges: BTreeMap::new(),
+            trace_origin: None,
+            trace_precedents: Vec::new(),
+            trace_dependents: Vec::new(),
+            grouped_rows: Vec::new(),
             clipboard: String::new(),
             status_msg: "Ready".to_owned(),
             panel_kind: PanelKind::None,
@@ -290,6 +300,7 @@ impl DesktopModel {
         for &(r, c, raw) in seed {
             model.apply_raw_no_history(r, c, raw);
         }
+        model.named_ranges.insert("DemoSum".to_owned(), "Sheet1!$B$4".to_owned());
         model.recalculate_and_audit();
         model
     }
@@ -1076,6 +1087,217 @@ impl DesktopModel {
         );
         Ok(())
     }
+
+    pub fn import_csv_file(&mut self, path: &Path) -> Result<usize, String> {
+        let text = fs::read_to_string(path).map_err(|e| format!("Read CSV failed: {e}"))?;
+        let delim = legacy_formats::csv::detect_delimiter(&text);
+        let rows = legacy_formats::csv::parse_csv(&text, delim);
+        let count = rows.len();
+        self.raw_cells.clear();
+        for (ri, row) in rows.into_iter().enumerate() {
+            for (ci, cell) in row.into_iter().enumerate() {
+                let r = (ri + 1) as u32;
+                let c = (ci + 1) as u32;
+                if r <= 1_048_576 && c <= 16_384 && !cell.is_empty() {
+                    self.apply_raw_no_history(r, c, &cell);
+                }
+            }
+        }
+        self.recalculate_and_audit();
+        self.record_recent(path);
+        self.active_file = Some(path.to_path_buf());
+        self.status_msg = format!("Imported {count} CSV rows (delim '{delim}')");
+        Ok(count)
+    }
+
+    pub fn text_to_columns(&mut self, r0: u32, col: u32, r1: u32, delim: char) -> usize {
+        let mut split_rows = 0usize;
+        for r in r0..=r1 {
+            let raw = self.raw_of(r, col).to_owned();
+            if raw.is_empty() || raw.starts_with('=') {
+                continue;
+            }
+            let parts: Vec<&str> = raw.split(delim).map(str::trim).collect();
+            if parts.len() > 1 {
+                for (i, part) in parts.into_iter().enumerate() {
+                    self.set_cell_raw(r, col + i as u32, part);
+                }
+                split_rows += 1;
+            }
+        }
+        self.status_msg = format!("Text to Columns: split {split_rows} row(s)");
+        split_rows
+    }
+
+    pub fn insert_subtotal(&mut self, r0: u32, c0: u32, r1: u32, c1: u32) {
+        let target_r = r1 + 1;
+        self.insert_row(target_r);
+        self.set_cell_raw(target_r, c0, "Subtotal");
+        for c in c0..=c1 {
+            let has_num = (r0..=r1).any(|r| self.display_of(r, c).trim().parse::<f64>().is_ok());
+            if has_num || (c == c1 && c != c0) {
+                let col_l = col_index_to_label(c).unwrap_or_else(|_| "A".to_owned());
+                let f = format!("=SUM({col_l}{r0}:{col_l}{r1})");
+                self.set_cell_raw(target_r, c, &f);
+            }
+            let mut st = self.style_of(target_r, c);
+            st.bold = true;
+            st.border = BorderPreset::Bottom;
+            self.set_style(target_r, c, st);
+        }
+        self.status_msg = format!("Inserted subtotal row {target_r}");
+    }
+
+    pub fn toggle_group_rows(&mut self, r0: u32, r1: u32) {
+        let range = (r0.min(r1), r0.max(r1));
+        if let Some(pos) = self.grouped_rows.iter().position(|&g| g == range) {
+            self.grouped_rows.remove(pos);
+            self.status_msg = format!("Ungrouped rows {}–{}", range.0, range.1);
+        } else {
+            self.grouped_rows.push(range);
+            self.status_msg = format!("Grouped rows {}–{}", range.0, range.1);
+        }
+    }
+
+    pub fn compute_trace_precedents(&mut self, r: u32, c: u32) {
+        self.trace_origin = Some((r, c));
+        self.trace_precedents.clear();
+        self.trace_dependents.clear();
+        let raw = self.raw_of(r, c).to_owned();
+        if raw.starts_with('=') {
+            self.trace_precedents = extract_cell_refs(&raw);
+            self.status_msg = format!("Precedents: {} ref(s)", self.trace_precedents.len());
+        } else {
+            self.status_msg = "Active cell has no formula precedents".to_owned();
+        }
+    }
+
+    pub fn compute_trace_dependents(&mut self, r: u32, c: u32) {
+        self.trace_origin = Some((r, c));
+        self.trace_precedents.clear();
+        self.trace_dependents.clear();
+        for (&(dr, dc), raw) in &self.raw_cells {
+            if raw.starts_with('=') && extract_cell_refs(raw).contains(&(r, c)) {
+                self.trace_dependents.push((dr, dc));
+            }
+        }
+        self.status_msg = format!("Dependents: {} cell(s)", self.trace_dependents.len());
+    }
+
+    pub fn clear_traces(&mut self) {
+        self.trace_origin = None;
+        self.trace_precedents.clear();
+        self.trace_dependents.clear();
+        self.status_msg = "Cleared trace arrows".to_owned();
+    }
+
+    pub fn run_goal_seek(
+        &mut self,
+        target_rc: (u32, u32),
+        goal: f64,
+        changing_rc: (u32, u32),
+    ) -> Result<f64, String> {
+        let formula = self.raw_of(target_rc.0, target_rc.1).to_owned();
+        if !formula.starts_with('=') {
+            return Err("Target cell must contain a formula".to_owned());
+        }
+        let change_label = format!(
+            "{}{}",
+            col_index_to_label(changing_rc.1).unwrap_or_default(),
+            changing_rc.0
+        );
+        let init_x = self
+            .display_of(changing_rc.0, changing_rc.1)
+            .trim()
+            .parse::<f64>()
+            .unwrap_or(1.0);
+        let base_cells = self.raw_cells.clone();
+        let sol = analytics_solver::goal_seek(
+            |x| {
+                let mut expr = formula.clone();
+                let upper = expr.to_ascii_uppercase();
+                let target_u = change_label.to_ascii_uppercase();
+                if let Some(pos) = upper.find(&target_u) {
+                    let mut out = String::with_capacity(expr.len() + 12);
+                    out.push_str(&expr[..pos]);
+                    out.push_str(&format!("{x}"));
+                    out.push_str(&expr[pos + target_u.len()..]);
+                    expr = out;
+                }
+                for (&(rr, cc), raw) in &base_cells {
+                    if (rr, cc) == changing_rc {
+                        continue;
+                    }
+                    if let Ok(v) = raw.trim().parse::<f64>() {
+                        if let Ok(lbl) = col_index_to_label(cc) {
+                            let ref_s = format!("{lbl}{rr}");
+                            if expr.contains(&ref_s) {
+                                expr = expr.replace(&ref_s, &format!("{v}"));
+                            }
+                        }
+                    }
+                }
+                match eval_with_core_functions(&expr) {
+                    CellValue::Number(n) => n,
+                    _ => f64::NAN,
+                }
+            },
+            goal,
+            init_x,
+            1e-6,
+            100,
+        )
+        .map_err(|e| format!("Goal Seek failed: {}", e.as_str()))?;
+        self.set_cell_raw(changing_rc.0, changing_rc.1, &format!("{sol:.6}"));
+        self.status_msg = format!("Goal Seek converged: {change_label} = {sol:.4}");
+        Ok(sol)
+    }
+}
+
+pub fn parse_a1_ref(token: &str) -> Option<(u32, u32)> {
+    let cleaned = token.trim().trim_start_matches('$').replace('$', "");
+    let split = cleaned.find(|c: char| c.is_ascii_digit())?;
+    let (col_s, row_s) = cleaned.split_at(split);
+    if col_s.is_empty() || !col_s.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    let row = row_s.parse::<u32>().ok()?;
+    let mut col = 0u32;
+    for b in col_s.bytes() {
+        col = col.checked_mul(26)?.checked_add(u32::from(b.to_ascii_uppercase() - b'A' + 1))?;
+    }
+    if row >= 1 && col >= 1 {
+        Some((row, col))
+    } else {
+        None
+    }
+}
+
+pub fn extract_cell_refs(formula: &str) -> Vec<(u32, u32)> {
+    let mut refs = Vec::new();
+    let bytes = formula.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphabetic() || b == b'$' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'$') {
+                i += 1;
+            }
+            let tok = &formula[start..i];
+            if i < bytes.len() && bytes[i] == b'(' {
+                continue;
+            }
+            if let Some(rc) = parse_a1_ref(tok) {
+                if !refs.contains(&rc) {
+                    refs.push(rc);
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    refs
 }
 
 fn add_thousands_sep(s: &str) -> String {

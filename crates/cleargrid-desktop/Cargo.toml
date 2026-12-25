@@ -10,6 +10,8 @@ ui-grid = { path = "../ui-grid" }
 calc-graph = { path = "../calc-graph" }
 functions-core = { path = "../functions-core" }
 auditing-views = { path = "../auditing-views" }
+analytics-solver = { path = "../analytics-solver" }
+legacy-formats = { path = "../legacy-formats" }
 xlsx-io = { path = "../xlsx-io" }
 agent-bridge = { path = "../agent-bridge" }
 settings-engine = { path = "../settings-engine" }
