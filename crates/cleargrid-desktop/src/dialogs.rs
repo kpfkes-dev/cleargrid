@@ -591,34 +591,19 @@ pub fn show_command_palette(
     picked
 }
 
-pub const SETTINGS_CATEGORIES: &[&str] = &[
-    "General",
-    "Formulas",
-    "Data",
-    "Proofing",
-    "Save",
-    "Language",
-    "Accessibility",
-    "Advanced",
-    "Customize Ribbon",
-    "Quick Access Toolbar",
-    "Add-ins",
-    "Trust Center",
-];
-
-pub const SETTINGS_CATEGORIES_RU: &[&str] = &[
-    "Общие",
-    "Формулы",
-    "Данные",
-    "Правописание",
-    "Сохранение",
-    "Язык",
-    "Специальные возможности",
-    "Дополнительно",
-    "Настройка ленты",
-    "Панель быстрого доступа",
-    "Надстройки",
-    "Безопасность",
+pub const SETTINGS_CATEGORY_KEYS: &[&str] = &[
+    "opt_cat_general",
+    "opt_cat_formulas",
+    "opt_cat_data",
+    "opt_cat_proofing",
+    "opt_cat_save",
+    "opt_cat_language",
+    "opt_cat_accessibility",
+    "opt_cat_advanced",
+    "opt_cat_ribbon",
+    "opt_cat_qat",
+    "opt_cat_addins",
+    "opt_cat_trust",
 ];
 
 #[derive(Debug, Clone)]
@@ -659,9 +644,10 @@ pub fn show_settings_dialog(
     }
     let mut accepted = false;
     let mut open = state.open;
-    let is_ru = state.app.locale == "ru";
-    let cats = if is_ru { SETTINGS_CATEGORIES_RU } else { SETTINGS_CATEGORIES };
-    Window::new(if is_ru { "Параметры" } else { "Options" })
+    let loc = i18n_locales::locale_spec(&state.app.locale).code;
+    let tr = |k: &'static str| i18n_locales::ui_text(loc, k);
+    let cats: Vec<&'static str> = SETTINGS_CATEGORY_KEYS.iter().map(|k| tr(k)).collect();
+    Window::new(tr("options_title"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -731,55 +717,55 @@ pub fn show_settings_dialog(
                     egui::ScrollArea::vertical().max_height(312.0).show(ui, |ui| {
                         match state.category {
                             0 => {
-                                ui.label(egui::RichText::new(if is_ru { "Тема оформления" } else { "Theme" }).strong());
+                                ui.label(egui::RichText::new(tr("opt_theme")).strong());
                                 ui.horizontal(|ui| {
-                                    ui.selectable_value(&mut state.app.theme, PrefTheme::System, if is_ru { "Системная" } else { "System" });
-                                    ui.selectable_value(&mut state.app.theme, PrefTheme::Light, if is_ru { "Светлая" } else { "Light" });
-                                    ui.selectable_value(&mut state.app.theme, PrefTheme::Dark, if is_ru { "Тёмная" } else { "Dark" });
+                                    ui.selectable_value(&mut state.app.theme, PrefTheme::System, tr("opt_theme_system"));
+                                    ui.selectable_value(&mut state.app.theme, PrefTheme::Light, tr("opt_theme_light"));
+                                    ui.selectable_value(&mut state.app.theme, PrefTheme::Dark, tr("opt_theme_dark"));
                                 });
                                 ui.add_space(8.0);
-                                ui.label(egui::RichText::new(if is_ru { "Шрифт по умолчанию" } else { "Default Font" }).strong());
+                                ui.label(egui::RichText::new(tr("opt_default_font")).strong());
                                 ui.horizontal(|ui| {
                                     ui.add(egui::TextEdit::singleline(&mut state.app.default_font).desired_width(170.0));
-                                    ui.label(if is_ru { "Размер:" } else { "Size:" });
+                                    ui.label(tr("opt_size"));
                                     let mut sz = state.app.default_font_size as u32;
                                     if ui.add(egui::DragValue::new(&mut sz).range(6..=72)).changed() {
                                         state.app.default_font_size = settings_engine::clamp_font_size(sz);
                                     }
                                 });
                                 ui.add_space(8.0);
-                                ui.label(egui::RichText::new(if is_ru { "Листов в новой книге" } else { "Sheets in new workbook" }).strong());
+                                ui.label(egui::RichText::new(tr("opt_sheets_new")).strong());
                                 let mut sc = state.app.default_sheet_count as u32;
                                 if ui.add(egui::DragValue::new(&mut sc).range(1..=32)).changed() {
                                     state.app.default_sheet_count = settings_engine::clamp_sheet_count(sc);
                                 }
                             }
                             1 => {
-                                ui.label(egui::RichText::new(if is_ru { "Режим вычислений" } else { "Calculation Mode" }).strong());
+                                ui.label(egui::RichText::new(tr("opt_calc_mode")).strong());
                                 ui.horizontal(|ui| {
-                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::Automatic, if is_ru { "Автоматически" } else { "Automatic" });
-                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::AutomaticExceptTables, if is_ru { "Кроме таблиц" } else { "Except Tables" });
-                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::Manual, if is_ru { "Вручную" } else { "Manual" });
+                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::Automatic, tr("opt_calc_auto"));
+                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::AutomaticExceptTables, tr("opt_calc_except_tables"));
+                                    ui.selectable_value(&mut state.wb.calc_mode, CalcMode::Manual, tr("opt_calc_manual"));
                                 });
                                 ui.add_space(8.0);
-                                ui.checkbox(&mut state.wb.iterative, if is_ru { "Включить итеративные вычисления" } else { "Enable iterative calculation" });
+                                ui.checkbox(&mut state.wb.iterative, tr("opt_iterative"));
                                 ui.horizontal(|ui| {
-                                    ui.label(if is_ru { "Макс. итераций:" } else { "Max iterations:" });
+                                    ui.label(tr("opt_max_iter"));
                                     ui.add(egui::DragValue::new(&mut state.wb.max_iter).range(1..=10000));
                                 });
                                 ui.horizontal(|ui| {
-                                    ui.label(if is_ru { "Точность (delta):" } else { "Max change (delta):" });
+                                    ui.label(tr("opt_max_delta"));
                                     ui.add(egui::DragValue::new(&mut state.wb.max_change).speed(0.0001));
                                 });
                                 ui.add_space(8.0);
-                                ui.label(egui::RichText::new(if is_ru { "Стиль ссылок" } else { "Reference Style" }).strong());
+                                ui.label(egui::RichText::new(tr("opt_ref_style")).strong());
                                 ui.horizontal(|ui| {
                                     ui.selectable_value(&mut state.wb.ref_style, RefStyle::A1, "A1");
                                     ui.selectable_value(&mut state.wb.ref_style, RefStyle::R1C1, "R1C1");
                                 });
                             }
                             2 => {
-                                ui.checkbox(&mut state.wb.precision_as_displayed, if is_ru { "Точность как на экране" } else { "Set precision as displayed" });
+                                ui.checkbox(&mut state.wb.precision_as_displayed, tr("opt_precision_displayed"));
                                 ui.label(
                                     egui::RichText::new("CSV/TSV import and Data Validation run in an offline sandbox without network requests.")
                                         .size(11.5)
@@ -787,7 +773,7 @@ pub fn show_settings_dialog(
                                 );
                             }
                             3 => {
-                                ui.checkbox(&mut state.spell_check, if is_ru { "Проверять орфографию при вводе" } else { "Check spelling while typing" });
+                                ui.checkbox(&mut state.spell_check, tr("opt_spell_check"));
                                 ui.label(
                                     egui::RichText::new("Dictionary follows the selected interface language.")
                                         .size(11.5)
@@ -795,9 +781,9 @@ pub fn show_settings_dialog(
                                 );
                             }
                             4 => {
-                                ui.checkbox(&mut state.app.autosave_enabled, if is_ru { "Включить автосохранение" } else { "Enable AutoSave" });
+                                ui.checkbox(&mut state.app.autosave_enabled, tr("opt_autosave"));
                                 ui.horizontal(|ui| {
-                                    ui.label(if is_ru { "Интервал (сек):" } else { "Interval (sec):" });
+                                    ui.label(tr("opt_autosave_interval"));
                                     let mut iv = state.app.autosave_interval_secs;
                                     if ui.add(egui::DragValue::new(&mut iv).range(10..=3600)).changed() {
                                         state.app.autosave_interval_secs = settings_engine::clamp_autosave_secs(iv);
@@ -805,13 +791,18 @@ pub fn show_settings_dialog(
                                 });
                             }
                             5 => {
-                                ui.label(egui::RichText::new(if is_ru { "Язык интерфейса (i18n-locales)" } else { "Interface Language (i18n-locales)" }).strong());
-                                for (code, name) in [("en", "English (en)"), ("ru", "Русский (ru)"), ("uk", "Українська (uk)")] {
-                                    ui.selectable_value(&mut state.app.locale, code.to_owned(), name);
+                                ui.label(egui::RichText::new(tr("opt_language_label")).strong());
+                                ui.add_space(4.0);
+                                for code in i18n_locales::supported_locales() {
+                                    ui.selectable_value(
+                                        &mut state.app.locale,
+                                        (*code).to_owned(),
+                                        i18n_locales::locale_display_name(code),
+                                    );
                                 }
                             }
                             6 => {
-                                ui.checkbox(&mut state.a11y_hints, if is_ru { "Показывать подсказки клавиш и фокуса (WCAG 2.x AA)" } else { "Show keyboard and focus hints (WCAG 2.x AA)" });
+                                ui.checkbox(&mut state.a11y_hints, tr("opt_a11y_hints"));
                                 ui.label(
                                     egui::RichText::new("Text contrast >= 4.5:1 and icon contrast >= 3.0:1 are enforced by automated tests.")
                                         .size(11.5)
@@ -843,7 +834,7 @@ pub fn show_settings_dialog(
                                 );
                             }
                             10 => {
-                                ui.checkbox(&mut state.allow_plugins, if is_ru { "Разрешить локальные WASM-плагины (sandbox)" } else { "Allow local WASM plugins (sandbox)" });
+                                ui.checkbox(&mut state.allow_plugins, tr("opt_allow_plugins"));
                                 ui.label(
                                     egui::RichText::new("Plugins pass WASM header validation with WASI access blocked.")
                                         .size(11.5)
@@ -851,9 +842,9 @@ pub fn show_settings_dialog(
                                 );
                             }
                             11 => {
-                                ui.label(egui::RichText::new(if is_ru { "Безопасность макросов и надстроек" } else { "Macro & Add-in Security" }).strong());
-                                ui.checkbox(&mut state.allow_vba, if is_ru { "Разрешить безопасное исполнение VBA-скриптов" } else { "Allow sandboxed VBA script execution" });
-                                ui.checkbox(&mut state.allow_plugins, if is_ru { "Разрешить доверенные UDF-надстройки" } else { "Allow trusted UDF add-ins" });
+                                ui.label(egui::RichText::new(tr("opt_macro_security")).strong());
+                                ui.checkbox(&mut state.allow_vba, tr("opt_allow_vba"));
+                                ui.checkbox(&mut state.allow_plugins, tr("opt_allow_udf"));
                                 ui.label(
                                     egui::RichText::new("VBA is disabled by default; network formulas run in a fail-closed offline sandbox.")
                                         .size(11.5)
@@ -869,7 +860,7 @@ pub fn show_settings_dialog(
             ui.separator();
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(if is_ru { "Отмена" } else { "Cancel" }).clicked() {
+                    if ui.button(tr("options_cancel")).clicked() {
                         state.open = false;
                     }
                     if ui.button("OK").clicked() {
@@ -1547,19 +1538,22 @@ pub fn show_pivot_pane(
                 }
             });
             ui.add_space(8.0);
-            if ui.button("Write to Columns E:F").clicked() {
-                model.set_cell_raw(1, 5, "Pivot Key");
-                model.set_cell_raw(1, 6, "Value");
+            let dst_c = model.first_empty_col_right_of(4);
+            let c1_lbl = engine_core::col_index_to_label(dst_c).unwrap_or_else(|_| "E".to_owned());
+            let c2_lbl = engine_core::col_index_to_label(dst_c + 1).unwrap_or_else(|_| "F".to_owned());
+            if ui.button(format!("Write to Columns {c1_lbl}:{c2_lbl}")).clicked() {
+                model.set_cell_raw(1, dst_c, "Pivot Key");
+                model.set_cell_raw(1, dst_c + 1, "Value");
                 for (i, (k, vals)) in groups.iter().enumerate() {
                     let res = match state.agg {
                         1 => vals.len() as f64,
                         2 => vals.iter().sum::<f64>() / vals.len().max(1) as f64,
                         _ => vals.iter().sum::<f64>(),
                     };
-                    model.set_cell_raw((i + 2) as u32, 5, k);
-                    model.set_cell_raw((i + 2) as u32, 6, &format!("{res:.2}"));
+                    model.set_cell_raw((i + 2) as u32, dst_c, k);
+                    model.set_cell_raw((i + 2) as u32, dst_c + 1, &format!("{res:.2}"));
                 }
-                model.status_msg = format!("Wrote {} pivot rows to E:F", groups.len());
+                model.status_msg = format!("Wrote {} pivot rows to {c1_lbl}:{c2_lbl}", groups.len());
             }
         });
 }

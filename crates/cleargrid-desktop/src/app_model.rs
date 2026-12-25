@@ -36,6 +36,7 @@ pub enum PanelKind {
     XRay,
     PrDiff,
     Risk,
+    Heatmap,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -860,6 +861,186 @@ impl DesktopModel {
         let _ = self.calc.recalculate_volatile();
         self.recalculate_and_audit();
         self.status_msg = "Recalculated".to_owned();
+    }
+
+    pub fn toggle_heatmap_panel(&mut self) {
+        if self.panel_kind == PanelKind::Heatmap {
+            self.close_panel();
+            return;
+        }
+        let mut entries = self.calc.recalc_heatmap(12);
+        self.panel_kind = PanelKind::Heatmap;
+        self.panel_title = "Recalc Heatmap (Top Hotspots)".to_owned();
+        if entries.is_empty() {
+            self.panel_lines = vec![
+                "No formula hotspots recorded yet.".to_owned(),
+                format!("Tracked cells: {}", self.raw_cells.len()),
+            ];
+            return;
+        }
+        entries.sort_by(|a, b| {
+            b.duration_us
+                .cmp(&a.duration_us)
+                .then_with(|| b.dependent_count.cmp(&a.dependent_count))
+                .then_with(|| b.depth.cmp(&a.depth))
+        });
+        let mut lines = Vec::with_capacity(entries.len() + 1);
+        lines.push(format!("Top {} evaluated cells (us | deps | depth | volatile):", entries.len()));
+        for m in entries {
+            let vflag = if m.is_volatile { " [VOLATILE]" } else { "" };
+            lines.push(format!(
+                "  {:<8} {:>6} us  |  deps: {:>2}  |  depth: {:>2}  |  evals: {:>2}{vflag}",
+                m.cell_ref, m.duration_us, m.dependent_count, m.depth, m.eval_count
+            ));
+        }
+        self.panel_lines = lines;
+        self.status_msg = format!("Heatmap: {} cells", self.panel_lines.len().saturating_sub(1));
+    }
+
+    pub fn first_empty_col_right_of(&self, min_col: u32) -> u32 {
+        let max_used_col = self
+            .raw_cells
+            .keys()
+            .filter(|&&(r, _)| r >= 1)
+            .map(|&(_, c)| c)
+            .max()
+            .unwrap_or(0);
+        max_used_col.max(min_col).saturating_add(1)
+    }
+
+    pub fn copy_range(&mut self, r0: u32, c0: u32, r1: u32, c1: u32) -> (usize, usize) {
+        let mut lines = Vec::with_capacity((r1 - r0 + 1) as usize);
+        for r in r0..=r1 {
+            let mut cols = Vec::with_capacity((c1 - c0 + 1) as usize);
+            for c in c0..=c1 {
+                cols.push(self.raw_of(r, c).to_owned());
+            }
+            lines.push(cols.join("\t"));
+        }
+        self.clipboard = lines.join("\n");
+        ((r1 - r0 + 1) as usize, (c1 - c0 + 1) as usize)
+    }
+
+    pub fn cut_range(&mut self, r0: u32, c0: u32, r1: u32, c1: u32) -> (usize, usize) {
+        let dims = self.copy_range(r0, c0, r1, c1);
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                if !self.raw_of(r, c).is_empty() {
+                    self.set_cell_raw(r, c, "");
+                }
+            }
+        }
+        dims
+    }
+
+    pub fn paste_range(&mut self, start_r: u32, start_c: u32) -> (usize, usize) {
+        let clip = self.clipboard.clone();
+        if clip.is_empty() {
+            return (0, 0);
+        }
+        let rows: Vec<&str> = clip.split('\n').collect();
+        let mut max_cols = 0usize;
+        for (dr, line) in rows.iter().enumerate() {
+            let cols: Vec<&str> = line.split('\t').collect();
+            max_cols = max_cols.max(cols.len());
+            for (dc, val) in cols.iter().enumerate() {
+                self.set_cell_raw(start_r + dr as u32, start_c + dc as u32, val);
+            }
+        }
+        (rows.len(), max_cols)
+    }
+
+    pub fn sort_range(
+        &mut self,
+        r0: u32,
+        c0: u32,
+        r1: u32,
+        c1: u32,
+        key_col: u32,
+        ascending: bool,
+    ) -> usize {
+        // When only a single cell is selected, sort the contiguous data block starting at row 2 (keep header row 1).
+        let (sr0, sc0, sr1, sc1) = if r0 == r1 && c0 == c1 {
+            let max_r = self.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
+            let max_c = self.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(1);
+            if max_r <= 1 {
+                self.status_msg = "Nothing to sort".to_owned();
+                return 0;
+            }
+            (2, 1, max_r, max_c)
+        } else {
+            (r0, c0, r1, c1)
+        };
+        let kcol = key_col.clamp(sc0, sc1);
+        let mut rows: Vec<(String, Vec<String>)> = Vec::with_capacity((sr1 - sr0 + 1) as usize);
+        for r in sr0..=sr1 {
+            let key = self.display_of(r, kcol);
+            let vals: Vec<String> = (sc0..=sc1).map(|c| self.raw_of(r, c).to_owned()).collect();
+            rows.push((key, vals));
+        }
+        rows.sort_by(|a, b| {
+            let cmp = match (a.0.trim().parse::<f64>(), b.0.trim().parse::<f64>()) {
+                (Ok(na), Ok(nb)) => na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal),
+                _ => a.0.to_lowercase().cmp(&b.0.to_lowercase()),
+            };
+            if ascending { cmp } else { cmp.reverse() }
+        });
+        for (i, (_, vals)) in rows.iter().enumerate() {
+            let rr = sr0 + i as u32;
+            for (j, val) in vals.iter().enumerate() {
+                self.set_cell_raw(rr, sc0 + j as u32, val);
+            }
+        }
+        let n = rows.len();
+        self.status_msg = format!(
+            "Sorted {n} rows {} by col {}",
+            if ascending { "A-Z" } else { "Z-A" },
+            col_index_to_label(kcol).unwrap_or_default()
+        );
+        n
+    }
+
+    pub fn dedupe_range(&mut self, r0: u32, c0: u32, r1: u32, c1: u32) -> usize {
+        let (sr0, sc0, sr1, sc1) = if r0 == r1 && c0 == c1 {
+            let max_r = self.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
+            let max_c = self.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(1);
+            if max_r <= 1 {
+                self.status_msg = "No rows to dedupe".to_owned();
+                return 0;
+            }
+            (2, 1, max_r, max_c)
+        } else {
+            (r0, c0, r1, c1)
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let mut kept: Vec<Vec<String>> = Vec::new();
+        let mut removed = 0usize;
+        for r in sr0..=sr1 {
+            let vals: Vec<String> = (sc0..=sc1).map(|c| self.raw_of(r, c).to_owned()).collect();
+            let key = vals.join("\u{0}");
+            if vals.iter().all(|v| v.is_empty()) || seen.insert(key) {
+                kept.push(vals);
+            } else {
+                removed += 1;
+            }
+        }
+        if removed > 0 {
+            for r in sr0..=sr1 {
+                for c in sc0..=sc1 {
+                    self.set_cell_raw(r, c, "");
+                }
+            }
+            for (i, vals) in kept.iter().enumerate() {
+                let rr = sr0 + i as u32;
+                for (j, val) in vals.iter().enumerate() {
+                    if !val.is_empty() {
+                        self.set_cell_raw(rr, sc0 + j as u32, val);
+                    }
+                }
+            }
+        }
+        self.status_msg = format!("Removed {removed} duplicate row(s)");
+        removed
     }
 
     pub fn raw_of(&self, r: u32, c: u32) -> &str {

@@ -129,6 +129,19 @@ impl Tokens {
             ThemeMode::Dark => egui::Visuals::dark(),
         };
         visuals.window_fill = self.bg_window;
+        visuals.window_stroke = egui::Stroke::new(1.0, self.border);
+        visuals.window_shadow = egui::Shadow {
+            offset: [0, 2],
+            blur: 8,
+            spread: 0,
+            color: Color32::from_black_alpha(if matches!(self.mode, ThemeMode::Light) { 28 } else { 80 }),
+        };
+        visuals.popup_shadow = egui::Shadow {
+            offset: [0, 2],
+            blur: 6,
+            spread: 0,
+            color: Color32::from_black_alpha(if matches!(self.mode, ThemeMode::Light) { 24 } else { 64 }),
+        };
         visuals.panel_fill = self.bg_panel;
         visuals.faint_bg_color = self.bg_ribbon;
         visuals.extreme_bg_color = self.bg_input;

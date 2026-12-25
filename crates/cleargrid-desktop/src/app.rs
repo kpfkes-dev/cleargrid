@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 //! Main `egui`/`eframe` application shell for ClearGrid v1.1 (Step 1):
-//! - Start Screen (`Создать / Открыть / Недавние`)
+//! - Start Screen (`New / Open / Recent`)
 //! - Main Window Shell (Menu bar, Ribbon with tabs, Formula bar, Virtualized grid,
 //!   Sheet tabs with `+`, Status bar with stats and zoom, X-Ray / PR-diff drawer)
 //! - Unified command dispatcher (`agent_bridge::dispatch_command`)
@@ -38,10 +38,10 @@ use crate::snapshot::save_color_image_png;
 use crate::theme::{ThemeMode, Tokens};
 use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
 
-const DEFAULT_ROW_H: u32 = 24;
-const DEFAULT_COL_W: u32 = 104;
-const ROW_HEADER_W: f32 = 54.0;
-const COL_HEADER_H: f32 = 24.0;
+const DEFAULT_ROW_H: u32 = 20;
+const DEFAULT_COL_W: u32 = 74;
+const ROW_HEADER_W: f32 = 36.0;
+const COL_HEADER_H: f32 = 20.0;
 
 fn install_native_ui_font(ctx: &Context) {
     let candidates: &[&str] = &[
@@ -817,12 +817,13 @@ impl ClearGridApp {
             settings_engine::ThemeMode::Dark => self.set_theme(ctx, ThemeMode::Dark),
             settings_engine::ThemeMode::System => {}
         }
-        self.model.status_msg = "Параметры сохранены".to_owned();
+        self.model.status_msg = i18n_locales::ui_text(&self.model.app_settings.locale, "options_saved").to_owned();
     }
 
     fn draw_start_screen(&mut self, ctx: &Context) {
         let t = self.tokens;
-        let is_ru = self.model.app_settings.locale == "ru";
+        let loc = i18n_locales::locale_spec(&self.model.app_settings.locale).code;
+        let tr = |k: &'static str| i18n_locales::ui_text(loc, k);
         egui::SidePanel::left("start_sidebar")
             .exact_width(214.0)
             .resizable(false)
@@ -841,7 +842,7 @@ impl ClearGridApp {
                                 .color(t.text_primary),
                         );
                         ui.label(
-                            egui::RichText::new("v1.1  •  Native Rust")
+                            egui::RichText::new("v1.2  •  Native Rust")
                                 .size(10.5)
                                 .color(t.text_secondary),
                         );
@@ -849,15 +850,15 @@ impl ClearGridApp {
                 });
                 ui.add_space(22.0);
 
-                if widgets::toggle_button(ui, &t, Icon::Recent, if is_ru { "Главная" } else { "Home" }, 180.0, true).clicked() {
+                if widgets::toggle_button(ui, &t, Icon::Recent, tr("start_home"), 180.0, true).clicked() {
                     self.screen = Screen::Start;
                 }
                 ui.add_space(4.0);
-                if widgets::small_button(ui, &t, Icon::NewFile, if is_ru { "Создать" } else { "New" }, 180.0).clicked() {
+                if widgets::small_button(ui, &t, Icon::NewFile, tr("start_new"), 180.0).clicked() {
                     let _ = self.run_command(ctx, "file.new", "");
                 }
                 ui.add_space(4.0);
-                if widgets::small_button(ui, &t, Icon::Open, if is_ru { "Открыть" } else { "Open" }, 180.0).clicked() {
+                if widgets::small_button(ui, &t, Icon::Open, tr("start_open"), 180.0).clicked() {
                     let _ = self.run_command(ctx, "file.open", "");
                 }
 
@@ -872,11 +873,9 @@ impl ClearGridApp {
                         ui,
                         &t,
                         Icon::SunMoon,
-                        match (self.theme_mode, is_ru) {
-                            (ThemeMode::Light, true) => "Тёмная тема",
-                            (ThemeMode::Dark, true) => "Светлая тема",
-                            (ThemeMode::Light, false) => "Dark Theme",
-                            (ThemeMode::Dark, false) => "Light Theme",
+                        match self.theme_mode {
+                            ThemeMode::Light => tr("start_theme_dark"),
+                            ThemeMode::Dark => tr("start_theme_light"),
                         },
                         180.0,
                     )
@@ -885,7 +884,7 @@ impl ClearGridApp {
                         let _ = self.run_command(ctx, "view.theme_toggle", "");
                     }
                     ui.add_space(4.0);
-                    if widgets::small_button(ui, &t, Icon::Palette, if is_ru { "Параметры" } else { "Options" }, 180.0).clicked() {
+                    if widgets::small_button(ui, &t, Icon::Palette, tr("start_options"), 180.0).clicked() {
                         self.open_settings_dialog();
                     }
                 });
@@ -895,21 +894,21 @@ impl ClearGridApp {
             .frame(Frame::new().fill(t.bg_window).inner_margin(Margin::same(26)))
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new(if is_ru { "Добро пожаловать" } else { "Welcome" })
+                    egui::RichText::new(tr("start_welcome"))
                         .size(24.0)
                         .strong()
                         .color(t.text_primary),
                 );
                 ui.add_space(2.0);
                 ui.label(
-                    egui::RichText::new(if is_ru { "Создайте таблицу из шаблона или откройте .xlsx / .cgrid" } else { "Create a workbook from a template or open .xlsx / .cgrid" })
+                    egui::RichText::new(tr("start_subtitle"))
                         .size(12.5)
                         .color(t.text_secondary),
                 );
                 ui.add_space(16.0);
 
                 ui.label(
-                    egui::RichText::new(if is_ru { "Шаблоны" } else { "Templates" })
+                    egui::RichText::new(tr("start_templates"))
                         .size(13.0)
                         .strong()
                         .color(t.text_primary),
@@ -920,8 +919,8 @@ impl ClearGridApp {
                     if self.start_card(
                         ui,
                         Icon::NewFile,
-                        if is_ru { "Пустая книга" } else { "Blank Workbook" },
-                        if is_ru { "Чистый лист 1M × 16k" } else { "Clean sheet 1M x 16k" },
+                        tr("tpl_blank"),
+                        tr("tpl_blank_sub"),
                         true,
                     ) {
                         let _ = self.run_command(ctx, "file.new", "");
@@ -930,8 +929,8 @@ impl ClearGridApp {
                     if self.start_card(
                         ui,
                         Icon::Table,
-                        if is_ru { "Бюджет" } else { "Budget" },
-                        if is_ru { "План / Факт / Отклонение" } else { "Plan / Actual / Variance" },
+                        tr("tpl_budget"),
+                        tr("tpl_budget_sub"),
                         false,
                     ) {
                         self.model.load_template("budget");
@@ -942,8 +941,8 @@ impl ClearGridApp {
                     if self.start_card(
                         ui,
                         Icon::CondFmt,
-                        if is_ru { "Трекер задач" } else { "Task Tracker" },
-                        if is_ru { "Владелец и прогресс" } else { "Owner and progress" },
+                        tr("tpl_tracker"),
+                        tr("tpl_tracker_sub"),
                         false,
                     ) {
                         self.model.load_template("tracker");
@@ -954,8 +953,8 @@ impl ClearGridApp {
                     if self.start_card(
                         ui,
                         Icon::StylePreset,
-                        if is_ru { "Календарь" } else { "Schedule" },
-                        if is_ru { "Этапы и длительность" } else { "Phases and duration" },
+                        tr("tpl_schedule"),
+                        tr("tpl_schedule_sub"),
                         false,
                     ) {
                         self.model.load_template("schedule");
@@ -966,7 +965,7 @@ impl ClearGridApp {
 
                 ui.add_space(22.0);
                 ui.horizontal(|ui| {
-                    let tab_lbls = if is_ru { ["Недавние", "Избранное"] } else { ["Recent", "Pinned"] };
+                    let tab_lbls = [tr("start_recent"), tr("start_pinned")];
                     for (idx, lbl) in tab_lbls.iter().enumerate() {
                         let active = self.start_tab == idx;
                         let (r, resp) = ui.allocate_exact_size(Vec2::new(88.0, 26.0), Sense::click());
@@ -994,7 +993,7 @@ impl ClearGridApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.start_search)
                                 .desired_width(240.0)
-                                .hint_text(if is_ru { "Поиск файла..." } else { "Search files..." }),
+                                .hint_text(tr("start_search")),
                         );
                     });
                 });
@@ -1026,16 +1025,15 @@ impl ClearGridApp {
                         if indices.is_empty() {
                             ui.vertical_centered(|ui| {
                                 ui.add_space(52.0);
-                                let msg = match (self.start_tab == 1, is_ru) {
-                                    (true, true) => "В избранном пока нет закреплённых файлов",
-                                    (false, true) => "Недавних файлов пока нет",
-                                    (true, false) => "No pinned files yet",
-                                    (false, false) => "No recent files yet",
+                                let msg = if self.start_tab == 1 {
+                                    tr("start_no_pinned")
+                                } else {
+                                    tr("start_no_recent")
                                 };
                                 ui.label(egui::RichText::new(msg).size(13.5).color(t.text_primary));
                                 ui.add_space(4.0);
                                 ui.label(
-                                    egui::RichText::new(if is_ru { "Откройте .xlsx или .cgrid — он появится здесь с кнопкой Pin" } else { "Open an .xlsx or .cgrid workbook and pin your favorites here" })
+                                    egui::RichText::new(tr("start_recent_hint"))
                                         .size(11.5)
                                         .color(t.text_secondary),
                                 );
@@ -1523,7 +1521,7 @@ impl ClearGridApp {
 
                     let te = egui::TextEdit::singleline(&mut self.formula_text)
                         .desired_width(ui.available_width())
-                        .font(FontId::monospace(12.5))
+                        .font(FontId::proportional(12.0))
                         .margin(Margin::symmetric(6, 3));
                     let resp = ui.add(te);
                     if fx_clicked {
@@ -1632,12 +1630,25 @@ impl ClearGridApp {
                 });
             });
 
-        // 6. Sheet Tabs Bar with `+` and double-click inline rename
+        // 6. Sheet Tabs Bar with `+`, docked flat active tab, and double-click inline rename
         TopBottomPanel::bottom("sheet_tabs")
-            .exact_height(28.0)
-            .frame(Frame::new().fill(t.bg_header).inner_margin(Margin::symmetric(8, 2)))
+            .exact_height(26.0)
+            .frame(
+                Frame::new()
+                    .fill(t.bg_header)
+                    .inner_margin(Margin {
+                        left: 8,
+                        right: 8,
+                        top: 0,
+                        bottom: 2,
+                    }),
+            )
             .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
+                ui.painter().line_segment(
+                    [ui.max_rect().left_top(), ui.max_rect().right_top()],
+                    Stroke::new(1.0, t.border),
+                );
+                ui.horizontal(|ui| {
                     let names = self.model.sheet_names.clone();
                     let active_idx = self.model.sheet_idx;
                     for (idx, name) in names.iter().enumerate() {
@@ -1656,16 +1667,27 @@ impl ClearGridApp {
                         }
                         let active = idx == active_idx;
                         let bg = if active { t.bg_grid } else { Color32::TRANSPARENT };
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(82.0, 22.0), Sense::click());
-                        ui.painter().rect_filled(rect, 3.0, bg);
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(82.0, 23.0), Sense::click());
+                        ui.painter().rect_filled(rect, 0.0, bg);
                         if active {
+                            // Flat tab docked directly to the grid above: no top border, crisp side borders + accent bar
+                            ui.painter().line_segment(
+                                [rect.left_top(), rect.left_bottom()],
+                                Stroke::new(1.0, t.border),
+                            );
+                            ui.painter().line_segment(
+                                [rect.right_top(), rect.right_bottom()],
+                                Stroke::new(1.0, t.border),
+                            );
                             ui.painter().line_segment(
                                 [
-                                    Pos2::new(rect.left() + 6.0, rect.bottom() - 1.0),
-                                    Pos2::new(rect.right() - 6.0, rect.bottom() - 1.0),
+                                    Pos2::new(rect.left(), rect.bottom() - 1.0),
+                                    Pos2::new(rect.right(), rect.bottom() - 1.0),
                                 ],
                                 Stroke::new(2.0, t.accent),
                             );
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(rect, 0.0, t.bg_hover);
                         }
                         ui.painter().text(
                             rect.center(),
@@ -1702,6 +1724,7 @@ impl ClearGridApp {
                 PanelKind::Risk => t.warning,
                 PanelKind::PrDiff => t.accent,
                 PanelKind::XRay => t.accent,
+                PanelKind::Heatmap => t.danger,
                 PanelKind::None => t.border,
             };
             TopBottomPanel::bottom("drawer")
@@ -1906,20 +1929,22 @@ impl ClearGridApp {
                             .inner_margin(Margin::same(5))
                             .show(ui, |ui| {
                                 ui.set_min_width(196.0);
+                                let loc = self.model.app_settings.locale.as_str();
+                                let tr = |k: &'static str| i18n_locales::ui_text(loc, k);
                                 let items: &[(&str, &str, Option<Icon>)] = &[
-                                    ("Вырезать", "home.cut", Some(Icon::Cut)),
-                                    ("Копировать", "home.copy", Some(Icon::Copy)),
-                                    ("Специальная вставка", "home.paste", Some(Icon::Paste)),
+                                    (tr("ctx_cut"), "home.cut", Some(Icon::Cut)),
+                                    (tr("ctx_copy"), "home.copy", Some(Icon::Copy)),
+                                    (tr("ctx_paste"), "home.paste", Some(Icon::Paste)),
                                     ("---", "", None),
-                                    ("Вставить строку", "home.insert_row", Some(Icon::RowInsert)),
-                                    ("Удалить строку", "home.delete_row", Some(Icon::Trash)),
-                                    ("Очистить содержимое", "home.clear", Some(Icon::Clear)),
+                                    (tr("ctx_insert_row"), "home.insert_row", Some(Icon::RowInsert)),
+                                    (tr("ctx_delete_row"), "home.delete_row", Some(Icon::Trash)),
+                                    (tr("ctx_clear"), "home.clear", Some(Icon::Clear)),
                                     ("---", "", None),
-                                    ("Фильтр", "data.filter", Some(Icon::Filter)),
-                                    ("Сортировка (A–Z)", "data.sort_asc", Some(Icon::SortAsc)),
-                                    ("Примечание", "insert.comment", Some(Icon::Comment)),
-                                    ("Формат ячеек…", "home.format_cells", Some(Icon::Palette)),
-                                    ("Ссылка / X-Ray", "formulas.xray", Some(Icon::XRay)),
+                                    (tr("ctx_filter"), "data.filter", Some(Icon::Filter)),
+                                    (tr("ctx_sort_asc"), "data.sort_asc", Some(Icon::SortAsc)),
+                                    (tr("ctx_comment"), "insert.comment", Some(Icon::Comment)),
+                                    (tr("ctx_format_cells"), "home.format_cells", Some(Icon::Palette)),
+                                    (tr("ctx_xray"), "formulas.xray", Some(Icon::XRay)),
                                 ];
                                 for &(label, cmd, ic) in items {
                                     if label == "---" {
@@ -2313,8 +2338,8 @@ impl ClearGridApp {
             painter.rect_filled(Rect::from_min_size(rect.min, Vec2::new(rh_w, rect.height())), 0.0, t.bg_header);
         }
 
-        let font = FontId::proportional((12.5 * z).clamp(9.0, 22.0));
-        let hfont = FontId::proportional((11.5 * z).clamp(9.0, 18.0));
+        let font = FontId::proportional((11.5 * z).clamp(9.0, 20.0));
+        let hfont = FontId::proportional((10.5 * z).clamp(8.5, 16.0));
 
         let (r0, c0, r1, c1) = self.selection.bounds();
 
@@ -2621,6 +2646,51 @@ impl ClearGridApp {
                 }
                 self.sync_formula_bar();
             }
+        }
+
+        // Thin visual scrollbars along right and bottom edges of the grid
+        let sb = 8.0;
+        let max_scroll_r = self.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(50).max(60);
+        let max_scroll_c = self.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(20).max(24);
+        let content_h = (self.rows.offset_of(max_scroll_r) as f32 + 200.0).max(grid_h / z + 1.0);
+        let content_w = (self.cols.offset_of(max_scroll_c) as f32 + 200.0).max(grid_w / z + 1.0);
+
+        let v_track = Rect::from_min_max(
+            Pos2::new(rect.right() - sb, grid_origin.y),
+            Pos2::new(rect.right(), rect.bottom() - sb),
+        );
+        let h_track = Rect::from_min_max(
+            Pos2::new(grid_origin.x, rect.bottom() - sb),
+            Pos2::new(rect.right() - sb, rect.bottom()),
+        );
+        painter.rect_filled(v_track, 0.0, t.bg_header);
+        painter.rect_filled(h_track, 0.0, t.bg_header);
+        painter.rect_filled(
+            Rect::from_min_max(Pos2::new(rect.right() - sb, rect.bottom() - sb), rect.max),
+            0.0,
+            t.bg_header,
+        );
+        if v_track.height() > 16.0 {
+            let frac = ((grid_h / z) / content_h).clamp(0.12, 1.0);
+            let th = (v_track.height() * frac).max(22.0);
+            let pos = (self.scroll_y / (content_h - grid_h / z).max(1.0)).clamp(0.0, 1.0);
+            let ty = v_track.top() + (v_track.height() - th) * pos;
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(v_track.left() + 2.0, ty + 1.0), Vec2::new(sb - 4.0, th - 2.0)),
+                3.0,
+                t.icon_muted,
+            );
+        }
+        if h_track.width() > 16.0 {
+            let frac = ((grid_w / z) / content_w).clamp(0.12, 1.0);
+            let tw = (h_track.width() * frac).max(28.0);
+            let pos = (self.scroll_x / (content_w - grid_w / z).max(1.0)).clamp(0.0, 1.0);
+            let tx = h_track.left() + (h_track.width() - tw) * pos;
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(tx + 1.0, h_track.top() + 2.0), Vec2::new(tw - 2.0, sb - 4.0)),
+                3.0,
+                t.icon_muted,
+            );
         }
 
         // Fill-handle & header resize drag handling
@@ -3154,30 +3224,22 @@ impl CommandHandler for ClearGridApp {
                 DispatchResult::Ok("Cleared cell".to_owned())
             }
             "home.copy" => {
-                self.model.clipboard = self
-                    .model
-                    .raw_of(self.selection.active_row, self.selection.active_col)
-                    .to_owned();
-                DispatchResult::Ok("Copied cell".to_owned())
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let (rows, cols) = self.model.copy_range(r0, c0, r1, c1);
+                DispatchResult::Ok(format!("Copied {rows}x{cols}"))
             }
             "home.cut" => {
-                self.model.clipboard = self
-                    .model
-                    .raw_of(self.selection.active_row, self.selection.active_col)
-                    .to_owned();
-                self.model
-                    .set_cell_raw(self.selection.active_row, self.selection.active_col, "");
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let (rows, cols) = self.model.cut_range(r0, c0, r1, c1);
                 self.sync_formula_bar();
-                DispatchResult::Ok("Cut cell".to_owned())
+                DispatchResult::Ok(format!("Cut {rows}x{cols}"))
             }
             "home.paste" => {
-                let clip = self.model.clipboard.clone();
-                if !clip.is_empty() {
-                    self.model
-                        .set_cell_raw(self.selection.active_row, self.selection.active_col, &clip);
-                    self.sync_formula_bar();
-                }
-                DispatchResult::Ok("Pasted cell".to_owned())
+                let (rows, cols) = self
+                    .model
+                    .paste_range(self.selection.active_row, self.selection.active_col);
+                self.sync_formula_bar();
+                DispatchResult::Ok(format!("Pasted {rows}x{cols}"))
             }
             "home.bold" => {
                 let (r, c) = (self.selection.active_row, self.selection.active_col);
@@ -3252,6 +3314,24 @@ impl CommandHandler for ClearGridApp {
                 self.model.add_sheet();
                 DispatchResult::Ok(format!("Added {}", self.model.sheet_name))
             }
+            "data.sort_asc" => {
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                self.model.sort_range(r0, c0, r1, c1, self.selection.active_col, true);
+                self.sync_formula_bar();
+                DispatchResult::Ok(self.model.status_msg.clone())
+            }
+            "data.sort_desc" => {
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                self.model.sort_range(r0, c0, r1, c1, self.selection.active_col, false);
+                self.sync_formula_bar();
+                DispatchResult::Ok(self.model.status_msg.clone())
+            }
+            "data.dedupe" => {
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                self.model.dedupe_range(r0, c0, r1, c1);
+                self.sync_formula_bar();
+                DispatchResult::Ok(self.model.status_msg.clone())
+            }
             "data.filter" => {
                 self.filter_active = !self.filter_active;
                 DispatchResult::Ok(format!("Filter={}", self.filter_active))
@@ -3264,6 +3344,10 @@ impl CommandHandler for ClearGridApp {
                 self.model
                     .toggle_xray(self.selection.active_row, self.selection.active_col);
                 DispatchResult::Ok("Toggled X-Ray".to_owned())
+            }
+            "formulas.heatmap" => {
+                self.model.toggle_heatmap_panel();
+                DispatchResult::Ok(self.model.status_msg.clone())
             }
             "formulas.show" => {
                 self.show_formulas = !self.show_formulas;
@@ -3311,11 +3395,16 @@ impl CommandHandler for ClearGridApp {
                 self.show_headers = !self.show_headers;
                 DispatchResult::Ok(format!("Headers={}", self.show_headers))
             }
+            "view.theme_toggle" => {
+                self.theme_mode = self.theme_mode.toggle();
+                self.tokens = Tokens::for_mode(self.theme_mode);
+                DispatchResult::Ok(format!("theme={}", self.theme_mode.as_str()))
+            }
             "view.freeze" => {
                 self.freeze_panes = !self.freeze_panes;
                 DispatchResult::Ok(format!("Freeze={}", self.freeze_panes))
             }
-            other => DispatchResult::Ok(format!("queued:{other}")),
+            other => DispatchResult::UnknownCommand(other.to_owned()),
         }
     }
 }
@@ -3371,5 +3460,168 @@ impl eframe::App for ClearGridApp {
                 ctx.request_repaint();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_app() -> ClearGridApp {
+        let model = DesktopModel::new();
+        let formula_text = model.raw_of(1, 1).to_owned();
+        ClearGridApp {
+            screen: Screen::Grid,
+            theme_mode: ThemeMode::Light,
+            tokens: Tokens::light(),
+            model,
+            active_ribbon_tab: 0,
+            rows: AxisLayout::new(MAX_ROWS, DEFAULT_ROW_H),
+            cols: AxisLayout::new(MAX_COLS, DEFAULT_COL_W),
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            zoom: 1.0,
+            show_gridlines: true,
+            show_headers: true,
+            show_formula_bar: true,
+            show_ruler: false,
+            show_formulas: false,
+            freeze_panes: false,
+            print_grid: false,
+            print_headers: false,
+            landscape: false,
+            filter_active: false,
+            protected: false,
+            autosave: false,
+            view_mode: 0,
+            draw_mode: 0,
+            recording_macro: false,
+            format_painter_style: None,
+            selection: Selection::range(1, 1, 1, 1),
+            formula_text,
+            formula_editing: false,
+            inline_editing: false,
+            inline_buf: String::new(),
+            inline_focus_req: false,
+            format_dialog: FormatDialogState::default(),
+            find_dialog: FindDialogState::default(),
+            cond_dialog: CondFmtDialogState::default(),
+            validation_dialog: ValidationDialogState::default(),
+            palette: CommandPaletteState::default(),
+            settings_dialog: SettingsDialogState::default(),
+            insert_fn_dialog: InsertFnDialogState::default(),
+            name_mgr_dialog: NameManagerState::default(),
+            goal_seek_dialog: GoalSeekDialogState::default(),
+            text_cols_dialog: TextToColsDialogState::default(),
+            chart_dialog: ChartBuilderDialogState::default(),
+            pivot_pane: PivotPaneState::default(),
+            print_dialog: PrintPreviewDialogState::default(),
+            comment_dialog: CommentDialogState::default(),
+            help_dialog: HelpDialogState::default(),
+            start_tab: 0,
+            start_search: String::new(),
+            context_menu_pos: None,
+            renaming_sheet: None,
+            rename_buf: String::new(),
+            resizing_col: None,
+            resizing_row: None,
+            fill_dragging: false,
+            fill_target: None,
+            selecting_drag: false,
+            select_anchor: None,
+            snapshot_path: None,
+            snapshot_warmup: 0,
+            snapshot_requested: false,
+            pending_screenshot_reply: None,
+            control: None,
+            bench_frames: None,
+            bench_done: 0,
+            bench_start: None,
+        }
+    }
+
+    #[test]
+    fn all_catalog_commands_handled_without_queued_fallback() {
+        let mut app = test_app();
+        let skip_native_dialogs = ["file.open", "file.save", "data.from_csv"];
+        let mut checked = 0usize;
+        for spec in agent_bridge::COMMAND_CATALOG {
+            if skip_native_dialogs.contains(&spec.id) {
+                continue;
+            }
+            let res = dispatch_command(&mut app, spec.id, "");
+            match &res {
+                DispatchResult::Ok(msg) => {
+                    assert!(
+                        !msg.starts_with("queued:"),
+                        "command {} fell back to queued no-op: {msg}",
+                        spec.id
+                    );
+                }
+                other => panic!("command {} returned non-Ok: {other:?}", spec.id),
+            }
+            checked += 1;
+        }
+        assert!(checked >= 79, "expected >= 79 dispatched commands, got {checked}");
+        assert_eq!(
+            app.execute("nonexistent.cmd", ""),
+            DispatchResult::UnknownCommand("nonexistent.cmd".to_owned())
+        );
+    }
+
+    #[test]
+    fn range_clipboard_sort_dedupe_and_pivot_col() {
+        let mut app = test_app();
+        app.model.raw_cells.clear();
+        app.model.set_cell_raw(1, 1, "Item");
+        app.model.set_cell_raw(1, 2, "Val");
+        app.model.set_cell_raw(2, 1, "B");
+        app.model.set_cell_raw(2, 2, "20");
+        app.model.set_cell_raw(3, 1, "A");
+        app.model.set_cell_raw(3, 2, "10");
+        app.model.set_cell_raw(4, 1, "B");
+        app.model.set_cell_raw(4, 2, "20");
+
+        // Multi-cell copy/paste
+        app.selection = Selection::range(2, 1, 3, 2);
+        let _ = dispatch_command(&mut app, "home.copy", "");
+        app.selection = Selection::range(6, 1, 6, 1);
+        let _ = dispatch_command(&mut app, "home.paste", "");
+        assert_eq!(app.model.raw_of(6, 1), "B");
+        assert_eq!(app.model.raw_of(7, 2), "10");
+
+        // Sort descending on col 2 (rows 2..=4)
+        app.selection = Selection::range(2, 1, 4, 2);
+        let _ = dispatch_command(&mut app, "data.sort_desc", "");
+        assert_eq!(app.model.raw_of(2, 2), "20");
+        assert_eq!(app.model.raw_of(4, 2), "10");
+
+        // Dedupe removes duplicate ("B", "20")
+        let _ = dispatch_command(&mut app, "data.dedupe", "");
+        assert!(app.model.status_msg.contains("Removed 1"), "got {}", app.model.status_msg);
+
+        // Pivot writes to first empty col right of table
+        let dst = app.model.first_empty_col_right_of(4);
+        assert!(dst >= 5);
+
+        // Heatmap opens panel
+        let _ = dispatch_command(&mut app, "formulas.heatmap", "");
+        assert_eq!(app.model.panel_kind, PanelKind::Heatmap);
+    }
+
+    #[test]
+    fn i18n_switches_to_uk_and_all_nine_locales_have_parity() {
+        assert_eq!(i18n_locales::supported_locales().len(), 9);
+        for code in i18n_locales::supported_locales() {
+            assert!(
+                i18n_locales::ui_key_parity_gaps(code).is_empty(),
+                "locale {code} missing UI keys"
+            );
+        }
+        assert_eq!(i18n_locales::ui_text("en", "options_title"), "Options");
+        assert_eq!(i18n_locales::ui_text("uk", "options_title"), "Параметри");
+        assert_eq!(i18n_locales::ui_text("uk", "ctx_copy"), "Копіювати");
+        assert_eq!(i18n_locales::ui_text("uk", "start_new"), "Створити");
+        assert_eq!(i18n_locales::ui_text("de", "options_title"), "Optionen");
     }
 }

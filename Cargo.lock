@@ -614,6 +614,7 @@ dependencies = [
  "egui",
  "engine-core",
  "functions-core",
+ "i18n-locales",
  "legacy-formats",
  "png 0.17.16",
  "rfd",
