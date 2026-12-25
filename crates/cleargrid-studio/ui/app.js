@@ -2,8 +2,11 @@
 (function () {
   const { esc, ic, renderBackstage, renderPivotPane, renderBottomDrawer, renderChartSvg } = window.CG_VIEWS;
   const invoke = (cmd, args) => {
-    if (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) {
-      return window.__TAURI__.core.invoke(cmd, args || {});
+    const tauriInvoke =
+      (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) ||
+      (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
+    if (tauriInvoke) {
+      return tauriInvoke(cmd, args || {});
     }
     // Headless DOM verification bridge (only populated by automated browser test harness)
     if (window.__CG_MOCK_INVOKE__) return window.__CG_MOCK_INVOKE__(cmd, args || {});

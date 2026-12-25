@@ -99,9 +99,9 @@ cargo build --release -p cleargrid-desktop --offline
 
 | Metric | `cleargrid-studio` (Tauri v2 + WebView2) | `cleargrid-desktop` (`egui` / `glow`) |
 |---|---|---|
-| Release binary size | `6.66 MB` (`ClearGrid-Studio.exe`) | `6.45 MB` (`ClearGrid-W2.exe`) |
-| Host process RAM | `27.02 MB` WS / `5.57 MB` Private | `87.30 MB` WS / `87.91 MB` Private |
-| **Total RAM incl. WebView2 (7 procs)** | **`347.03 MB` WS / `159.67 MB` Private** | **`87.30 MB` WS / `87.91 MB` Private** |
+| Release binary size | `6.76 MB` (`ClearGrid-Studio.exe`) | `6.45 MB` (`ClearGrid-W2.exe`) |
+| Host process RAM | `27.30 MB` WS / `5.70 MB` Private | `87.30 MB` WS / `87.91 MB` Private |
+| **Total RAM incl. WebView2 (7 procs)** | **`389.33 MB` WS / `230.01 MB` Private** | **`87.30 MB` WS / `87.91 MB` Private** |
 | Scroll FPS (1000×50 unvirtualized DOM) | `25.1 FPS` (`39.78 ms/frame`, 50,000 `<td>` nodes) | `99.8 FPS` (`10.02 ms/frame`) |
 | JS/WebView console errors | `0` (verified via CDP E2E `14/14`) | N/A |
 
@@ -114,6 +114,6 @@ cargo build --release -p cleargrid-desktop --offline
 ## Honest Limitations
 
 - **`cleargrid-studio` grid virtualization:** current HTML `<table>` renders 32×16 cells quickly; loading 50,000 unvirtualized `<td>` nodes (1000×50) drops scroll to `25.1 FPS` (`39.78 ms/frame`). Virtual scrolling or canvas grid rendering is required for large sheets in WebView2.
-- **Total WebView2 footprint:** `ClearGrid-Studio.exe` host is only `27.02 MB` WS, but the full 7-process WebView2 tree uses **`347.03 MB` WS / `159.67 MB` Private**. Use `cleargrid-desktop` (`egui`) when low RAM (`87 MB`) and ~100 FPS scrolling matter most.
+- **Total WebView2 footprint:** `ClearGrid-Studio.exe` host is only `27.30 MB` WS, but the full 7-process WebView2 tree uses **`389.33 MB` WS / `230.01 MB` Private**. Use `cleargrid-desktop` (`egui`) when low RAM (`87 MB`) and ~100 FPS scrolling matter most.
 - **Border XML styles:** `xlsx-io::SheetModel` round-trips `numFmt`, font (`name`/`size`/`bold`/`italic`/`color`), fill color, and alignment (`horizontal`/`vertical`/`wrapText`), plus comments, conditional formatting, AutoFilter, freeze panes, col widths, and charts; cell borders and underline/strikethrough are not yet serialized into `xl/styles.xml`.
 - `WEBSERVICE` / `IMPORT*` remain intentionally sandboxed offline.
