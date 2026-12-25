@@ -84,6 +84,8 @@ pub struct ClearGridApp {
     resizing_row: Option<(u32, f32, u32)>,
     fill_dragging: bool,
     fill_target: Option<(u32, u32)>,
+    selecting_drag: bool,
+    select_anchor: Option<(u32, u32)>,
     // Vision / automation
     snapshot_path: Option<PathBuf>,
     snapshot_warmup: u32,
@@ -161,6 +163,8 @@ impl ClearGridApp {
             resizing_row: None,
             fill_dragging: false,
             fill_target: None,
+            selecting_drag: false,
+            select_anchor: None,
             snapshot_path: opts.snapshot_path,
             snapshot_warmup: 0,
             snapshot_requested: false,
@@ -330,15 +334,62 @@ impl ClearGridApp {
         }
 
         if self.screen == Screen::Grid && !self.formula_editing && !ctx.wants_keyboard_input() {
-            let (up, dn, lt, rt) = ctx.input(|i| {
+            // TSV Copy / Cut / Paste via egui clipboard events
+            let (copy_ev, cut_ev, paste_text) = ctx.input(|i| {
+                let mut copy = false;
+                let mut cut = false;
+                let mut paste = None;
+                for ev in &i.events {
+                    match ev {
+                        egui::Event::Copy => copy = true,
+                        egui::Event::Cut => cut = true,
+                        egui::Event::Paste(s) => paste = Some(s.clone()),
+                        _ => {}
+                    }
+                }
+                (copy, cut, paste)
+            });
+            if copy_ev {
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let tsv = self.export_selection_tsv(r0, c0, r1, c1);
+                ctx.copy_text(tsv.clone());
+                self.model.clipboard = tsv;
+                self.model.status_msg = "Copied selection (TSV)".to_owned();
+            } else if cut_ev {
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let tsv = self.export_selection_tsv(r0, c0, r1, c1);
+                ctx.copy_text(tsv.clone());
+                self.model.clipboard = tsv;
+                for rr in r0..=r1 {
+                    for cc in c0..=c1 {
+                        self.model.set_cell_raw(rr, cc, "");
+                    }
+                }
+                self.sync_formula_bar();
+                self.model.status_msg = "Cut selection (TSV)".to_owned();
+            } else if let Some(tsv) = paste_text {
+                self.import_tsv_at(self.selection.active_row, self.selection.active_col, &tsv);
+                self.sync_formula_bar();
+                self.model.status_msg = "Pasted TSV".to_owned();
+            }
+
+            let (up, dn, lt, rt, shift) = ctx.input(|i| {
                 (
                     i.key_pressed(Key::ArrowUp),
                     i.key_pressed(Key::ArrowDown),
                     i.key_pressed(Key::ArrowLeft),
                     i.key_pressed(Key::ArrowRight),
+                    i.modifiers.shift,
                 )
             });
-            let (mut r, mut c) = (self.selection.active_row, self.selection.active_col);
+            let (mut r, mut c) = if shift {
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let end_r = if self.selection.active_row == r0 { r1 } else { r0 };
+                let end_c = if self.selection.active_col == c0 { c1 } else { c0 };
+                (end_r, end_c)
+            } else {
+                (self.selection.active_row, self.selection.active_col)
+            };
             let mut moved = false;
             if up {
                 r = r.saturating_sub(1).max(1);
@@ -357,8 +408,39 @@ impl ClearGridApp {
                 moved = true;
             }
             if moved {
-                self.selection = Selection::range(r, c, r, c);
-                self.sync_formula_bar();
+                if shift {
+                    self.selection = Selection::range(
+                        self.selection.active_row,
+                        self.selection.active_col,
+                        r,
+                        c,
+                    );
+                } else {
+                    self.selection = Selection::range(r, c, r, c);
+                    self.sync_formula_bar();
+                }
+            }
+        }
+    }
+
+    fn export_selection_tsv(&self, r0: u32, c0: u32, r1: u32, c1: u32) -> String {
+        let mut lines = Vec::new();
+        for r in r0..=r1 {
+            let mut cols = Vec::new();
+            for c in c0..=c1 {
+                cols.push(self.model.raw_of(r, c));
+            }
+            lines.push(cols.join("\t"));
+        }
+        lines.join("\n")
+    }
+
+    fn import_tsv_at(&mut self, start_r: u32, start_c: u32, tsv: &str) {
+        for (ri, line) in tsv.lines().enumerate() {
+            for (ci, val) in line.split('\t').enumerate() {
+                let rr = (start_r + ri as u32).min(MAX_ROWS);
+                let cc = (start_c + ci as u32).min(MAX_COLS);
+                self.model.set_cell_raw(rr, cc, val);
             }
         }
     }
@@ -929,70 +1011,140 @@ impl ClearGridApp {
                     self.draw_dense_home_ribbon(ctx, ui);
                     return;
                 }
+                let tab_idx = self.active_ribbon_tab;
                 let mut fired: Option<&'static str> = None;
-                ui.horizontal_centered(|ui| {
-                    let active_style = self.model.style_of(self.selection.active_row, self.selection.active_col);
-                    for item in active_items {
-                        let is_active = match item.command_id {
-                            "home.bold" => active_style.bold,
-                            "home.italic" => active_style.italic,
-                            "home.underline" => active_style.underline,
-                            "page.print_grid" => self.print_grid,
-                            "page.print_headers" => self.print_headers,
-                            "page.orientation" => self.landscape,
-                            "data.filter" => self.filter_active,
-                            "formulas.show" => self.show_formulas,
-                            "review.protect" => self.protected,
-                            "review.risk" => self.model.panel_kind == PanelKind::Risk,
-                            "view.gridlines" => self.show_gridlines,
-                            "view.headers" => self.show_headers,
-                            "view.freeze" => self.freeze_panes,
-                            "formulas.xray" => self.model.panel_kind == PanelKind::XRay,
-                            "review.pr_diff" => self.model.panel_kind == PanelKind::PrDiff,
-                            _ => false,
-                        };
-                        match item.kind {
-                            RibbonItemKind::Big => {
-                                if widgets::big_button(ui, &t, item.icon, item.label, is_active)
-                                    .on_hover_text(item.command_id)
-                                    .clicked()
-                                {
-                                    fired = Some(item.command_id);
+                let active_style = self.model.style_of(self.selection.active_row, self.selection.active_col);
+                ui.horizontal(|ui| {
+                    let groups: Vec<(&'static str, &[RibbonItemSpec])> = match tab_idx {
+                        0 => vec![
+                            ("Workbook", &active_items[0..3]),
+                            ("Workspace", &active_items[4..]),
+                        ],
+                        2 => vec![
+                            ("Tables", &active_items[0..2]),
+                            ("Charts", &active_items[3..4]),
+                            ("Elements", &active_items[5..]),
+                        ],
+                        3 => vec![
+                            ("Page Setup", &active_items[0..3]),
+                            ("Sheet Options", &active_items[4..]),
+                        ],
+                        4 => vec![
+                            ("Calculation", &active_items[0..1]),
+                            ("Auditing", &active_items[2..4]),
+                            ("Display", &active_items[4..]),
+                        ],
+                        5 => vec![
+                            ("Sort & Filter", &active_items[0..4]),
+                            ("Data Tools", &active_items[4..]),
+                        ],
+                        6 => vec![
+                            ("Agent Sandbox", &active_items[0..3]),
+                            ("Protection", &active_items[4..]),
+                        ],
+                        7 => vec![
+                            ("Appearance", &active_items[0..1]),
+                            ("Zoom", &active_items[2..5]),
+                            ("Window", &active_items[6..]),
+                        ],
+                        _ => vec![("Actions", active_items)],
+                    };
+                    for (group_name, group_items) in groups {
+                        widgets::ribbon_group(ui, &t, group_name, |ui| {
+                            let mut i = 0;
+                            while i < group_items.len() {
+                                let item = &group_items[i];
+                                if item.kind == RibbonItemKind::Separator {
+                                    i += 1;
+                                    continue;
                                 }
-                            }
-                            RibbonItemKind::Small => {
-                                if widgets::small_button(ui, &t, item.icon, item.label, item.width_hint)
-                                    .on_hover_text(item.command_id)
-                                    .clicked()
+                                // Stack consecutive Small items vertically in pairs for crisp density.
+                                if item.kind == RibbonItemKind::Small
+                                    && i + 1 < group_items.len()
+                                    && group_items[i + 1].kind == RibbonItemKind::Small
                                 {
-                                    fired = Some(item.command_id);
+                                    let next = &group_items[i + 1];
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        if widgets::small_button(ui, &t, item.icon, item.label, item.width_hint)
+                                            .on_hover_text(item.command_id)
+                                            .clicked()
+                                        {
+                                            fired = Some(item.command_id);
+                                        }
+                                        if widgets::small_button(ui, &t, next.icon, next.label, next.width_hint)
+                                            .on_hover_text(next.command_id)
+                                            .clicked()
+                                        {
+                                            fired = Some(next.command_id);
+                                        }
+                                    });
+                                    i += 2;
+                                    continue;
                                 }
-                            }
-                            RibbonItemKind::Toggle => {
-                                if widgets::toggle_button(
-                                    ui,
-                                    &t,
-                                    item.icon,
-                                    item.label,
-                                    item.width_hint,
-                                    is_active,
-                                )
-                                .on_hover_text(item.command_id)
-                                .clicked()
-                                {
-                                    fired = Some(item.command_id);
+                                let is_active = match item.command_id {
+                                    "home.bold" => active_style.bold,
+                                    "home.italic" => active_style.italic,
+                                    "home.underline" => active_style.underline,
+                                    "page.print_grid" => self.print_grid,
+                                    "page.print_headers" => self.print_headers,
+                                    "page.orientation" => self.landscape,
+                                    "data.filter" => self.filter_active,
+                                    "formulas.show" => self.show_formulas,
+                                    "review.protect" => self.protected,
+                                    "review.risk" => self.model.panel_kind == PanelKind::Risk,
+                                    "view.gridlines" => self.show_gridlines,
+                                    "view.headers" => self.show_headers,
+                                    "view.freeze" => self.freeze_panes,
+                                    "formulas.xray" => self.model.panel_kind == PanelKind::XRay,
+                                    "review.pr_diff" => self.model.panel_kind == PanelKind::PrDiff,
+                                    _ => false,
+                                };
+                                match item.kind {
+                                    RibbonItemKind::Big => {
+                                        if widgets::big_button(ui, &t, item.icon, item.label, is_active)
+                                            .on_hover_text(item.command_id)
+                                            .clicked()
+                                        {
+                                            fired = Some(item.command_id);
+                                        }
+                                    }
+                                    RibbonItemKind::Small => {
+                                        if widgets::small_button(ui, &t, item.icon, item.label, item.width_hint)
+                                            .on_hover_text(item.command_id)
+                                            .clicked()
+                                        {
+                                            fired = Some(item.command_id);
+                                        }
+                                    }
+                                    RibbonItemKind::Toggle => {
+                                        if widgets::toggle_button(
+                                            ui,
+                                            &t,
+                                            item.icon,
+                                            item.label,
+                                            item.width_hint,
+                                            is_active,
+                                        )
+                                        .on_hover_text(item.command_id)
+                                        .clicked()
+                                        {
+                                            fired = Some(item.command_id);
+                                        }
+                                    }
+                                    RibbonItemKind::Split => {
+                                        let (main_r, drop_r) = widgets::split_button(ui, &t, item.icon, item.label);
+                                        if main_r.on_hover_text(item.command_id).clicked()
+                                            || drop_r.on_hover_text(item.command_id).clicked()
+                                        {
+                                            fired = Some(item.command_id);
+                                        }
+                                    }
+                                    RibbonItemKind::Separator => {}
                                 }
+                                i += 1;
                             }
-                            RibbonItemKind::Split => {
-                                let (main_r, drop_r) = widgets::split_button(ui, &t, item.icon, item.label);
-                                if main_r.on_hover_text(item.command_id).clicked()
-                                    || drop_r.on_hover_text(item.command_id).clicked()
-                                {
-                                    fired = Some(item.command_id);
-                                }
-                            }
-                            RibbonItemKind::Separator => widgets::ribbon_separator(ui, &t),
-                        }
+                        });
                     }
                 });
                 if let Some(cmd) = fired {
@@ -1755,6 +1907,10 @@ impl ClearGridApp {
                 if fill_handle.expand(4.0).contains(pos) {
                     self.fill_dragging = true;
                     self.fill_target = None;
+                } else if self.show_headers && pos.x >= rect.left() && pos.x <= grid_origin.x && pos.y >= rect.top() && pos.y <= grid_origin.y {
+                    let max_r = self.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
+                    let max_c = self.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(1);
+                    self.selection = Selection::range(1, 1, max_r, max_c);
                 } else if self.show_headers && pos.y >= rect.top() && pos.y <= grid_origin.y && pos.x > grid_origin.x {
                     for col in c_first..=c_last {
                         let edge = grid_origin.x + (self.cols.offset_of(col) + u64::from(self.cols.size_of(col))) as f32 * z - self.scroll_x * z;
@@ -1771,6 +1927,13 @@ impl ClearGridApp {
                             break;
                         }
                     }
+                } else if pos.x > grid_origin.x && pos.y > grid_origin.y && rect.contains(pos) {
+                    let gx = (self.scroll_x + (pos.x - grid_origin.x) / z) as u64;
+                    let gy = (self.scroll_y + (pos.y - grid_origin.y) / z) as u64;
+                    if let (Some(row), Some(col)) = (self.rows.hit_test(gy), self.cols.hit_test(gx)) {
+                        self.selecting_drag = true;
+                        self.select_anchor = Some((row, col));
+                    }
                 }
             }
         }
@@ -1782,6 +1945,14 @@ impl ClearGridApp {
                 } else if let Some((row, start_y, orig_h)) = self.resizing_row {
                     let nh = (orig_h as f32 + (pos.y - start_y) / z).round().clamp(16.0, 220.0) as u32;
                     self.rows.set_size(row, nh);
+                } else if self.selecting_drag && pos.x > grid_origin.x && pos.y > grid_origin.y {
+                    let gx = (self.scroll_x + (pos.x - grid_origin.x) / z) as u64;
+                    let gy = (self.scroll_y + (pos.y - grid_origin.y) / z) as u64;
+                    if let (Some(ar), Some(ac)) = (self.select_anchor, self.select_anchor.map(|x| x.1)) {
+                        if let (Some(row), Some(col)) = (self.rows.hit_test(gy), self.cols.hit_test(gx)) {
+                            self.selection = Selection::range(ar.0, ac, row, col);
+                        }
+                    }
                 } else if self.fill_dragging && pos.x > grid_origin.x && pos.y > grid_origin.y {
                     let gx = (self.scroll_x + (pos.x - grid_origin.x) / z) as u64;
                     let gy = (self.scroll_y + (pos.y - grid_origin.y) / z) as u64;
@@ -1806,6 +1977,8 @@ impl ClearGridApp {
         if ptr_released {
             self.resizing_col = None;
             self.resizing_row = None;
+            self.selecting_drag = false;
+            self.select_anchor = None;
             if self.fill_dragging {
                 self.fill_dragging = false;
                 if let Some((tr, tc)) = self.fill_target.take() {
@@ -2075,6 +2248,26 @@ impl CommandHandler for ClearGridApp {
 
 impl eframe::App for ClearGridApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        // OS drag-and-drop file open
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
+        });
+        if let Some(path) = dropped.into_iter().next() {
+            match self.model.open_file(&path) {
+                Ok(()) => {
+                    self.screen = Screen::Grid;
+                    self.sync_formula_bar();
+                }
+                Err(e) => {
+                    self.model.status_msg = format!("Drop open error: {e}");
+                }
+            }
+        }
+
         self.poll_control(ctx);
         self.handle_shortcuts(ctx);
         self.process_screenshots(ctx);

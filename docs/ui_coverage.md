@@ -56,8 +56,8 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 - [x] Sheet tabs bar with `+` button to add sheets
 - [x] Sheet tab double-click inline rename
 - [x] Status bar with live `Avg / Sum / Count` selection aggregates and zoom controls
-- [ ] Multi-cell range drag selection & `Shift+Arrow` selection
+- [x] Multi-cell range drag selection & `Shift+Arrow` selection
 - [ ] In-cell floating edit box (double-click / `F2`)
 - [ ] Freeze pane split rendering
-- [ ] Clipboard OS integration (`Ctrl+C`/`Ctrl+X`/`Ctrl+V` with TSV)
-- [ ] Drag-and-drop file open from OS onto egui viewport
+- [x] Clipboard OS integration (`Ctrl+C`/`Ctrl+X`/`Ctrl+V` with TSV)
+- [x] Drag-and-drop file open from OS onto egui viewport

@@ -329,6 +329,7 @@ pub fn mini_btn(ui: &mut Ui, tokens: &Tokens, text: &str, width: f32, active: bo
 }
 
 /// Vertical hairline separator between ribbon groups.
+#[allow(dead_code)]
 pub fn ribbon_separator(ui: &mut Ui, tokens: &Tokens) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(9.0, BIG_BTN_H - 8.0), Sense::hover());
     if ui.is_rect_visible(rect) {
