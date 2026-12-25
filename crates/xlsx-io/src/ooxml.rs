@@ -67,11 +67,41 @@ pub struct SheetChartSpec {
     pub height: f32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct CellStyleSpec {
+    pub num_fmt: String,
+    pub font_name: String,
+    pub font_size: u16,
+    pub bold: bool,
+    pub italic: bool,
+    pub font_color: String,
+    pub fill_color: String,
+    pub h_align: String,
+    pub v_align: String,
+    pub wrap: bool,
+}
+
+impl CellStyleSpec {
+    pub fn is_default(&self) -> bool {
+        self.num_fmt.is_empty()
+            && self.font_name.is_empty()
+            && self.font_size == 0
+            && !self.bold
+            && !self.italic
+            && self.font_color.is_empty()
+            && self.fill_color.is_empty()
+            && self.h_align.is_empty()
+            && self.v_align.is_empty()
+            && !self.wrap
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SheetModel {
     pub name: String,
     pub visibility: String,
     pub cells: BTreeMap<CellCoord, CellEntry>,
+    pub cell_styles: BTreeMap<CellCoord, CellStyleSpec>,
     pub merges: Vec<String>,
     pub hidden_rows: Vec<u32>,
     pub hidden_cols: Vec<u32>,
@@ -91,6 +121,7 @@ impl SheetModel {
             name: name.into(),
             visibility: "visible".to_owned(),
             cells: BTreeMap::new(),
+            cell_styles: BTreeMap::new(),
             merges: Vec::new(),
             hidden_rows: Vec::new(),
             hidden_cols: Vec::new(),
@@ -213,6 +244,8 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
         sheet_has_drawing.push(!s.charts.is_empty());
     }
     let has_any_cf = pkg.sheets.iter().any(|s| !s.cond_rules.is_empty());
+    let has_any_styles = pkg.sheets.iter().any(|s| !s.cell_styles.is_empty());
+    let write_styles = has_any_cf || has_any_styles;
 
     let mut ct_xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
@@ -224,7 +257,7 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
     ct_xml.push_str(&format!(
         "<Override PartName=\"/xl/workbook.xml\" ContentType=\"{main_ct}\"/>"
     ));
-    if has_any_cf {
+    if write_styles {
         ct_xml.push_str(
             "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>",
         );
@@ -275,7 +308,7 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
             i + 1
         ));
     }
-    if has_any_cf {
+    if write_styles {
         wb_rels.push_str(&format!(
             "<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>",
             pkg.sheets.len() + 1
@@ -302,22 +335,153 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
         sheet_cf_dxf_ids.push(ids);
     }
 
-    if has_any_cf {
+    // Build deduplicated cellXfs table for cell-level styles (numFmt, font, fill, alignment).
+    let mut num_fmts: Vec<String> = Vec::new();
+    let mut fonts: Vec<(String, u16, bool, bool, String)> = vec![("Calibri".to_owned(), 11, false, false, String::new())];
+    let mut fills: Vec<String> = vec![String::new(), "gray125".to_owned()];
+    let mut xfs: Vec<(u32, usize, usize, String, String, bool)> = vec![(0, 0, 0, String::new(), String::new(), false)];
+    let mut xf_lookup: std::collections::HashMap<CellStyleSpec, usize> = std::collections::HashMap::new();
+    let mut sheet_cell_xfs: Vec<BTreeMap<CellCoord, usize>> = Vec::with_capacity(pkg.sheets.len());
+
+    fn norm_argb(hex: &str) -> String {
+        let h = hex.trim().trim_start_matches('#').to_ascii_uppercase();
+        if h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+            format!("FF{h}")
+        } else if h.len() == 8 && h.bytes().all(|b| b.is_ascii_hexdigit()) {
+            h
+        } else {
+            String::new()
+        }
+    }
+
+    for s in &pkg.sheets {
+        let mut map = BTreeMap::new();
+        for (&coord, st) in &s.cell_styles {
+            if st.is_default() {
+                continue;
+            }
+            let xf_id = if let Some(&existing) = xf_lookup.get(st) {
+                existing
+            } else {
+                let nf_id = if st.num_fmt.is_empty() || st.num_fmt.eq_ignore_ascii_case("General") {
+                    0u32
+                } else if let Some(pos) = num_fmts.iter().position(|n| n == &st.num_fmt) {
+                    164 + pos as u32
+                } else {
+                    let id = 164 + num_fmts.len() as u32;
+                    num_fmts.push(st.num_fmt.clone());
+                    id
+                };
+                let fkey = (
+                    if st.font_name.is_empty() { "Calibri".to_owned() } else { st.font_name.clone() },
+                    if st.font_size == 0 { 11 } else { st.font_size },
+                    st.bold,
+                    st.italic,
+                    norm_argb(&st.font_color),
+                );
+                let font_id = if let Some(pos) = fonts.iter().position(|f| f == &fkey) {
+                    pos
+                } else {
+                    fonts.push(fkey);
+                    fonts.len() - 1
+                };
+                let fill_argb = norm_argb(&st.fill_color);
+                let fill_id = if fill_argb.is_empty() {
+                    0
+                } else if let Some(pos) = fills.iter().position(|f| f == &fill_argb) {
+                    pos
+                } else {
+                    fills.push(fill_argb);
+                    fills.len() - 1
+                };
+                let id = xfs.len();
+                xfs.push((nf_id, font_id, fill_id, st.h_align.clone(), st.v_align.clone(), st.wrap));
+                xf_lookup.insert(st.clone(), id);
+                id
+            };
+            map.insert(coord, xf_id);
+        }
+        sheet_cell_xfs.push(map);
+    }
+
+    if write_styles {
         let mut styles_xml = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
-<fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>\
-<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>\
-<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>\
-<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>\
-<cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs>\
-<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>",
+<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
         );
-        styles_xml.push_str(&format!("<dxfs count=\"{}\">", dxfs.len()));
-        for d in &dxfs {
-            styles_xml.push_str(d);
+        if !num_fmts.is_empty() {
+            styles_xml.push_str(&format!("<numFmts count=\"{}\">", num_fmts.len()));
+            for (idx, code) in num_fmts.iter().enumerate() {
+                styles_xml.push_str(&format!(
+                    "<numFmt numFmtId=\"{}\" formatCode=\"{}\"/>",
+                    164 + idx,
+                    xml_escape(code)
+                ));
+            }
+            styles_xml.push_str("</numFmts>");
         }
-        styles_xml.push_str("</dxfs></styleSheet>");
+        styles_xml.push_str(&format!("<fonts count=\"{}\">", fonts.len()));
+        for (fname, fsz, bold, italic, fcol) in &fonts {
+            styles_xml.push_str("<font>");
+            if *bold {
+                styles_xml.push_str("<b/>");
+            }
+            if *italic {
+                styles_xml.push_str("<i/>");
+            }
+            styles_xml.push_str(&format!("<sz val=\"{fsz}\"/>"));
+            if !fcol.is_empty() {
+                styles_xml.push_str(&format!("<color rgb=\"{fcol}\"/>"));
+            }
+            styles_xml.push_str(&format!("<name val=\"{}\"/></font>", xml_escape(fname)));
+        }
+        styles_xml.push_str("</fonts>");
+        styles_xml.push_str(&format!("<fills count=\"{}\">", fills.len()));
+        for fill in &fills {
+            if fill.is_empty() {
+                styles_xml.push_str("<fill><patternFill patternType=\"none\"/></fill>");
+            } else if fill == "gray125" {
+                styles_xml.push_str("<fill><patternFill patternType=\"gray125\"/></fill>");
+            } else {
+                styles_xml.push_str(&format!(
+                    "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"{fill}\"/><bgColor indexed=\"64\"/></patternFill></fill>"
+                ));
+            }
+        }
+        styles_xml.push_str("</fills>");
+        styles_xml.push_str(
+            "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>\
+<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>",
+        );
+        styles_xml.push_str(&format!("<cellXfs count=\"{}\">", xfs.len()));
+        for (nf_id, font_id, fill_id, ha, va, wrap) in &xfs {
+            let apply_nf = if *nf_id > 0 { " applyNumberFormat=\"1\"" } else { "" };
+            let apply_f = if *font_id > 0 { " applyFont=\"1\"" } else { "" };
+            let apply_fl = if *fill_id > 0 { " applyFill=\"1\"" } else { "" };
+            let has_align = !ha.is_empty() || !va.is_empty() || *wrap;
+            let apply_al = if has_align { " applyAlignment=\"1\"" } else { "" };
+            if has_align {
+                let ha_a = if ha.is_empty() { String::new() } else { format!(" horizontal=\"{}\"", xml_escape(ha)) };
+                let va_a = if va.is_empty() { String::new() } else { format!(" vertical=\"{}\"", xml_escape(va)) };
+                let wr_a = if *wrap { " wrapText=\"1\"" } else { "" };
+                styles_xml.push_str(&format!(
+                    "<xf numFmtId=\"{nf_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"0\" xfId=\"0\"{apply_nf}{apply_f}{apply_fl}{apply_al}><alignment{ha_a}{va_a}{wr_a}/></xf>"
+                ));
+            } else {
+                styles_xml.push_str(&format!(
+                    "<xf numFmtId=\"{nf_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"0\" xfId=\"0\"{apply_nf}{apply_f}{apply_fl}/>"
+                ));
+            }
+        }
+        styles_xml.push_str("</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>");
+        if !dxfs.is_empty() {
+            styles_xml.push_str(&format!("<dxfs count=\"{}\">", dxfs.len()));
+            for d in &dxfs {
+                styles_xml.push_str(d);
+            }
+            styles_xml.push_str("</dxfs>");
+        }
+        styles_xml.push_str("</styleSheet>");
         parts.insert("xl/styles.xml".to_owned(), styles_xml.into_bytes());
     }
 
@@ -412,11 +576,19 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
             };
             s_xml.push_str(&format!("<row r=\"{r}\"{hidden_attr}>"));
             for (coord, entry) in cells {
-                s_xml.push_str(&format_cell_xml(
+                let mut cell_xml = format_cell_xml(
                     &coord.format_a1(),
                     &entry.value,
                     entry.formula.as_deref(),
-                ));
+                );
+                if let Some(&xf_id) = sheet_cell_xfs.get(i).and_then(|m| m.get(&coord)) {
+                    if xf_id > 0 {
+                        let needle = format!("<c r=\"{}\"", coord.format_a1());
+                        let repl = format!("<c r=\"{}\" s=\"{xf_id}\"", coord.format_a1());
+                        cell_xml = cell_xml.replacen(&needle, &repl, 1);
+                    }
+                }
+                s_xml.push_str(&cell_xml);
             }
             s_xml.push_str("</row>");
         }
@@ -589,10 +761,13 @@ pub fn read_package(bytes: &[u8], limits: &ZipLimits) -> Result<WorkbookPackage,
     parts.remove("_rels/.rels");
     parts.remove("xl/_rels/workbook.xml.rels");
 
-    let dxfs_presets = if let Some(st_raw) = parts.get("xl/styles.xml") {
-        std::str::from_utf8(st_raw).ok().map(parse_dxf_presets).unwrap_or_default()
+    let (dxfs_presets, parsed_xfs) = if let Some(st_raw) = parts.get("xl/styles.xml") {
+        std::str::from_utf8(st_raw)
+            .ok()
+            .map(|sx| (parse_dxf_presets(sx), parse_cell_xfs(sx)))
+            .unwrap_or_default()
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
 
     let shared_strings: Vec<String> = if let Some(sst_raw) = parts.remove("xl/sharedStrings.xml") {
@@ -638,7 +813,7 @@ pub fn read_package(bytes: &[u8], limits: &ZipLimits) -> Result<WorkbookPackage,
             let s_xml = std::str::from_utf8(&s_bytes)
                 .map_err(|_| PackageError::CorruptXml(format!("invalid utf8 {sheet_path}")))?;
             validate_xml_safety(s_xml)?;
-            parse_sheet_xml(s_xml, &shared_strings, &dxfs_presets, &mut sheet)?;
+            parse_sheet_xml(s_xml, &shared_strings, &dxfs_presets, &parsed_xfs, &mut sheet)?;
         }
 
         // Comments linked to this sheet
@@ -755,6 +930,7 @@ fn parse_sheet_xml(
     xml: &str,
     shared_strings: &[String],
     dxf_presets: &[String],
+    cell_xfs: &[CellStyleSpec],
     sheet: &mut SheetModel,
 ) -> Result<(), PackageError> {
     // Freeze panes.
@@ -884,6 +1060,15 @@ fn parse_sheet_xml(
 
         if let Some(r_ref) = extract_attr(tag, "r") {
             if let Ok(a1) = parse_a1_ref(&r_ref) {
+                if let Some(s_attr) = extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok()) {
+                    if s_attr > 0 {
+                        if let Some(spec) = cell_xfs.get(s_attr) {
+                            if !spec.is_default() {
+                                sheet.cell_styles.insert(a1.coord, spec.clone());
+                            }
+                        }
+                    }
+                }
                 let t_attr = extract_attr(tag, "t");
                 let formula = extract_element(body, "f").map(|s| xml_unescape(&s));
                 let val = match t_attr.as_deref() {
@@ -1150,4 +1335,114 @@ fn parse_chart_xml(xml: &str, pos_x: f32, pos_y: f32, width: f32, height: f32) -
         width,
         height,
     })
+}
+
+fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
+    let mut num_fmts: BTreeMap<u32, String> = BTreeMap::new();
+    let mut nf_rest = styles_xml;
+    while let Some(pos) = nf_rest.find("<numFmt ") {
+        let Some(end) = nf_rest[pos..].find("/>") else { break };
+        let tag = &nf_rest[pos..pos + end + 2];
+        if let (Some(id_s), Some(code)) = (extract_attr(tag, "numFmtId"), extract_attr(tag, "formatCode")) {
+            if let Ok(id) = id_s.parse::<u32>() {
+                num_fmts.insert(id, xml_unescape(&code));
+            }
+        }
+        nf_rest = &nf_rest[pos + end + 2..];
+    }
+
+    let mut fonts: Vec<(String, u16, bool, bool, String)> = Vec::new();
+    if let Some(fs) = styles_xml.find("<fonts") {
+        if let Some(fe) = styles_xml[fs..].find("</fonts>") {
+            let mut f_rest = &styles_xml[fs..fs + fe];
+            while let Some(p) = f_rest.find("<font>") {
+                let Some(e) = f_rest[p..].find("</font>") else { break };
+                let body = &f_rest[p + 6..p + e];
+                let bold = body.contains("<b/>") || body.contains("<b ");
+                let italic = body.contains("<i/>") || body.contains("<i ");
+                let sz = body
+                    .find("<sz ")
+                    .and_then(|sp| body[sp..].find("/>").map(|se| &body[sp..sp + se + 2]))
+                    .and_then(|t| extract_attr(t, "val"))
+                    .and_then(|v| v.parse::<u16>().ok())
+                    .unwrap_or(0);
+                let name = body
+                    .find("<name ")
+                    .and_then(|sp| body[sp..].find("/>").map(|se| &body[sp..sp + se + 2]))
+                    .and_then(|t| extract_attr(t, "val"))
+                    .map(|s| xml_unescape(&s))
+                    .unwrap_or_default();
+                let color = body
+                    .find("<color ")
+                    .and_then(|sp| body[sp..].find("/>").map(|se| &body[sp..sp + se + 2]))
+                    .and_then(|t| extract_attr(t, "rgb"))
+                    .unwrap_or_default();
+                fonts.push((name, sz, bold, italic, color));
+                f_rest = &f_rest[p + e + 7..];
+            }
+        }
+    }
+
+    let mut fills: Vec<String> = Vec::new();
+    if let Some(fls) = styles_xml.find("<fills") {
+        if let Some(fle) = styles_xml[fls..].find("</fills>") {
+            let mut fl_rest = &styles_xml[fls..fls + fle];
+            while let Some(p) = fl_rest.find("<fill>") {
+                let Some(e) = fl_rest[p..].find("</fill>") else { break };
+                let body = &fl_rest[p + 6..p + e];
+                let rgb = body
+                    .find("<fgColor ")
+                    .and_then(|sp| body[sp..].find("/>").map(|se| &body[sp..sp + se + 2]))
+                    .and_then(|t| extract_attr(t, "rgb"))
+                    .unwrap_or_default();
+                fills.push(rgb);
+                fl_rest = &fl_rest[p + e + 7..];
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let Some(xs) = styles_xml.find("<cellXfs") else { return out };
+    let Some(xe) = styles_xml[xs..].find("</cellXfs>") else { return out };
+    let mut x_rest = &styles_xml[xs..xs + xe];
+    while let Some(p) = x_rest.find("<xf ") {
+        let Some(open_end) = x_rest[p..].find('>') else { break };
+        let tag = &x_rest[p..p + open_end + 1];
+        let (body, next_off) = if tag.ends_with("/>") {
+            ("", p + open_end + 1)
+        } else if let Some(cl) = x_rest[p + open_end + 1..].find("</xf>") {
+            (&x_rest[p + open_end + 1..p + open_end + 1 + cl], p + open_end + 1 + cl + 5)
+        } else {
+            ("", p + open_end + 1)
+        };
+        let nf_id = extract_attr(tag, "numFmtId").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+        let font_id = extract_attr(tag, "fontId").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+        let fill_id = extract_attr(tag, "fillId").and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+        let num_fmt = num_fmts.get(&nf_id).cloned().unwrap_or_default();
+        let (font_name, font_size, bold, italic, font_color) = fonts.get(font_id).cloned().unwrap_or_default();
+        let fill_color = fills.get(fill_id).cloned().unwrap_or_default();
+        let (mut h_align, mut v_align, mut wrap) = (String::new(), String::new(), false);
+        if let Some(ap) = body.find("<alignment ") {
+            if let Some(ae) = body[ap..].find("/>") {
+                let atag = &body[ap..ap + ae + 2];
+                h_align = extract_attr(atag, "horizontal").unwrap_or_default();
+                v_align = extract_attr(atag, "vertical").unwrap_or_default();
+                wrap = extract_attr(atag, "wrapText").as_deref() == Some("1");
+            }
+        }
+        out.push(CellStyleSpec {
+            num_fmt,
+            font_name,
+            font_size,
+            bold,
+            italic,
+            font_color,
+            fill_color,
+            h_align,
+            v_align,
+            wrap,
+        });
+        x_rest = &x_rest[next_off..];
+    }
+    out
 }

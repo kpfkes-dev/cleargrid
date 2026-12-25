@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 use xlsx_io::{
-    export_cgrid, import_cgrid, read_package, write_package, CellEntry, PackageKind,
+    export_cgrid, import_cgrid, read_package, write_package, CellEntry, CellStyleSpec, PackageKind,
     SheetChartSpec, SheetComment, SheetCondRule, SheetModel, WorkbookPackage, ZipLimits,
 };
 
@@ -3568,10 +3568,48 @@ impl StudioState {
                 .iter()
                 .map(|(&c, &w)| (c + 1, w as f64 / 7.5))
                 .collect();
+            let mut cell_styles = BTreeMap::new();
+            for (&(r, c), m) in &ex.meta {
+                let nf_code = match m.num_fmt.as_str() {
+                    "custom" => m.custom_fmt.clone(),
+                    "currency" | "accounting" => "$#,##0.00".to_owned(),
+                    "percent" => "0%".to_owned(),
+                    "percent1" => "+0.0%;-0.0%;0.0%".to_owned(),
+                    "percent2" => "0.00%".to_owned(),
+                    "comma" => "#,##0.00".to_owned(),
+                    "number0" => "#,##0".to_owned(),
+                    "number2" => "0.00".to_owned(),
+                    "integer" => "0".to_owned(),
+                    "scientific" => "0.00E+00".to_owned(),
+                    "date" => "d-mmm-yy".to_owned(),
+                    "time" => "hh:mm".to_owned(),
+                    _ => String::new(),
+                };
+                let ha = if m.h_align == "auto" { String::new() } else { m.h_align.clone() };
+                let va = if m.v_align == "middle" { String::new() } else { m.v_align.clone() };
+                let spec = CellStyleSpec {
+                    num_fmt: nf_code,
+                    font_name: if m.font_family == "Inter" { String::new() } else { m.font_family.clone() },
+                    font_size: if m.font_size == 11 { 0 } else { m.font_size },
+                    bold: m.bold,
+                    italic: m.italic,
+                    font_color: m.fg_color.clone(),
+                    fill_color: m.bg_color.clone(),
+                    h_align: ha,
+                    v_align: va,
+                    wrap: m.wrap,
+                };
+                if !spec.is_default() {
+                    if let Ok(coord) = CellCoord::new(r + 1, c + 1) {
+                        cell_styles.insert(coord, spec);
+                    }
+                }
+            }
             sheets.push(SheetModel {
                 name: s_name.clone(),
                 visibility: "visible".to_owned(),
                 cells,
+                cell_styles,
                 merges: ex.merged.iter().map(|&(a, b, c, d)| range_a1(a, b, c, d)).collect(),
                 hidden_rows: ex.hidden_rows.iter().copied().collect(),
                 hidden_cols: ex.hidden_cols.iter().copied().collect(),
@@ -3607,6 +3645,55 @@ impl StudioState {
                 if !raw.is_empty() {
                     ex.raw_cells.insert((coord.row.saturating_sub(1), coord.col.saturating_sub(1)), raw);
                 }
+            }
+            for (coord, st) in &sh.cell_styles {
+                let r = coord.row.saturating_sub(1);
+                let c = coord.col.saturating_sub(1);
+                let m = ex.meta.entry((r, c)).or_default();
+                if !st.num_fmt.is_empty() {
+                    match st.num_fmt.as_str() {
+                        "$#,##0.00" => m.num_fmt = "currency".to_owned(),
+                        "0%" => m.num_fmt = "percent".to_owned(),
+                        "+0.0%;-0.0%;0.0%" => m.num_fmt = "percent1".to_owned(),
+                        "0.00%" => m.num_fmt = "percent2".to_owned(),
+                        "#,##0.00" => m.num_fmt = "comma".to_owned(),
+                        "#,##0" => m.num_fmt = "number0".to_owned(),
+                        "0.00" => m.num_fmt = "number2".to_owned(),
+                        "0" => m.num_fmt = "integer".to_owned(),
+                        "0.00E+00" => m.num_fmt = "scientific".to_owned(),
+                        "d-mmm-yy" => m.num_fmt = "date".to_owned(),
+                        "hh:mm" => m.num_fmt = "time".to_owned(),
+                        other => {
+                            m.num_fmt = "custom".to_owned();
+                            m.custom_fmt = other.to_owned();
+                        }
+                    }
+                }
+                if !st.font_name.is_empty() {
+                    m.font_family = st.font_name.clone();
+                }
+                if st.font_size > 0 {
+                    m.font_size = st.font_size;
+                }
+                m.bold = st.bold;
+                m.italic = st.italic;
+                if !st.font_color.is_empty() {
+                    let fc = st.font_color.trim_start_matches('#');
+                    let rgb = if fc.len() == 8 { &fc[2..] } else { fc };
+                    m.fg_color = format!("#{rgb}");
+                }
+                if !st.fill_color.is_empty() {
+                    let bg = st.fill_color.trim_start_matches('#');
+                    let rgb = if bg.len() == 8 { &bg[2..] } else { bg };
+                    m.bg_color = format!("#{rgb}");
+                }
+                if !st.h_align.is_empty() {
+                    m.h_align = st.h_align.clone();
+                }
+                if !st.v_align.is_empty() {
+                    m.v_align = st.v_align.clone();
+                }
+                m.wrap = st.wrap;
             }
             for cm in &sh.comments {
                 if let Some((r, c)) = parse_a1(&cm.cell) {

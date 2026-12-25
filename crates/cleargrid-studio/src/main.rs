@@ -262,8 +262,21 @@ mod tests {
         assert!(!snap.charts.is_empty());
         let c4 = snap.cells.iter().find(|c| c.addr == "C4").unwrap();
         assert_eq!(c4.raw, "=SUM(C2:C3)");
-        assert_eq!(c4.display, "230");
+        assert_eq!(c4.display, "$230.00");
+        assert!(c4.bold, "C4 bold should survive .xlsx round-trip");
+        assert_eq!(c4.h_align, "right");
+        assert_eq!(c4.num_fmt, "currency");
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn export_studio_xlsx_for_excel_com_check() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("view.freeze_top_row", json!({})).unwrap();
+        st.dispatch("data.filter_toggle", json!({})).unwrap();
+        let out = std::env::temp_dir().join("cleargrid_studio_excel_verify.xlsx");
+        st.save_path(&out.to_string_lossy()).unwrap();
+        assert!(out.exists());
     }
 }

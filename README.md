@@ -45,7 +45,7 @@
 - **Visual analytics:** proportional **Data Bars**, 3-tier **Icon Sets**, floating draggable **Bar / Line / Pie charts**, **PivotTable Fields** pane building live `Pivot Summary` sheets.
 - **AI & auditing:** **Agent PR-Diff Review** drawer (`Accept` / `Reject` per cell or batch), **X-Ray Formula Debugger** (step-by-step trace, precedents/dependents highlighting, **Recalc Heatmap**), and **Workbook Risk Audit** badge.
 - **Command integrity:** `109 / 109` UI controls wired via Tauri IPC — see [docs/ui_command_matrix.md](docs/ui_command_matrix.md). Unknown commands fail strictly with an error (zero `queued:*` fallbacks).
-- **File I/O:** `.xlsx` round-trip preserves formulas, comments, conditional formatting rules, AutoFilter, freeze panes, column widths, and charts; native `.cgrid`, `.csv`, and `.tsv` import/export.
+- **File I/O:** `.xlsx` round-trip preserves formulas, values, cell-level `numFmt`, font (`name`/`size`/`bold`/`italic`/`color`), fill color, alignment (`horizontal`/`vertical`/`wrapText`), comments, conditional formatting rules, AutoFilter, freeze panes, column widths, and charts (verified in live `EXCEL.EXE` v16.0 with `CorruptLoad=0`). Native `.cgrid`, `.csv`, and `.tsv` import/export.
 
 ---
 
@@ -95,6 +95,16 @@ cargo build --release -p cleargrid-desktop --offline
 
 ---
 
+## Measured Performance & Memory (Windows 11)
+
+| Metric | `cleargrid-studio` (Tauri v2 + WebView2) | `cleargrid-desktop` (`egui` / `glow`) |
+|---|---|---|
+| Release binary size | `6.66 MB` (`ClearGrid-Studio.exe`) | `6.45 MB` (`ClearGrid-W2.exe`) |
+| Host process RAM | `27.02 MB` WS / `5.57 MB` Private | `87.30 MB` WS / `87.91 MB` Private |
+| **Total RAM incl. WebView2 (7 procs)** | **`347.03 MB` WS / `159.67 MB` Private** | **`87.30 MB` WS / `87.91 MB` Private** |
+| Scroll FPS (1000×50 unvirtualized DOM) | `25.1 FPS` (`39.78 ms/frame`, 50,000 `<td>` nodes) | `99.8 FPS` (`10.02 ms/frame`) |
+| JS/WebView console errors | `0` (verified via CDP E2E `14/14`) | N/A |
+
 ## Clean-Room Boundary
 
 - 100% original branding, vector icons (`docs/assets/` and `crates/cleargrid-studio/ui/icons.js`), and clean-room implementation.
@@ -103,6 +113,7 @@ cargo build --release -p cleargrid-desktop --offline
 
 ## Honest Limitations
 
-- `.xlsx` style persistence currently covers formulas, values, comments, conditional formatting rules, AutoFilter, freeze panes, column widths, and charts; cell-level custom `numFmt` strings and font/fill styles are not yet round-tripped through `xlsx-io::SheetModel`.
+- **`cleargrid-studio` grid virtualization:** current HTML `<table>` renders 32×16 cells quickly; loading 50,000 unvirtualized `<td>` nodes (1000×50) drops scroll to `25.1 FPS` (`39.78 ms/frame`). Virtual scrolling or canvas grid rendering is required for large sheets in WebView2.
+- **Total WebView2 footprint:** `ClearGrid-Studio.exe` host is only `27.02 MB` WS, but the full 7-process WebView2 tree uses **`347.03 MB` WS / `159.67 MB` Private**. Use `cleargrid-desktop` (`egui`) when low RAM (`87 MB`) and ~100 FPS scrolling matter most.
+- **Border XML styles:** `xlsx-io::SheetModel` round-trips `numFmt`, font (`name`/`size`/`bold`/`italic`/`color`), fill color, and alignment (`horizontal`/`vertical`/`wrapText`), plus comments, conditional formatting, AutoFilter, freeze panes, col widths, and charts; cell borders and underline/strikethrough are not yet serialized into `xl/styles.xml`.
 - `WEBSERVICE` / `IMPORT*` remain intentionally sandboxed offline.
-- `cleargrid-studio` requires Microsoft Edge WebView2 on Windows (preinstalled on Windows 11); `cleargrid-desktop` (`egui`) has zero WebView dependency and remains available as the lightweight native fallback.
