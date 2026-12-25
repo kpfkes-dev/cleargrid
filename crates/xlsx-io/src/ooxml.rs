@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use engine_core::{parse_a1_ref, parse_error_code, CellCoord, CellError, CellValue, DateSystem, NamedRange};
+use engine_core::{
+    col_index_to_label, parse_a1_ref, parse_error_code, CellCoord, CellError, CellValue,
+    DateSystem, NamedRange,
+};
 
 use crate::security::{validate_xml_safety, xml_escape, xml_unescape, PackageError, ZipLimits};
 use crate::zip_store::{read_zip_store, write_zip_store};
@@ -32,6 +35,38 @@ pub struct CellEntry {
     pub formula: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SheetComment {
+    pub cell: String,
+    pub author: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SheetCondRule {
+    pub sqref: String,
+    /// `"greaterThan"`, `"lessThan"`, `"equal"`, or `"containsText"`.
+    pub operator: String,
+    pub value: String,
+    /// `"green"`, `"yellow"`, `"red"`, or `"accent_bold"`.
+    pub preset: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SheetChartSpec {
+    pub title: String,
+    /// `0` = Bar, `1` = Line, `2` = Pie.
+    pub chart_type: u8,
+    pub r0: u32,
+    pub c0: u32,
+    pub r1: u32,
+    pub c1: u32,
+    pub pos_x: f32,
+    pub pos_y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SheetModel {
     pub name: String,
@@ -40,6 +75,14 @@ pub struct SheetModel {
     pub merges: Vec<String>,
     pub hidden_rows: Vec<u32>,
     pub hidden_cols: Vec<u32>,
+    /// Explicit column widths in Excel character units (1-indexed column).
+    pub col_widths: BTreeMap<u32, f64>,
+    pub freeze_rows: u32,
+    pub freeze_cols: u32,
+    pub auto_filter: Option<String>,
+    pub comments: Vec<SheetComment>,
+    pub cond_rules: Vec<SheetCondRule>,
+    pub charts: Vec<SheetChartSpec>,
 }
 
 impl SheetModel {
@@ -51,6 +94,13 @@ impl SheetModel {
             merges: Vec::new(),
             hidden_rows: Vec::new(),
             hidden_cols: Vec::new(),
+            col_widths: BTreeMap::new(),
+            freeze_rows: 0,
+            freeze_cols: 0,
+            auto_filter: None,
+            comments: Vec::new(),
+            cond_rules: Vec::new(),
+            charts: Vec::new(),
         }
     }
 
@@ -155,20 +205,53 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
         PackageKind::Xltx => CT_XLTX,
     };
 
+    let mut global_chart_idx = 0usize;
+    let mut sheet_has_comments: Vec<bool> = Vec::with_capacity(pkg.sheets.len());
+    let mut sheet_has_drawing: Vec<bool> = Vec::with_capacity(pkg.sheets.len());
+    for s in &pkg.sheets {
+        sheet_has_comments.push(!s.comments.is_empty());
+        sheet_has_drawing.push(!s.charts.is_empty());
+    }
+    let has_any_cf = pkg.sheets.iter().any(|s| !s.cond_rules.is_empty());
+
     let mut ct_xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
-<Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+<Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+<Default Extension=\"vml\" ContentType=\"application/vnd.openxmlformats-officedocument.vmlDrawing\"/>",
     );
     ct_xml.push_str(&format!(
         "<Override PartName=\"/xl/workbook.xml\" ContentType=\"{main_ct}\"/>"
     ));
+    if has_any_cf {
+        ct_xml.push_str(
+            "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>",
+        );
+    }
     for i in 0..pkg.sheets.len() {
         ct_xml.push_str(&format!(
             "<Override PartName=\"/xl/worksheets/sheet{}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>",
             i + 1
         ));
+        if sheet_has_comments[i] {
+            ct_xml.push_str(&format!(
+                "<Override PartName=\"/xl/comments{}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml\"/>",
+                i + 1
+            ));
+        }
+        if sheet_has_drawing[i] {
+            ct_xml.push_str(&format!(
+                "<Override PartName=\"/xl/drawings/drawing{}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>",
+                i + 1
+            ));
+            for _ in &pkg.sheets[i].charts {
+                global_chart_idx += 1;
+                ct_xml.push_str(&format!(
+                    "<Override PartName=\"/xl/charts/chart{global_chart_idx}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>"
+                ));
+            }
+        }
     }
     ct_xml.push_str("</Types>");
     parts.insert("[Content_Types].xml".to_owned(), ct_xml.into_bytes());
@@ -192,8 +275,51 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
             i + 1
         ));
     }
+    if has_any_cf {
+        wb_rels.push_str(&format!(
+            "<Relationship Id=\"rId{}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>",
+            pkg.sheets.len() + 1
+        ));
+    }
     wb_rels.push_str("</Relationships>");
     parts.insert("xl/_rels/workbook.xml.rels".to_owned(), wb_rels.into_bytes());
+
+    let mut dxfs: Vec<String> = Vec::new();
+    let mut sheet_cf_dxf_ids: Vec<Vec<usize>> = Vec::with_capacity(pkg.sheets.len());
+    for s in &pkg.sheets {
+        let mut ids = Vec::with_capacity(s.cond_rules.len());
+        for rule in &s.cond_rules {
+            let dxf_id = dxfs.len();
+            let dxf_xml = match rule.preset.as_str() {
+                "green" => "<dxf><font><color rgb=\"FF0D5436\"/></font><fill><patternFill patternType=\"solid\"><bgColor rgb=\"FFD4F0DF\"/></patternFill></fill></dxf>".to_owned(),
+                "yellow" => "<dxf><font><color rgb=\"FF6E5200\"/></font><fill><patternFill patternType=\"solid\"><bgColor rgb=\"FFFFF3C4\"/></patternFill></fill></dxf>".to_owned(),
+                "red" => "<dxf><font><color rgb=\"FF8C1D18\"/></font><fill><patternFill patternType=\"solid\"><bgColor rgb=\"FFFBDCDA\"/></patternFill></fill></dxf>".to_owned(),
+                _ => "<dxf><font><b/><color rgb=\"FF167A52\"/></font></dxf>".to_owned(),
+            };
+            dxfs.push(dxf_xml);
+            ids.push(dxf_id);
+        }
+        sheet_cf_dxf_ids.push(ids);
+    }
+
+    if has_any_cf {
+        let mut styles_xml = String::from(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+<fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>\
+<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>\
+<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>\
+<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>\
+<cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/></cellXfs>\
+<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>",
+        );
+        styles_xml.push_str(&format!("<dxfs count=\"{}\">", dxfs.len()));
+        for d in &dxfs {
+            styles_xml.push_str(d);
+        }
+        styles_xml.push_str("</dxfs></styleSheet>");
+        parts.insert("xl/styles.xml".to_owned(), styles_xml.into_bytes());
+    }
 
     let date1904 = if pkg.date_system == DateSystem::Date1904 { "1" } else { "0" };
     let mut wb_xml = format!(
@@ -229,20 +355,48 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
     wb_xml.push_str("</workbook>");
     parts.insert("xl/workbook.xml".to_owned(), wb_xml.into_bytes());
 
+    let mut write_chart_idx = 0usize;
     for (i, s) in pkg.sheets.iter().enumerate() {
         let mut s_xml = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
+<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">",
         );
-        if !s.hidden_cols.is_empty() {
+
+        // 1. sheetViews (freeze panes)
+        if s.freeze_rows > 0 || s.freeze_cols > 0 {
+            let top_left_col = col_index_to_label(s.freeze_cols + 1).unwrap_or_else(|_| "A".to_owned());
+            let top_left_row = s.freeze_rows + 1;
+            let active_pane = if s.freeze_rows > 0 && s.freeze_cols > 0 {
+                "bottomRight"
+            } else if s.freeze_rows > 0 {
+                "bottomLeft"
+            } else {
+                "topRight"
+            };
+            s_xml.push_str(&format!(
+                "<sheetViews><sheetView workbookViewId=\"0\"><pane xSplit=\"{}\" ySplit=\"{}\" topLeftCell=\"{top_left_col}{top_left_row}\" activePane=\"{active_pane}\" state=\"frozen\"/></sheetView></sheetViews>",
+                s.freeze_cols, s.freeze_rows
+            ));
+        }
+
+        // 2. cols (hidden columns + explicit widths)
+        if !s.hidden_cols.is_empty() || !s.col_widths.is_empty() {
+            let mut col_ids: std::collections::BTreeSet<u32> = s.hidden_cols.iter().copied().collect();
+            col_ids.extend(s.col_widths.keys().copied());
             s_xml.push_str("<cols>");
-            for &c in &s.hidden_cols {
-                s_xml.push_str(&format!("<col min=\"{c}\" max=\"{c}\" hidden=\"1\"/>"));
+            for c in col_ids {
+                let hidden_attr = if s.hidden_cols.contains(&c) { " hidden=\"1\"" } else { "" };
+                let width_attr = match s.col_widths.get(&c) {
+                    Some(w) => format!(" width=\"{w:.2}\" customWidth=\"1\""),
+                    None => String::new(),
+                };
+                s_xml.push_str(&format!("<col min=\"{c}\" max=\"{c}\"{width_attr}{hidden_attr}/>"));
             }
             s_xml.push_str("</cols>");
         }
-        s_xml.push_str("<sheetData>");
 
+        // 3. sheetData
+        s_xml.push_str("<sheetData>");
         let mut rows: BTreeMap<u32, Vec<(CellCoord, &CellEntry)>> = BTreeMap::new();
         for (&coord, entry) in &s.cells {
             rows.entry(coord.row).or_default().push((coord, entry));
@@ -267,12 +421,147 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
             s_xml.push_str("</row>");
         }
         s_xml.push_str("</sheetData>");
+
+        // 4. autoFilter
+        if let Some(af) = &s.auto_filter {
+            s_xml.push_str(&format!("<autoFilter ref=\"{}\"/>", xml_escape(af)));
+        }
+
+        // 5. mergeCells
         if !s.merges.is_empty() {
             s_xml.push_str(&format!("<mergeCells count=\"{}\">", s.merges.len()));
             for m in &s.merges {
                 s_xml.push_str(&format!("<mergeCell ref=\"{}\"/>", xml_escape(m)));
             }
             s_xml.push_str("</mergeCells>");
+        }
+
+        // 6. conditionalFormatting
+        if !s.cond_rules.is_empty() {
+            for (ri, rule) in s.cond_rules.iter().enumerate() {
+                let dxf_id = sheet_cf_dxf_ids[i][ri];
+                let priority = ri + 1;
+                if rule.operator == "containsText" {
+                    let esc_v = xml_escape(&rule.value);
+                    s_xml.push_str(&format!(
+                        "<conditionalFormatting sqref=\"{}\"><cfRule type=\"containsText\" dxfId=\"{dxf_id}\" priority=\"{priority}\" operator=\"containsText\" text=\"{esc_v}\"><formula>NOT(ISERROR(SEARCH(\"{esc_v}\",A1)))</formula></cfRule></conditionalFormatting>",
+                        xml_escape(&rule.sqref)
+                    ));
+                } else {
+                    s_xml.push_str(&format!(
+                        "<conditionalFormatting sqref=\"{}\"><cfRule type=\"cellIs\" dxfId=\"{dxf_id}\" priority=\"{priority}\" operator=\"{}\"><formula>{}</formula></cfRule></conditionalFormatting>",
+                        xml_escape(&rule.sqref),
+                        xml_escape(&rule.operator),
+                        xml_escape(&rule.value)
+                    ));
+                }
+            }
+        }
+
+        // 7. worksheet .rels (comments & drawing)
+        let mut s_rels = Vec::new();
+        if !s.comments.is_empty() {
+            let mut authors: Vec<String> = Vec::new();
+            for cm in &s.comments {
+                if !authors.contains(&cm.author) {
+                    authors.push(cm.author.clone());
+                }
+            }
+            let mut c_xml = String::from(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<comments xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><authors>",
+            );
+            for a in &authors {
+                c_xml.push_str(&format!("<author>{}</author>", xml_escape(a)));
+            }
+            c_xml.push_str("</authors><commentList>");
+            for cm in &s.comments {
+                let aid = authors.iter().position(|a| a == &cm.author).unwrap_or(0);
+                c_xml.push_str(&format!(
+                    "<comment ref=\"{}\" authorId=\"{aid}\"><text><r><t xml:space=\"preserve\">{}</t></r></text></comment>",
+                    xml_escape(&cm.cell),
+                    xml_escape(&cm.text)
+                ));
+            }
+            c_xml.push_str("</commentList></comments>");
+            parts.insert(format!("xl/comments{}.xml", i + 1), c_xml.into_bytes());
+            s_rels.push(format!(
+                "<Relationship Id=\"rIdComments\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments\" Target=\"../comments{}.xml\"/>",
+                i + 1
+            ));
+            // Companion VML drawing required by Excel for legacy worksheet comments.
+            let vml_xml = build_comments_vml(&s.comments);
+            parts.insert(format!("xl/drawings/vmlDrawing{}.vml", i + 1), vml_xml.into_bytes());
+            s_rels.push(format!(
+                "<Relationship Id=\"rIdVml\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing\" Target=\"../drawings/vmlDrawing{}.vml\"/>",
+                i + 1
+            ));
+        }
+
+        if !s.charts.is_empty() {
+            s_xml.push_str("<drawing r:id=\"rIdDrawing\"/>");
+            s_rels.push(format!(
+                "<Relationship Id=\"rIdDrawing\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing\" Target=\"../drawings/drawing{}.xml\"/>",
+                i + 1
+            ));
+
+            let mut d_xml = String::from(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">",
+            );
+            let mut d_rels = String::from(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+            );
+
+            for (ci, ch) in s.charts.iter().enumerate() {
+                write_chart_idx += 1;
+                let rid = format!("rIdChart{}", ci + 1);
+                d_rels.push_str(&format!(
+                    "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" Target=\"../charts/chart{write_chart_idx}.xml\"/>"
+                ));
+                let from_col = ((ch.pos_x / 74.0).floor() as u32).min(100);
+                let from_row = ((ch.pos_y / 20.0).floor() as u32).min(1000);
+                let to_col = from_col + ((ch.width / 74.0).ceil() as u32).max(3);
+                let to_row = from_row + ((ch.height / 20.0).ceil() as u32).max(6);
+                d_xml.push_str(&format!(
+                    "<xdr:twoCellAnchor><xdr:from><xdr:col>{from_col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{from_row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>\
+<xdr:to><xdr:col>{to_col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{to_row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>\
+<xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"{}\" name=\"Chart {write_chart_idx}\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>\
+<xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{}\" cy=\"{}\"/></xdr:xfrm>\
+<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><c:chart r:id=\"{rid}\"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>",
+                    ci + 2,
+                    (ch.width * 9525.0).round() as u64,
+                    (ch.height * 9525.0).round() as u64,
+                ));
+                parts.insert(
+                    format!("xl/charts/chart{write_chart_idx}.xml"),
+                    build_chart_xml(&s.name, ch).into_bytes(),
+                );
+            }
+            d_xml.push_str("</xdr:wsDr>");
+            d_rels.push_str("</Relationships>");
+            parts.insert(format!("xl/drawings/drawing{}.xml", i + 1), d_xml.into_bytes());
+            parts.insert(format!("xl/drawings/_rels/drawing{}.xml.rels", i + 1), d_rels.into_bytes());
+        }
+
+        if !s_rels.is_empty() {
+            let mut rels_xml = String::from(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+            );
+            for rel in &s_rels {
+                rels_xml.push_str(rel);
+            }
+            rels_xml.push_str("</Relationships>");
+            parts.insert(
+                format!("xl/worksheets/_rels/sheet{}.xml.rels", i + 1),
+                rels_xml.into_bytes(),
+            );
+        }
+
+        if !s.comments.is_empty() {
+            s_xml.push_str("<legacyDrawing r:id=\"rIdVml\"/>");
         }
         s_xml.push_str("</worksheet>");
         parts.insert(format!("xl/worksheets/sheet{}.xml", i + 1), s_xml.into_bytes());
@@ -299,6 +588,12 @@ pub fn read_package(bytes: &[u8], limits: &ZipLimits) -> Result<WorkbookPackage,
 
     parts.remove("_rels/.rels");
     parts.remove("xl/_rels/workbook.xml.rels");
+
+    let dxfs_presets = if let Some(st_raw) = parts.get("xl/styles.xml") {
+        std::str::from_utf8(st_raw).ok().map(parse_dxf_presets).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
     let shared_strings: Vec<String> = if let Some(sst_raw) = parts.remove("xl/sharedStrings.xml") {
         let sst_xml = std::str::from_utf8(&sst_raw)
@@ -343,8 +638,51 @@ pub fn read_package(bytes: &[u8], limits: &ZipLimits) -> Result<WorkbookPackage,
             let s_xml = std::str::from_utf8(&s_bytes)
                 .map_err(|_| PackageError::CorruptXml(format!("invalid utf8 {sheet_path}")))?;
             validate_xml_safety(s_xml)?;
-            parse_sheet_xml(s_xml, &shared_strings, &mut sheet)?;
+            parse_sheet_xml(s_xml, &shared_strings, &dxfs_presets, &mut sheet)?;
         }
+
+        // Comments linked to this sheet
+        let comments_path = format!("xl/comments{sheet_idx}.xml");
+        if let Some(c_bytes) = parts.remove(&comments_path) {
+            if let Ok(c_xml) = std::str::from_utf8(&c_bytes) {
+                let _ = validate_xml_safety(c_xml);
+                parse_comments_xml(c_xml, &mut sheet);
+            }
+        }
+
+        // Drawings & charts linked to this sheet
+        let drawing_rels_path = format!("xl/drawings/_rels/drawing{sheet_idx}.xml.rels");
+        let drawing_xml_path = format!("xl/drawings/drawing{sheet_idx}.xml");
+        if let Some(d_bytes) = parts.remove(&drawing_xml_path) {
+            if let Ok(d_xml) = std::str::from_utf8(&d_bytes) {
+                let _ = validate_xml_safety(d_xml);
+                let rel_map = parts
+                    .remove(&drawing_rels_path)
+                    .and_then(|b| String::from_utf8(b).ok())
+                    .map(|r| parse_rel_targets(&r))
+                    .unwrap_or_default();
+                let mut anchors = parse_drawing_anchors(d_xml);
+                for (rid, pos_x, pos_y, width, height) in anchors.drain(..) {
+                    if let Some(target) = rel_map.get(&rid) {
+                        let chart_path = if let Some(rest) = target.strip_prefix("../") {
+                            format!("xl/{rest}")
+                        } else if target.starts_with('/') {
+                            target.trim_start_matches('/').to_owned()
+                        } else {
+                            format!("xl/drawings/{target}")
+                        };
+                        if let Some(ch_bytes) = parts.remove(&chart_path) {
+                            if let Ok(ch_xml) = std::str::from_utf8(&ch_bytes) {
+                                if let Some(spec) = parse_chart_xml(ch_xml, pos_x, pos_y, width, height) {
+                                    sheet.charts.push(spec);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        parts.remove(&format!("xl/worksheets/_rels/sheet{sheet_idx}.xml.rels"));
 
         pkg.sheets.push(sheet);
         rest = &rest[pos + tag_end + 2..];
@@ -413,8 +751,30 @@ pub fn parse_shared_strings_xml(xml: &str) -> Result<Vec<String>, PackageError> 
     Ok(out)
 }
 
-fn parse_sheet_xml(xml: &str, shared_strings: &[String], sheet: &mut SheetModel) -> Result<(), PackageError> {
-    // Hidden columns.
+fn parse_sheet_xml(
+    xml: &str,
+    shared_strings: &[String],
+    dxf_presets: &[String],
+    sheet: &mut SheetModel,
+) -> Result<(), PackageError> {
+    // Freeze panes.
+    if let Some(p_pos) = xml.find("<pane ") {
+        if let Some(end) = xml[p_pos..].find("/>") {
+            let tag = &xml[p_pos..p_pos + end + 2];
+            if extract_attr(tag, "state").as_deref() == Some("frozen") {
+                sheet.freeze_cols = extract_attr(tag, "xSplit")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .map(|v| v.round().max(0.0) as u32)
+                    .unwrap_or(0);
+                sheet.freeze_rows = extract_attr(tag, "ySplit")
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .map(|v| v.round().max(0.0) as u32)
+                    .unwrap_or(0);
+            }
+        }
+    }
+
+    // Hidden columns + explicit column widths.
     let mut col_rest = xml;
     while let Some(pos) = col_rest.find("<col ") {
         let end = match col_rest[pos..].find("/>") {
@@ -422,16 +782,59 @@ fn parse_sheet_xml(xml: &str, shared_strings: &[String], sheet: &mut SheetModel)
             None => break,
         };
         let tag = &col_rest[pos..pos + end + 2];
-        if extract_attr(tag, "hidden").as_deref() == Some("1") {
-            if let (Some(min_s), Some(max_s)) = (extract_attr(tag, "min"), extract_attr(tag, "max")) {
-                if let (Ok(min_c), Ok(max_c)) = (min_s.parse::<u32>(), max_s.parse::<u32>()) {
-                    for c in min_c..=max_c {
+        if let (Some(min_s), Some(max_s)) = (extract_attr(tag, "min"), extract_attr(tag, "max")) {
+            if let (Ok(min_c), Ok(max_c)) = (min_s.parse::<u32>(), max_s.parse::<u32>()) {
+                let is_hidden = extract_attr(tag, "hidden").as_deref() == Some("1");
+                let width_opt = extract_attr(tag, "width").and_then(|s| s.parse::<f64>().ok());
+                for c in min_c..=max_c {
+                    if is_hidden {
                         sheet.hidden_cols.push(c);
+                    }
+                    if let Some(w) = width_opt {
+                        sheet.col_widths.insert(c, w);
                     }
                 }
             }
         }
         col_rest = &col_rest[pos + end + 2..];
+    }
+
+    // AutoFilter.
+    if let Some(af_pos) = xml.find("<autoFilter ") {
+        if let Some(end) = xml[af_pos..].find("/>") {
+            let tag = &xml[af_pos..af_pos + end + 2];
+            sheet.auto_filter = extract_attr(tag, "ref").map(|s| xml_unescape(&s));
+        }
+    }
+
+    // Conditional formatting rules.
+    let mut cf_rest = xml;
+    while let Some(pos) = cf_rest.find("<conditionalFormatting ") {
+        let Some(open_end) = cf_rest[pos..].find('>') else { break; };
+        let open_tag = &cf_rest[pos..pos + open_end + 1];
+        let sqref = extract_attr(open_tag, "sqref").map(|s| xml_unescape(&s)).unwrap_or_default();
+        let after = &cf_rest[pos + open_end + 1..];
+        let Some(close_pos) = after.find("</conditionalFormatting>") else { break; };
+        let cf_body = &after[..close_pos];
+        if let Some(rp) = cf_body.find("<cfRule ") {
+            if let Some(r_end) = cf_body[rp..].find('>') {
+                let r_tag = &cf_body[rp..rp + r_end + 1];
+                let r_type = extract_attr(r_tag, "type").unwrap_or_default();
+                let operator = if r_type == "containsText" {
+                    "containsText".to_owned()
+                } else {
+                    extract_attr(r_tag, "operator").unwrap_or_else(|| "greaterThan".to_owned())
+                };
+                let value = extract_attr(r_tag, "text")
+                    .map(|s| xml_unescape(&s))
+                    .or_else(|| extract_element(&cf_body[rp..], "formula").map(|s| xml_unescape(&s)))
+                    .unwrap_or_default();
+                let dxf_id = extract_attr(r_tag, "dxfId").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+                let preset = dxf_presets.get(dxf_id).cloned().unwrap_or_else(|| "green".to_owned());
+                sheet.cond_rules.push(SheetCondRule { sqref, operator, value, preset });
+            }
+        }
+        cf_rest = &after[close_pos + "</conditionalFormatting>".len()..];
     }
 
     // Hidden rows.
@@ -545,4 +948,206 @@ fn extract_element(xml: &str, tag: &str) -> Option<String> {
     let close = format!("</{tag}>");
     let end = body.find(&close)?;
     Some(body[..end].to_owned())
+}
+
+fn build_comments_vml(comments: &[SheetComment]) -> String {
+    let mut out = String::from(
+        "<xml xmlns:v=\"urn:schemas-microsoft-com:vml\" xmlns:o=\"urn:schemas-microsoft-com:office:office\" xmlns:x=\"urn:schemas-microsoft-com:office:excel\">\
+<o:shapelayout v:ext=\"edit\"><o:idmap v:ext=\"edit\" data=\"1\"/></o:shapelayout>\
+<v:shapetype id=\"_x0000_t202\" coordsize=\"21600,21600\" o:spt=\"202\" path=\"m,l,21600r21600,l21600,xe\">\
+<v:stroke joinstyle=\"miter\"/><v:path gradientshapeok=\"t\" o:connecttype=\"rect\"/></v:shapetype>",
+    );
+    for (idx, cm) in comments.iter().enumerate() {
+        let (row0, col0) = parse_a1_ref(&cm.cell)
+            .map(|a| (a.coord.row.saturating_sub(1), a.coord.col.saturating_sub(1)))
+            .unwrap_or((0, 0));
+        let shape_id = 1025 + idx;
+        let anchor = format!(
+            "{}, 15, {}, 10, {}, 31, {}, 9",
+            col0 + 1,
+            row0,
+            col0 + 3,
+            row0 + 3
+        );
+        out.push_str(&format!(
+            "<v:shape id=\"_x0000_s{shape_id}\" type=\"#_x0000_t202\" style=\"position:absolute;margin-left:59.25pt;margin-top:1.5pt;width:96pt;height:55.5pt;z-index:{};visibility:hidden\" fillcolor=\"infoBackground [80]\" o:insetmode=\"auto\">\
+<v:fill color2=\"infoBackground [80]\"/><v:shadow on=\"t\" color=\"black\" obscured=\"t\"/><v:path o:connecttype=\"none\"/>\
+<v:textbox style=\"mso-direction-alt:auto\"><div style=\"text-align:left\"/></v:textbox>\
+<x:ClientData ObjectType=\"Note\"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>{anchor}</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>{row0}</x:Row><x:Column>{col0}</x:Column></x:ClientData></v:shape>",
+            idx + 1
+        ));
+    }
+    out.push_str("</xml>");
+    out
+}
+
+fn build_chart_xml(sheet_name: &str, ch: &SheetChartSpec) -> String {
+    let c0 = col_index_to_label(ch.c0).unwrap_or_else(|_| "A".to_owned());
+    let c1 = col_index_to_label(ch.c1).unwrap_or_else(|_| "A".to_owned());
+    let sh_esc = xml_escape(sheet_name);
+    let val_ref = format!("'{sh_esc}'!${c0}${}:${c1}${}", ch.r0, ch.r1);
+    let title_esc = xml_escape(&ch.title);
+    let plot_xml = match ch.chart_type {
+        1 => format!(
+            "<c:lineChart><c:grouping val=\"standard\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>{title_esc}</c:v></c:tx><c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser><c:axId val=\"1\"/><c:axId val=\"2\"/></c:lineChart>\
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+        ),
+        2 => format!(
+            "<c:pieChart><c:varyColors val=\"1\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>{title_esc}</c:v></c:tx><c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser></c:pieChart>"
+        ),
+        _ => format!(
+            "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>{title_esc}</c:v></c:tx><c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser><c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+        ),
+    };
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{title_esc}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title>\
+<c:plotArea><c:layout/>{plot_xml}</c:plotArea></c:chart></c:chartSpace>"
+    )
+}
+
+fn parse_dxf_presets(styles_xml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = styles_xml;
+    while let Some(pos) = rest.find("<dxf>") {
+        let Some(end) = rest[pos..].find("</dxf>") else { break; };
+        let body = &rest[pos..pos + end];
+        let preset = if body.contains("D4F0DF") || body.contains("0D5436") {
+            "green"
+        } else if body.contains("FFF3C4") || body.contains("6E5200") {
+            "yellow"
+        } else if body.contains("FBDCDA") || body.contains("8C1D18") {
+            "red"
+        } else {
+            "accent_bold"
+        };
+        out.push(preset.to_owned());
+        rest = &rest[pos + end + 6..];
+    }
+    out
+}
+
+fn parse_comments_xml(xml: &str, sheet: &mut SheetModel) {
+    let mut authors = Vec::new();
+    let mut a_rest = xml;
+    while let Some(pos) = a_rest.find("<author>") {
+        let Some(end) = a_rest[pos + 8..].find("</author>") else { break; };
+        authors.push(xml_unescape(&a_rest[pos + 8..pos + 8 + end]));
+        a_rest = &a_rest[pos + 8 + end + 9..];
+    }
+    let mut rest = xml;
+    while let Some(pos) = rest.find("<comment ") {
+        let Some(open_end) = rest[pos..].find('>') else { break; };
+        let tag = &rest[pos..pos + open_end + 1];
+        let cell = extract_attr(tag, "ref").unwrap_or_default();
+        let aid = extract_attr(tag, "authorId").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+        let author = authors.get(aid).cloned().unwrap_or_else(|| "ClearGrid".to_owned());
+        let after = &rest[pos + open_end + 1..];
+        let Some(close) = after.find("</comment>") else { break; };
+        let body = &after[..close];
+        let mut text = String::new();
+        let mut t_rest = body;
+        while let Some(tp) = t_rest.find("<t") {
+            let after_t = &t_rest[tp + 2..];
+            let first = after_t.chars().next().unwrap_or(' ');
+            if first != '>' && !first.is_ascii_whitespace() {
+                t_rest = after_t;
+                continue;
+            }
+            let Some(gt) = after_t.find('>') else { break; };
+            let tb = &after_t[gt + 1..];
+            let Some(te) = tb.find("</t>") else { break; };
+            text.push_str(&xml_unescape(&tb[..te]));
+            t_rest = &tb[te + 4..];
+        }
+        if !cell.is_empty() {
+            sheet.comments.push(SheetComment { cell, author, text });
+        }
+        rest = &after[close + 10..];
+    }
+}
+
+fn parse_rel_targets(rels_xml: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let mut rest = rels_xml;
+    while let Some(pos) = rest.find("<Relationship ") {
+        let Some(end) = rest[pos..].find("/>") else { break; };
+        let tag = &rest[pos..pos + end + 2];
+        if let (Some(id), Some(target)) = (extract_attr(tag, "Id"), extract_attr(tag, "Target")) {
+            map.insert(id, target);
+        }
+        rest = &rest[pos + end + 2..];
+    }
+    map
+}
+
+fn parse_drawing_anchors(d_xml: &str) -> Vec<(String, f32, f32, f32, f32)> {
+    let mut out = Vec::new();
+    let mut rest = d_xml;
+    while let Some(pos) = rest.find("<xdr:twoCellAnchor") {
+        let Some(end) = rest[pos..].find("</xdr:twoCellAnchor>") else { break; };
+        let body = &rest[pos..pos + end];
+        let rid = body
+            .find("<c:chart ")
+            .and_then(|cp| extract_attr(&body[cp..], "r:id"));
+        if let Some(rid) = rid {
+            let from_b = extract_element(body, "xdr:from").unwrap_or_default();
+            let to_b = extract_element(body, "xdr:to").unwrap_or_default();
+            let fc = extract_element(&from_b, "xdr:col").and_then(|s| s.parse::<f32>().ok()).unwrap_or(4.0);
+            let fr = extract_element(&from_b, "xdr:row").and_then(|s| s.parse::<f32>().ok()).unwrap_or(2.0);
+            let tc = extract_element(&to_b, "xdr:col").and_then(|s| s.parse::<f32>().ok()).unwrap_or(fc + 4.0);
+            let tr = extract_element(&to_b, "xdr:row").and_then(|s| s.parse::<f32>().ok()).unwrap_or(fr + 10.0);
+            let pos_x = fc * 74.0;
+            let pos_y = fr * 20.0;
+            let width = ((tc - fc) * 74.0).max(180.0);
+            let height = ((tr - fr) * 20.0).max(130.0);
+            out.push((rid, pos_x, pos_y, width, height));
+        }
+        rest = &rest[pos + end + 20..];
+    }
+    out
+}
+
+fn parse_chart_xml(xml: &str, pos_x: f32, pos_y: f32, width: f32, height: f32) -> Option<SheetChartSpec> {
+    let chart_type = if xml.contains("<c:lineChart>") {
+        1
+    } else if xml.contains("<c:pieChart>") {
+        2
+    } else {
+        0
+    };
+    let title = extract_element(xml, "c:title")
+        .and_then(|tb| extract_element(&tb, "a:t"))
+        .map(|s| xml_unescape(&s))
+        .unwrap_or_else(|| "Chart".to_owned());
+    let (mut r0, mut c0, mut r1, mut c1) = (1u32, 1u32, 4u32, 2u32);
+    if let Some(f_str) = extract_element(xml, "c:numRef").and_then(|nr| extract_element(&nr, "c:f")) {
+        let addr = f_str.rsplit_once('!').map(|(_, a)| a).unwrap_or(&f_str);
+        if let Some((a, b)) = addr.split_once(':') {
+            let ca = a.replace('$', "");
+            let cb = b.replace('$', "");
+            if let (Ok(ra), Ok(rb)) = (parse_a1_ref(&ca), parse_a1_ref(&cb)) {
+                r0 = ra.coord.row;
+                c0 = ra.coord.col;
+                r1 = rb.coord.row;
+                c1 = rb.coord.col;
+            }
+        }
+    }
+    Some(SheetChartSpec {
+        title,
+        chart_type,
+        r0,
+        c0,
+        r1,
+        c1,
+        pos_x,
+        pos_y,
+        width,
+        height,
+    })
 }

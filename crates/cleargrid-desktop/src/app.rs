@@ -606,6 +606,11 @@ impl ClearGridApp {
         {
             match self.model.open_file(&path) {
                 Ok(()) => {
+                    for (&c, &px) in &self.model.col_widths_px {
+                        self.cols.set_size(c, px);
+                    }
+                    self.freeze_panes = self.model.freeze_rows > 0 || self.model.freeze_cols > 0;
+                    self.filter_active = self.model.auto_filter_ref.is_some();
                     self.screen = Screen::Grid;
                     self.sync_formula_bar();
                 }
@@ -629,6 +634,15 @@ impl ClearGridApp {
             .set_file_name(default_name)
             .save_file()
         {
+            self.model.freeze_rows = if self.freeze_panes { 1 } else { 0 };
+            self.model.freeze_cols = if self.freeze_panes { 1 } else { 0 };
+            self.model.auto_filter_ref = if self.filter_active {
+                let max_r = self.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
+                let max_c = self.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(1);
+                Some(format!("A1:{}{max_r}", col_index_to_label(max_c).unwrap_or_else(|_| "A".to_owned())))
+            } else {
+                None
+            };
             if let Err(e) = self.model.save_file(&path) {
                 self.model.status_msg = format!("Save error: {e}");
             }
@@ -1522,6 +1536,7 @@ impl ClearGridApp {
         }
         let target_w = ((max_chars as f32) * 7.2 + 16.0).round().clamp(42.0, 420.0) as u32;
         self.cols.set_size(col, target_w);
+        self.model.col_widths_px.insert(col, target_w);
         let col_lbl = col_index_to_label(col).unwrap_or_default();
         self.model.status_msg = format!("AutoFit Col {col_lbl}: {target_w}px");
         target_w
@@ -2465,6 +2480,11 @@ impl ClearGridApp {
         if let Some(path) = dropped.into_iter().next() {
             match self.model.open_file(&path) {
                 Ok(()) => {
+                    for (&c, &px) in &self.model.col_widths_px {
+                        self.cols.set_size(c, px);
+                    }
+                    self.freeze_panes = self.model.freeze_rows > 0 || self.model.freeze_cols > 0;
+                    self.filter_active = self.model.auto_filter_ref.is_some();
                     self.screen = Screen::Grid;
                     self.sync_formula_bar();
                 }
@@ -3082,5 +3102,53 @@ mod tests {
         let _ = run_frame(&ctx, &mut app, press_key(Key::Delete));
         assert!(app.model.sheet_charts.is_empty());
         assert!(app.selected_chart.is_none());
+    }
+
+    #[test]
+    fn p2_desktop_xlsx_roundtrip_restores_everything() {
+        let mut model = DesktopModel::new();
+        model.raw_cells.clear();
+        model.set_cell_raw(1, 1, "Item");
+        model.set_cell_raw(1, 2, "Amount");
+        model.set_cell_raw(2, 1, "Alpha");
+        model.set_cell_raw(2, 2, "120");
+        model.set_cell_raw(3, 1, "Beta");
+        model.set_cell_raw(3, 2, "80");
+        model.set_cell_raw(4, 2, "=SUM(B2:B3)");
+        model.comments.insert((2, 2), "Verify Q4 figure".to_owned());
+        model.cond_rules.push(crate::app_model::CondFormatRule {
+            r0: 2,
+            c0: 2,
+            r1: 3,
+            c1: 2,
+            op: crate::app_model::CondOp::GreaterThan,
+            threshold: "100".to_owned(),
+            preset: crate::app_model::CondPreset::GreenFill,
+        });
+        model.insert_sheet_chart("Revenue".to_owned(), 0, (2, 2, 3, 2));
+        model.col_widths_px.insert(1, 128);
+        model.freeze_rows = 1;
+        model.freeze_cols = 1;
+        model.auto_filter_ref = Some("A1:B3".to_owned());
+
+        let path = std::env::temp_dir().join("cleargrid_p2_desktop_rt.xlsx");
+        model.save_file(&path).expect("save xlsx");
+
+        let mut reopened = DesktopModel::new();
+        reopened.open_file(&path).expect("reopen xlsx");
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(reopened.raw_of(4, 2), "=SUM(B2:B3)");
+        assert_eq!(reopened.display_of(4, 2), "200");
+        assert_eq!(reopened.comments.get(&(2, 2)).map(String::as_str), Some("Verify Q4 figure"));
+        assert_eq!(reopened.cond_rules.len(), 1);
+        assert_eq!(reopened.cond_rules[0].threshold, "100");
+        assert_eq!(reopened.sheet_charts.len(), 1);
+        assert_eq!(reopened.sheet_charts[0].title, "Revenue");
+        assert_eq!(reopened.sheet_charts[0].bounds, (2, 2, 3, 2));
+        assert!(reopened.col_widths_px.get(&1).copied().unwrap_or(0) >= 120);
+        assert_eq!(reopened.freeze_rows, 1);
+        assert_eq!(reopened.freeze_cols, 1);
+        assert_eq!(reopened.auto_filter_ref.as_deref(), Some("A1:B3"));
     }
 }

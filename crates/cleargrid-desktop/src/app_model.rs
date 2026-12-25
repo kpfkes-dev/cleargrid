@@ -15,7 +15,10 @@ use engine_core::{
     col_index_to_label, CellCoord, CellValue, Command, CommandHistory, DateSystem, Workbook,
 };
 use functions_core::{eval_with_core_functions, CoreFunctions};
-use xlsx_io::{export_cgrid, import_cgrid, read_package, write_package, PackageKind, SheetModel, WorkbookPackage, ZipLimits};
+use xlsx_io::{
+    export_cgrid, import_cgrid, read_package, write_package, PackageKind, SheetChartSpec,
+    SheetComment, SheetCondRule, SheetModel, WorkbookPackage, ZipLimits,
+};
 
 struct CombinedHandler {
     core: CoreFunctions,
@@ -253,6 +256,10 @@ pub struct DesktopModel {
     pub sparklines: BTreeMap<(u32, u32), Vec<f64>>,
     pub sheet_charts: Vec<crate::sheet_chart::SheetChart>,
     pub next_chart_id: u64,
+    pub col_widths_px: BTreeMap<u32, u32>,
+    pub freeze_rows: u32,
+    pub freeze_cols: u32,
+    pub auto_filter_ref: Option<String>,
     pub print_area: Option<(u32, u32, u32, u32)>,
     pub print_scale: u32,
     pub page_margins: u8,
@@ -321,6 +328,10 @@ impl DesktopModel {
             sparklines: BTreeMap::new(),
             sheet_charts: Vec::new(),
             next_chart_id: 1,
+            col_widths_px: BTreeMap::new(),
+            freeze_rows: 0,
+            freeze_cols: 0,
+            auto_filter_ref: None,
             print_area: None,
             print_scale: 100,
             page_margins: 0,
@@ -1401,6 +1412,13 @@ impl DesktopModel {
         self.calc = CalcEngine::new(CalcConfig::default());
         self.history = CommandHistory::new();
         self.raw_cells.clear();
+        self.comments.clear();
+        self.cond_rules.clear();
+        self.sheet_charts.clear();
+        self.col_widths_px.clear();
+        self.freeze_rows = 0;
+        self.freeze_cols = 0;
+        self.auto_filter_ref = None;
         let name = pkg
             .sheets
             .first()
@@ -1420,6 +1438,55 @@ impl DesktopModel {
                 };
                 self.apply_raw_no_history(coord.row, coord.col, &raw);
             }
+            for cm in &sh.comments {
+                if let Ok(a1) = engine_core::parse_a1_ref(&cm.cell) {
+                    self.comments.insert((a1.coord.row, a1.coord.col), cm.text.clone());
+                }
+            }
+            for rule in &sh.cond_rules {
+                let bounds = parse_range_bounds(&rule.sqref).unwrap_or((1, 1, 1, 1));
+                let op = match rule.operator.as_str() {
+                    "lessThan" => CondOp::LessThan,
+                    "equal" => CondOp::Equal,
+                    "containsText" => CondOp::Contains,
+                    _ => CondOp::GreaterThan,
+                };
+                let preset = match rule.preset.as_str() {
+                    "yellow" => CondPreset::YellowFill,
+                    "red" => CondPreset::RedFill,
+                    "accent_bold" => CondPreset::AccentBold,
+                    _ => CondPreset::GreenFill,
+                };
+                self.cond_rules.push(CondFormatRule {
+                    r0: bounds.0,
+                    c0: bounds.1,
+                    r1: bounds.2,
+                    c1: bounds.3,
+                    op,
+                    threshold: rule.value.clone(),
+                    preset,
+                });
+            }
+            for ch in &sh.charts {
+                let id = self.next_chart_id;
+                self.next_chart_id += 1;
+                let mut sc = crate::sheet_chart::SheetChart::new(
+                    id,
+                    ch.title.clone(),
+                    ch.chart_type,
+                    (ch.r0, ch.c0, ch.r1, ch.c1),
+                );
+                sc.pos = egui::Pos2::new(ch.pos_x, ch.pos_y);
+                sc.size = egui::Vec2::new(ch.width, ch.height);
+                self.sheet_charts.push(sc);
+            }
+            for (&col, &w_chars) in &sh.col_widths {
+                let px = (w_chars * 7.0 + 5.0).round().clamp(36.0, 480.0) as u32;
+                self.col_widths_px.insert(col, px);
+            }
+            self.freeze_rows = sh.freeze_rows;
+            self.freeze_cols = sh.freeze_cols;
+            self.auto_filter_ref = sh.auto_filter.clone();
         }
         self.recalculate_and_audit();
     }
@@ -1435,6 +1502,64 @@ impl DesktopModel {
                 sh.set_cell(coord, Self::parse_literal(raw), None);
             }
         }
+        for (&(r, c), text) in &self.comments {
+            let cell = format!("{}{r}", col_index_to_label(c).unwrap_or_default());
+            sh.comments.push(SheetComment {
+                cell,
+                author: "ClearGrid".to_owned(),
+                text: text.clone(),
+            });
+        }
+        for rule in &self.cond_rules {
+            let sqref = format!(
+                "{}{}:{}{}",
+                col_index_to_label(rule.c0).unwrap_or_default(),
+                rule.r0,
+                col_index_to_label(rule.c1).unwrap_or_default(),
+                rule.r1
+            );
+            let operator = match rule.op {
+                CondOp::GreaterThan => "greaterThan",
+                CondOp::LessThan => "lessThan",
+                CondOp::Equal => "equal",
+                CondOp::Contains => "containsText",
+            }
+            .to_owned();
+            let preset = match rule.preset {
+                CondPreset::GreenFill => "green",
+                CondPreset::YellowFill => "yellow",
+                CondPreset::RedFill => "red",
+                CondPreset::AccentBold => "accent_bold",
+            }
+            .to_owned();
+            sh.cond_rules.push(SheetCondRule {
+                sqref,
+                operator,
+                value: rule.threshold.clone(),
+                preset,
+            });
+        }
+        for ch in &self.sheet_charts {
+            sh.charts.push(SheetChartSpec {
+                title: ch.title.clone(),
+                chart_type: ch.chart_type,
+                r0: ch.bounds.0,
+                c0: ch.bounds.1,
+                r1: ch.bounds.2,
+                c1: ch.bounds.3,
+                pos_x: ch.pos.x,
+                pos_y: ch.pos.y,
+                width: ch.size.x,
+                height: ch.size.y,
+            });
+        }
+        for (&col, &px) in &self.col_widths_px {
+            sh.col_widths.insert(col, ((px as f64 - 5.0) / 7.0).max(4.0));
+        }
+        sh.freeze_rows = self.freeze_rows;
+        sh.freeze_cols = self.freeze_cols;
+        sh.auto_filter = self.auto_filter_ref.clone();
+
         let mut pkg = WorkbookPackage::new(PackageKind::Xlsx, self.workbook.date_system);
         pkg.sheets.push(sh);
 
@@ -1746,4 +1871,17 @@ fn format_cell_value(v: &CellValue) -> String {
         CellValue::Array { .. } => "#SPILL!".to_owned(),
         CellValue::Image(img) => img.alt_text.clone(),
     }
+}
+
+fn parse_range_bounds(sqref: &str) -> Option<(u32, u32, u32, u32)> {
+    let first = sqref.split_whitespace().next()?;
+    let (a, b) = first.split_once(':').unwrap_or((first, first));
+    let ra = engine_core::parse_a1_ref(a).ok()?;
+    let rb = engine_core::parse_a1_ref(b).ok()?;
+    Some((
+        ra.coord.row.min(rb.coord.row),
+        ra.coord.col.min(rb.coord.col),
+        ra.coord.row.max(rb.coord.row),
+        ra.coord.col.max(rb.coord.col),
+    ))
 }
