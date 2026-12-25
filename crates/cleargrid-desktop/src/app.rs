@@ -19,9 +19,15 @@ use egui::{
 use engine_core::col_index_to_label;
 use ui_grid::{AxisLayout, Selection, MAX_COLS, MAX_ROWS};
 
-use crate::app_model::{BorderPreset, DesktopModel, HAlign, NumberFmt, PanelKind};
+use crate::app_model::{
+    BorderPreset, CellStyle, CondPreset, DesktopModel, HAlign, NumberFmt, PanelKind, VAlign,
+};
 use crate::control::{ControlRequest, ControlServer};
-use crate::dialogs::{show_find_dialog, show_format_dialog, FindDialogState, FormatDialogState};
+use crate::dialogs::{
+    show_command_palette, show_cond_fmt_dialog, show_find_dialog, show_format_dialog,
+    show_validation_dialog, CommandPaletteState, CondFmtDialogState, FindDialogState,
+    FormatDialogState, ValidationDialogState,
+};
 use crate::icons::{self, Icon};
 use crate::snapshot::save_color_image_png;
 use crate::theme::{ThemeMode, Tokens};
@@ -69,12 +75,18 @@ pub struct ClearGridApp {
     landscape: bool,
     filter_active: bool,
     protected: bool,
+    autosave: bool,
+    view_mode: u8,
+    format_painter_style: Option<CellStyle>,
     selection: Selection,
     formula_text: String,
     formula_editing: bool,
     // Dialogs & overlays
     format_dialog: FormatDialogState,
     find_dialog: FindDialogState,
+    cond_dialog: CondFmtDialogState,
+    validation_dialog: ValidationDialogState,
+    palette: CommandPaletteState,
     context_menu_pos: Option<Pos2>,
     // Sheet rename
     renaming_sheet: Option<usize>,
@@ -151,11 +163,17 @@ impl ClearGridApp {
             landscape: false,
             filter_active: false,
             protected: false,
+            autosave: false,
+            view_mode: 0,
+            format_painter_style: None,
             selection: Selection::range(1, 1, 1, 1),
             formula_text,
             formula_editing: false,
             format_dialog: FormatDialogState::default(),
             find_dialog: FindDialogState::default(),
+            cond_dialog: CondFmtDialogState::default(),
+            validation_dialog: ValidationDialogState::default(),
+            palette: CommandPaletteState::default(),
             context_menu_pos: None,
             renaming_sheet: None,
             rename_buf: String::new(),
@@ -198,6 +216,9 @@ impl ClearGridApp {
                 "prdiff" => app.model.toggle_pr_diff(),
                 "risk" => app.model.toggle_risk_panel(),
                 "context" => app.context_menu_pos = Some(Pos2::new(220.0, 260.0)),
+                "condfmt" => app.cond_dialog.open = true,
+                "validation" => app.validation_dialog.open = true,
+                "palette" => app.palette.open = true,
                 _ => {}
             }
         }
@@ -276,26 +297,43 @@ impl ClearGridApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &Context) {
-        let (ctrl_o, ctrl_s, ctrl_n, ctrl_z, ctrl_y, ctrl_d, ctrl_b, ctrl_f, ctrl_h, ctrl_1, esc, f9, zoom_in, zoom_out, zoom_0) =
-            ctx.input(|i| {
-                (
-                    i.modifiers.command && i.key_pressed(Key::O),
-                    i.modifiers.command && i.key_pressed(Key::S),
-                    i.modifiers.command && i.key_pressed(Key::N),
-                    i.modifiers.command && i.key_pressed(Key::Z),
-                    i.modifiers.command && i.key_pressed(Key::Y),
-                    i.modifiers.command && i.key_pressed(Key::D),
-                    i.modifiers.command && i.key_pressed(Key::B),
-                    i.modifiers.command && i.key_pressed(Key::F),
-                    i.modifiers.command && i.key_pressed(Key::H),
-                    i.modifiers.command && i.key_pressed(Key::Num1),
-                    i.key_pressed(Key::Escape),
-                    i.key_pressed(Key::F9),
-                    i.modifiers.command && i.key_pressed(Key::Equals),
-                    i.modifiers.command && i.key_pressed(Key::Minus),
-                    i.modifiers.command && i.key_pressed(Key::Num0),
-                )
-            });
+        let (
+            ctrl_o,
+            ctrl_s,
+            ctrl_n,
+            ctrl_z,
+            ctrl_y,
+            ctrl_d,
+            ctrl_b,
+            ctrl_f,
+            ctrl_h,
+            ctrl_k,
+            ctrl_1,
+            esc,
+            f9,
+            zoom_in,
+            zoom_out,
+            zoom_0,
+        ) = ctx.input(|i| {
+            (
+                i.modifiers.command && i.key_pressed(Key::O),
+                i.modifiers.command && i.key_pressed(Key::S),
+                i.modifiers.command && i.key_pressed(Key::N),
+                i.modifiers.command && i.key_pressed(Key::Z),
+                i.modifiers.command && i.key_pressed(Key::Y),
+                i.modifiers.command && i.key_pressed(Key::D),
+                i.modifiers.command && i.key_pressed(Key::B),
+                i.modifiers.command && i.key_pressed(Key::F),
+                i.modifiers.command && i.key_pressed(Key::H),
+                i.modifiers.command && i.key_pressed(Key::K),
+                i.modifiers.command && i.key_pressed(Key::Num1),
+                i.key_pressed(Key::Escape),
+                i.key_pressed(Key::F9),
+                i.modifiers.command && i.key_pressed(Key::Equals),
+                i.modifiers.command && i.key_pressed(Key::Minus),
+                i.modifiers.command && i.key_pressed(Key::Num0),
+            )
+        });
         if ctrl_n {
             let _ = self.run_command(ctx, "file.new", "");
         } else if ctrl_o {
@@ -314,6 +352,8 @@ impl ClearGridApp {
             let _ = self.run_command(ctx, "home.find", "");
         } else if ctrl_h {
             let _ = self.run_command(ctx, "home.replace", "");
+        } else if ctrl_k {
+            let _ = self.run_command(ctx, "file.search", "");
         } else if ctrl_1 {
             let _ = self.run_command(ctx, "home.format_cells", "");
         } else if f9 {
@@ -328,6 +368,10 @@ impl ClearGridApp {
             self.model.close_panel();
             self.format_dialog.open = false;
             self.find_dialog.open = false;
+            self.cond_dialog.open = false;
+            self.validation_dialog.open = false;
+            self.palette.open = false;
+            self.format_painter_style = None;
             self.context_menu_pos = None;
             self.renaming_sheet = None;
             self.sync_formula_bar();
@@ -821,6 +865,19 @@ impl ClearGridApp {
                     if save_resp.on_hover_text("Save (Ctrl+S)").clicked() {
                         let _ = self.run_command(ctx, "file.save", "");
                     }
+                    let auto_lbl = if self.autosave { "AutoSave ON" } else { "AutoSave" };
+                    let auto_btn = egui::Button::new(
+                        egui::RichText::new(auto_lbl)
+                            .size(10.5)
+                            .color(if self.autosave { t.text_on_accent } else { t.text_secondary }),
+                    )
+                    .fill(if self.autosave { t.accent } else { Color32::TRANSPARENT })
+                    .stroke(Stroke::new(1.0, if self.autosave { t.accent } else { t.border }))
+                    .corner_radius(10.0)
+                    .min_size(Vec2::new(72.0, 20.0));
+                    if ui.add(auto_btn).on_hover_text("Toggle AutoSave").clicked() {
+                        let _ = self.run_command(ctx, "file.autosave", "");
+                    }
                     ui.separator();
                     ui.menu_button("File", |ui| {
                         if ui.button("Start Screen").clicked() {
@@ -894,6 +951,19 @@ impl ClearGridApp {
                             ui.close_menu();
                         }
                     });
+                    ui.add_space(10.0);
+                    let search_btn = egui::Button::new(
+                        egui::RichText::new("Search commands...  (Ctrl+K)")
+                            .size(11.0)
+                            .color(t.text_secondary),
+                    )
+                    .fill(t.bg_input)
+                    .stroke(Stroke::new(1.0, t.border))
+                    .corner_radius(4.0)
+                    .min_size(Vec2::new(200.0, 20.0));
+                    if ui.add(search_btn).on_hover_text("Open Command Palette (Ctrl+K)").clicked() {
+                        let _ = self.run_command(ctx, "file.search", "");
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let risk = self.model.risk_report.risk_score;
@@ -995,7 +1065,7 @@ impl ClearGridApp {
             .unwrap_or(&[]);
 
         TopBottomPanel::top("ribbon_body")
-            .exact_height(94.0)
+            .exact_height(104.0)
             .frame(
                 Frame::new()
                     .fill(t.bg_ribbon)
@@ -1182,14 +1252,35 @@ impl ClearGridApp {
                             );
                         });
 
-                    let (fx_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
-                    icons::draw(ui.painter(), Icon::Function, fx_rect, t.icon_muted);
+                    let cancel_btn = widgets::mini_btn(ui, &t, "X", 22.0, false)
+                        .on_hover_text("Cancel edit (Esc)");
+                    if cancel_btn.clicked() {
+                        self.sync_formula_bar();
+                    }
+                    let commit_btn = widgets::mini_btn(ui, &t, "OK", 26.0, self.formula_editing)
+                        .on_hover_text("Commit edit (Enter)");
+                    if commit_btn.clicked() {
+                        self.commit_formula_bar();
+                    }
+                    let (fx_rect, fx_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                    if fx_resp.hovered() {
+                        ui.painter().rect_filled(fx_rect, 3.0, t.bg_hover);
+                    }
+                    icons::draw(ui.painter(), Icon::Function, fx_rect.shrink(2.0), t.accent);
+                    let fx_clicked = fx_resp.on_hover_text("Insert formula (=)").clicked();
 
                     let te = egui::TextEdit::singleline(&mut self.formula_text)
                         .desired_width(ui.available_width())
                         .font(FontId::monospace(12.5))
                         .margin(Margin::symmetric(6, 3));
                     let resp = ui.add(te);
+                    if fx_clicked {
+                        if !self.formula_text.starts_with('=') {
+                            self.formula_text = format!("={}", self.formula_text);
+                        }
+                        self.formula_editing = true;
+                        resp.request_focus();
+                    }
                     if resp.gained_focus() {
                         self.formula_editing = true;
                     }
@@ -1225,8 +1316,32 @@ impl ClearGridApp {
                                 .size(11.0)
                                 .color(t.text_primary),
                         );
+                        ui.add(
+                            egui::Slider::new(&mut self.zoom, 0.5..=2.0)
+                                .show_value(false)
+                                .step_by(0.05),
+                        );
                         if ui.small_button("-").clicked() {
                             let _ = self.run_command(ctx, "view.zoom_out", "");
+                        }
+                        ui.separator();
+                        if widgets::mini_btn(ui, &t, "Layout", 44.0, self.view_mode == 2)
+                            .on_hover_text("Page Layout View")
+                            .clicked()
+                        {
+                            let _ = self.run_command(ctx, "view.mode_layout", "");
+                        }
+                        if widgets::mini_btn(ui, &t, "Break", 40.0, self.view_mode == 1)
+                            .on_hover_text("Page Break Preview")
+                            .clicked()
+                        {
+                            let _ = self.run_command(ctx, "view.mode_break", "");
+                        }
+                        if widgets::mini_btn(ui, &t, "Normal", 46.0, self.view_mode == 0)
+                            .on_hover_text("Normal View")
+                            .clicked()
+                        {
+                            let _ = self.run_command(ctx, "view.mode_normal", "");
                         }
                         ui.separator();
                         if num_count > 0 {
@@ -1290,7 +1405,7 @@ impl ClearGridApp {
                             Align2::CENTER_CENTER,
                             name,
                             FontId::proportional(11.5),
-                            if active { t.text_primary } else { t.text_secondary },
+                            if active { t.text_grid } else { t.text_secondary },
                         );
                         if resp.double_clicked() {
                             self.renaming_sheet = Some(idx);
@@ -1381,6 +1496,19 @@ impl ClearGridApp {
             self.selection = Selection::range(jr, jc, jr, jc);
             self.sync_formula_bar();
         }
+        let sel_bounds = self.selection.bounds();
+        let range_label = format!(
+            "{}{}:{}{}",
+            col_index_to_label(sel_bounds.1).unwrap_or_default(),
+            sel_bounds.0,
+            col_index_to_label(sel_bounds.3).unwrap_or_default(),
+            sel_bounds.2,
+        );
+        show_cond_fmt_dialog(ctx, &t, &mut self.cond_dialog, &mut self.model, sel_bounds, &range_label);
+        show_validation_dialog(ctx, &t, &mut self.validation_dialog, &mut self.model, sel_bounds, &range_label);
+        if let Some(cmd_id) = show_command_palette(ctx, &t, &mut self.palette) {
+            let _ = self.run_command(ctx, cmd_id, "");
+        }
 
         // Right-click Context Menu overlay
         if let Some(pos) = self.context_menu_pos {
@@ -1403,6 +1531,7 @@ impl ClearGridApp {
                                 ("Paste", "home.paste", Some(Icon::Paste)),
                                 ("---", "", None),
                                 ("Format Cells...", "home.format_cells", Some(Icon::Palette)),
+                                ("Merge & Center", "home.merge_center", Some(Icon::Merge)),
                                 ("Find & Replace...", "home.replace", Some(Icon::Search)),
                                 ("---", "", None),
                                 ("Insert Row", "home.insert_row", Some(Icon::RowInsert)),
@@ -1464,12 +1593,25 @@ impl ClearGridApp {
                     fired = Some("home.paste");
                 }
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    if widgets::small_button(ui, &t, Icon::Cut, "Cut", 58.0).clicked() {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    if widgets::small_button(ui, &t, Icon::Cut, "Cut", 64.0).clicked() {
                         fired = Some("home.cut");
                     }
-                    if widgets::small_button(ui, &t, Icon::Copy, "Copy", 58.0).clicked() {
+                    if widgets::small_button(ui, &t, Icon::Copy, "Copy", 64.0).clicked() {
                         fired = Some("home.copy");
+                    }
+                    if widgets::toggle_button(
+                        ui,
+                        &t,
+                        Icon::Painter,
+                        "Painter",
+                        64.0,
+                        self.format_painter_style.is_some(),
+                    )
+                    .on_hover_text("Copy style to next clicked cell")
+                    .clicked()
+                    {
+                        fired = Some("home.format_painter");
                     }
                 });
             });
@@ -1484,18 +1626,18 @@ impl ClearGridApp {
                             .fill(t.bg_input)
                             .stroke(Stroke::new(1.0, t.border))
                             .corner_radius(3.0)
-                            .inner_margin(Margin::symmetric(6, 2))
+                            .inner_margin(Margin::symmetric(5, 2))
                             .show(ui, |ui| {
-                                ui.set_min_width(92.0);
+                                ui.set_min_width(72.0);
                                 ui.label(egui::RichText::new("Sans").size(11.5).color(t.text_primary));
                             });
                         Frame::new()
                             .fill(t.bg_input)
                             .stroke(Stroke::new(1.0, t.border))
                             .corner_radius(3.0)
-                            .inner_margin(Margin::symmetric(5, 2))
+                            .inner_margin(Margin::symmetric(4, 2))
                             .show(ui, |ui| {
-                                ui.set_min_width(24.0);
+                                ui.set_min_width(22.0);
                                 ui.label(egui::RichText::new(format!("{fsize}")).size(11.5).color(t.text_primary));
                             });
                         if widgets::mini_btn(ui, &t, "A+", 24.0, false).clicked() {
@@ -1508,20 +1650,20 @@ impl ClearGridApp {
                         }
                     });
                     ui.horizontal(|ui| {
-                        if widgets::mini_btn(ui, &t, "B", 24.0, st.bold).clicked() {
+                        if widgets::mini_btn(ui, &t, "B", 22.0, st.bold).clicked() {
                             st.bold = !st.bold;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "I", 24.0, st.italic).clicked() {
+                        if widgets::mini_btn(ui, &t, "I", 22.0, st.italic).clicked() {
                             st.italic = !st.italic;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "U", 24.0, st.underline).clicked() {
+                        if widgets::mini_btn(ui, &t, "U", 22.0, st.underline).clicked() {
                             st.underline = !st.underline;
                             style_dirty = true;
                         }
                         let border_active = st.border != BorderPreset::None;
-                        if widgets::mini_btn(ui, &t, "[]", 26.0, border_active)
+                        if widgets::mini_btn(ui, &t, "[]", 24.0, border_active)
                             .on_hover_text("Cycle Borders")
                             .clicked()
                         {
@@ -1533,13 +1675,13 @@ impl ClearGridApp {
                             };
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "Fill", 32.0, st.bg_rgb.is_some())
+                        if widgets::mini_btn(ui, &t, "Fill", 30.0, st.bg_rgb.is_some())
                             .on_hover_text("Fill Color / Format Cells")
                             .clicked()
                         {
                             fired = Some("home.format_cells");
                         }
-                        if widgets::mini_btn(ui, &t, "A", 24.0, st.fg_rgb.is_some())
+                        if widgets::mini_btn(ui, &t, "A", 22.0, st.fg_rgb.is_some())
                             .on_hover_text("Text Color / Format Cells")
                             .clicked()
                         {
@@ -1554,26 +1696,51 @@ impl ClearGridApp {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     ui.horizontal(|ui| {
-                        if widgets::mini_btn(ui, &t, "L", 26.0, st.align == HAlign::Left).clicked() {
-                            st.align = HAlign::Left;
+                        if widgets::mini_btn(ui, &t, "T", 22.0, st.valign == VAlign::Top)
+                            .on_hover_text("Align Top")
+                            .clicked()
+                        {
+                            st.valign = VAlign::Top;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "C", 26.0, st.align == HAlign::Center).clicked() {
-                            st.align = HAlign::Center;
+                        if widgets::mini_btn(ui, &t, "M", 22.0, st.valign == VAlign::Middle)
+                            .on_hover_text("Align Middle")
+                            .clicked()
+                        {
+                            st.valign = VAlign::Middle;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "R", 26.0, st.align == HAlign::Right).clicked() {
-                            st.align = HAlign::Right;
+                        if widgets::mini_btn(ui, &t, "B", 22.0, st.valign == VAlign::Bottom)
+                            .on_hover_text("Align Bottom")
+                            .clicked()
+                        {
+                            st.valign = VAlign::Bottom;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "Wrap", 38.0, st.wrap_text).clicked() {
+                            st.wrap_text = !st.wrap_text;
                             style_dirty = true;
                         }
                     });
                     ui.horizontal(|ui| {
-                        if widgets::mini_btn(ui, &t, "Wrap", 40.0, st.wrap_text).clicked() {
-                            st.wrap_text = !st.wrap_text;
+                        if widgets::mini_btn(ui, &t, "L", 22.0, st.align == HAlign::Left).clicked() {
+                            st.align = HAlign::Left;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "Fmt", 38.0, false).clicked() {
-                            fired = Some("home.format_cells");
+                        if widgets::mini_btn(ui, &t, "C", 22.0, st.align == HAlign::Center).clicked() {
+                            st.align = HAlign::Center;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, "R", 22.0, st.align == HAlign::Right).clicked() {
+                            st.align = HAlign::Right;
+                            style_dirty = true;
+                        }
+                        let merged_here = self.model.merged_ranges.contains(&self.selection.bounds());
+                        if widgets::mini_btn(ui, &t, "Merge", 44.0, merged_here)
+                            .on_hover_text("Merge & Center selected range")
+                            .clicked()
+                        {
+                            fired = Some("home.merge_center");
                         }
                     });
                 });
@@ -1595,10 +1762,10 @@ impl ClearGridApp {
                         egui::Button::new(egui::RichText::new(fmt_label).size(11.0))
                             .fill(t.bg_input)
                             .stroke(Stroke::new(1.0, t.border))
-                            .min_size(Vec2::new(112.0, 22.0)),
+                            .min_size(Vec2::new(118.0, 22.0)),
                     );
                     let chev_rect = Rect::from_center_size(
-                        Pos2::new(fmt_resp.rect.right() - 11.0, fmt_resp.rect.center().y),
+                        Pos2::new(fmt_resp.rect.right() - 10.0, fmt_resp.rect.center().y),
                         Vec2::splat(9.0),
                     );
                     icons::draw(ui.painter(), Icon::ChevronDown, chev_rect, t.icon_muted);
@@ -1614,15 +1781,25 @@ impl ClearGridApp {
                         style_dirty = true;
                     }
                     ui.horizontal(|ui| {
-                        if widgets::mini_btn(ui, &t, "$", 24.0, st.num_fmt == NumberFmt::Currency).clicked() {
+                        if widgets::mini_btn(ui, &t, "$", 21.0, st.num_fmt == NumberFmt::Currency).clicked() {
                             st.num_fmt = NumberFmt::Currency;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "%", 24.0, st.num_fmt == NumberFmt::Percent).clicked() {
+                        if widgets::mini_btn(ui, &t, "%", 21.0, st.num_fmt == NumberFmt::Percent).clicked() {
                             st.num_fmt = NumberFmt::Percent;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, ".0+", 28.0, false).clicked() {
+                        if widgets::mini_btn(ui, &t, ",", 20.0, st.thousands)
+                            .on_hover_text("Thousands Separator")
+                            .clicked()
+                        {
+                            if st.num_fmt == NumberFmt::General {
+                                st.num_fmt = NumberFmt::Number2;
+                            }
+                            st.thousands = !st.thousands;
+                            style_dirty = true;
+                        }
+                        if widgets::mini_btn(ui, &t, ".0+", 26.0, false).clicked() {
                             if st.num_fmt == NumberFmt::General {
                                 st.num_fmt = NumberFmt::Number2;
                             }
@@ -1630,7 +1807,7 @@ impl ClearGridApp {
                             st.decimals = (d + 1).min(6);
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, ".0-", 28.0, false).clicked() {
+                        if widgets::mini_btn(ui, &t, ".0-", 26.0, false).clicked() {
                             if st.num_fmt == NumberFmt::General {
                                 st.num_fmt = NumberFmt::Number2;
                             }
@@ -1642,15 +1819,27 @@ impl ClearGridApp {
                 });
             });
 
-            // 5. History group
-            widgets::ribbon_group(ui, &t, "History", |ui| {
+            // 5. Styles group
+            widgets::ribbon_group(ui, &t, "Styles", |ui| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    if widgets::small_button(ui, &t, Icon::Undo, "Undo", 62.0).clicked() {
-                        fired = Some("home.undo");
+                    if widgets::small_button(ui, &t, Icon::CondFmt, "Cond Fmt", 78.0)
+                        .on_hover_text("Conditional Formatting Rules")
+                        .clicked()
+                    {
+                        fired = Some("home.cond_format");
                     }
-                    if widgets::small_button(ui, &t, Icon::Redo, "Redo", 62.0).clicked() {
-                        fired = Some("home.redo");
+                    if widgets::small_button(ui, &t, Icon::Table, "Table", 78.0)
+                        .on_hover_text("Format as Table")
+                        .clicked()
+                    {
+                        fired = Some("home.table_style");
+                    }
+                    if widgets::small_button(ui, &t, Icon::StylePreset, "Cell Style", 78.0)
+                        .on_hover_text("Cycle Cell Style Preset")
+                        .clicked()
+                    {
+                        fired = Some("home.cell_style");
                     }
                 });
             });
@@ -1659,10 +1848,10 @@ impl ClearGridApp {
             widgets::ribbon_group(ui, &t, "Cells", |ui| {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    if widgets::small_button(ui, &t, Icon::RowInsert, "Insert", 66.0).clicked() {
+                    if widgets::small_button(ui, &t, Icon::RowInsert, "Insert", 62.0).clicked() {
                         fired = Some("home.insert_row");
                     }
-                    if widgets::small_button(ui, &t, Icon::Trash, "Delete", 66.0).clicked() {
+                    if widgets::small_button(ui, &t, Icon::Trash, "Delete", 62.0).clicked() {
                         fired = Some("home.delete_row");
                     }
                 });
@@ -1774,22 +1963,26 @@ impl ClearGridApp {
                 }
                 let st = self.model.style_of(row, col);
                 let cell_rect = Rect::from_min_size(Pos2::new(cx, ry), Vec2::new(cw, rh));
-                if let Some([br, bg, bb]) = st.bg_rgb {
-                    painter.rect_filled(cell_rect, 0.0, Color32::from_rgb(br, bg, bb));
+                let cond_hit = self.model.eval_cond_format(row, col);
+                let cond_bg = cond_hit
+                    .and_then(|p| p.bg_rgb())
+                    .map(|[br, bg, bb]| Color32::from_rgb(br, bg, bb));
+                if let Some(bg) = cond_bg.or_else(|| st.bg_rgb.map(|[br, bg, bb]| Color32::from_rgb(br, bg, bb))) {
+                    painter.rect_filled(cell_rect, 0.0, bg);
                 }
                 match st.border {
                     BorderPreset::None => {}
                     BorderPreset::All => {
-                        painter.rect_stroke(cell_rect, 0.0, Stroke::new(1.0, t.text_secondary), egui::StrokeKind::Inside);
+                        painter.rect_stroke(cell_rect, 0.0, Stroke::new(1.0, Color32::from_rgb(0x88, 0x92, 0xA0)), egui::StrokeKind::Inside);
                     }
                     BorderPreset::Bottom => {
                         painter.line_segment(
                             [Pos2::new(cx, ry + rh), Pos2::new(cx + cw, ry + rh)],
-                            Stroke::new(1.5, t.text_primary),
+                            Stroke::new(1.5, t.text_grid),
                         );
                     }
                     BorderPreset::ThickBox => {
-                        painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0, t.text_primary), egui::StrokeKind::Inside);
+                        painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0, t.text_grid), egui::StrokeKind::Inside);
                     }
                 }
                 let disp = if self.show_formulas {
@@ -1800,16 +1993,26 @@ impl ClearGridApp {
                 if !disp.is_empty() {
                     let clip = Rect::from_min_size(Pos2::new(cx + 4.0, ry), Vec2::new((cw - 8.0).max(1.0), rh));
                     let cp = painter.with_clip_rect(clip);
-                    let fg = st
-                        .fg_rgb
-                        .map(|[fr, fg, fb]| Color32::from_rgb(fr, fg, fb))
-                        .unwrap_or(t.text_primary);
+                    let fg = cond_hit
+                        .map(|p| {
+                            if p == CondPreset::AccentBold {
+                                t.accent
+                            } else {
+                                let [fr, fg, fb] = p.fg_rgb();
+                                Color32::from_rgb(fr, fg, fb)
+                            }
+                        })
+                        .unwrap_or_else(|| {
+                            st.fg_rgb
+                                .map(|[fr, fg, fb]| Color32::from_rgb(fr, fg, fb))
+                                .unwrap_or(t.text_grid)
+                        });
                     let (tx, align) = match st.align {
                         HAlign::Left => (cx + 6.0, Align2::LEFT_CENTER),
                         HAlign::Center => (cx + cw * 0.5, Align2::CENTER_CENTER),
                         HAlign::Right => (cx + cw - 6.0, Align2::RIGHT_CENTER),
                     };
-                    let f = if st.bold {
+                    let f = if st.bold || cond_hit == Some(CondPreset::AccentBold) {
                         FontId::proportional((12.5 * z).clamp(9.0, 22.0) * 1.03)
                     } else {
                         font.clone()
@@ -1821,6 +2024,10 @@ impl ClearGridApp {
                             Stroke::new(1.0, fg),
                         );
                     }
+                }
+                if self.model.is_valid_cell(row, col).is_err() {
+                    let dot = Pos2::new(cell_rect.right() - 4.0, cell_rect.top() + 4.0);
+                    painter.circle_filled(dot, 2.5, t.danger);
                 }
             }
         }
@@ -2032,6 +2239,10 @@ impl ClearGridApp {
                         if self.formula_editing {
                             self.commit_formula_bar();
                         }
+                        if let Some(painted) = self.format_painter_style.take() {
+                            self.model.set_style(row, col, painted);
+                            self.model.status_msg = "Applied Format Painter style".to_owned();
+                        }
                         self.selection = Selection::range(row, col, row, col);
                         self.sync_formula_bar();
                     }
@@ -2062,6 +2273,101 @@ impl CommandHandler for ClearGridApp {
             "file.save" => {
                 self.save_file_dialog();
                 DispatchResult::Ok("Save dialog".to_owned())
+            }
+            "file.autosave" => {
+                self.autosave = !self.autosave;
+                DispatchResult::Ok(format!("AutoSave={}", if self.autosave { "ON" } else { "OFF" }))
+            }
+            "file.search" => {
+                self.palette.open = true;
+                self.palette.query.clear();
+                DispatchResult::Ok("Command Search".to_owned())
+            }
+            "home.format_painter" => {
+                if self.format_painter_style.is_some() {
+                    self.format_painter_style = None;
+                    DispatchResult::Ok("Format Painter cancelled".to_owned())
+                } else {
+                    self.format_painter_style = Some(
+                        self.model
+                            .style_of(self.selection.active_row, self.selection.active_col),
+                    );
+                    DispatchResult::Ok("Format Painter ready — click target cell".to_owned())
+                }
+            }
+            "home.merge_center" => {
+                let b = self.selection.bounds();
+                if let Some(pos) = self.model.merged_ranges.iter().position(|&m| m == b) {
+                    self.model.merged_ranges.remove(pos);
+                    DispatchResult::Ok("Unmerged cells".to_owned())
+                } else if b.0 != b.2 || b.1 != b.3 {
+                    self.model.merged_ranges.push(b);
+                    let mut st = self.model.style_of(b.0, b.1);
+                    st.align = HAlign::Center;
+                    self.model.set_style(b.0, b.1, st);
+                    DispatchResult::Ok("Merged & Centered".to_owned())
+                } else {
+                    DispatchResult::Ok("Select multiple cells to merge".to_owned())
+                }
+            }
+            "home.cond_format" => {
+                self.cond_dialog.open = true;
+                DispatchResult::Ok("Conditional Formatting".to_owned())
+            }
+            "home.cell_style" => {
+                let (r, c) = (self.selection.active_row, self.selection.active_col);
+                let mut st = self.model.style_of(r, c);
+                if st.bg_rgb.is_none() {
+                    st.bg_rgb = Some([0xD8, 0xF3, 0xDC]);
+                    st.fg_rgb = Some([0x0B, 0x52, 0x2E]);
+                    st.bold = true;
+                } else if st.bg_rgb == Some([0xD8, 0xF3, 0xDC]) {
+                    st.bg_rgb = Some([0xFF, 0xF3, 0xBF]);
+                    st.fg_rgb = Some([0x6E, 0x45, 0x00]);
+                } else {
+                    st.bg_rgb = None;
+                    st.fg_rgb = None;
+                    st.bold = false;
+                }
+                self.model.set_style(r, c, st);
+                DispatchResult::Ok("Applied cell style preset".to_owned())
+            }
+            "home.table_style" => {
+                let (r0, c0, r1, c1) = self.selection.bounds();
+                let (tr1, tc1) = if r0 == r1 && c0 == c1 { (r0 + 3, c0 + 2) } else { (r1, c1) };
+                for c in c0..=tc1 {
+                    let mut st = self.model.style_of(r0, c);
+                    st.bold = true;
+                    st.bg_rgb = Some([0x16, 0x7A, 0x52]);
+                    st.fg_rgb = Some([0xFF, 0xFF, 0xFF]);
+                    self.model.set_style(r0, c, st);
+                }
+                for r in (r0 + 1)..=tr1 {
+                    if (r - r0) % 2 == 0 {
+                        for c in c0..=tc1 {
+                            let mut st = self.model.style_of(r, c);
+                            st.bg_rgb = Some([0xF1, 0xF5, 0xF3]);
+                            self.model.set_style(r, c, st);
+                        }
+                    }
+                }
+                DispatchResult::Ok("Applied table style".to_owned())
+            }
+            "data.validation" => {
+                self.validation_dialog.open = true;
+                DispatchResult::Ok("Data Validation".to_owned())
+            }
+            "view.mode_normal" => {
+                self.view_mode = 0;
+                DispatchResult::Ok("View: Normal".to_owned())
+            }
+            "view.mode_break" => {
+                self.view_mode = 1;
+                DispatchResult::Ok("View: Page Break".to_owned())
+            }
+            "view.mode_layout" => {
+                self.view_mode = 2;
+                DispatchResult::Ok("View: Page Layout".to_owned())
             }
             "home.undo" => {
                 self.model.undo();

@@ -57,12 +57,19 @@ pub const COMMAND_CATALOG: &[CommandSpec] = &[
     CommandSpec { id: "file.open", category: CommandCategory::File, label: "Open", shortcut: "Ctrl+O", description: "Open an .xlsx or .cgrid workbook" },
     CommandSpec { id: "file.save", category: CommandCategory::File, label: "Save", shortcut: "Ctrl+S", description: "Save the active workbook" },
     CommandSpec { id: "file.start", category: CommandCategory::File, label: "Start", shortcut: "", description: "Show the start screen" },
+    CommandSpec { id: "file.autosave", category: CommandCategory::File, label: "AutoSave", shortcut: "", description: "Toggle automatic workbook saving" },
+    CommandSpec { id: "file.search", category: CommandCategory::File, label: "Command Search", shortcut: "Ctrl+K", description: "Open unified command search palette" },
     // Home
     CommandSpec { id: "home.undo", category: CommandCategory::Home, label: "Undo", shortcut: "Ctrl+Z", description: "Undo last edit" },
     CommandSpec { id: "home.redo", category: CommandCategory::Home, label: "Redo", shortcut: "Ctrl+Y", description: "Redo last undone edit" },
     CommandSpec { id: "home.cut", category: CommandCategory::Home, label: "Cut", shortcut: "Ctrl+X", description: "Cut selected cells" },
     CommandSpec { id: "home.copy", category: CommandCategory::Home, label: "Copy", shortcut: "Ctrl+C", description: "Copy selected cells" },
     CommandSpec { id: "home.paste", category: CommandCategory::Home, label: "Paste", shortcut: "Ctrl+V", description: "Paste clipboard into selection" },
+    CommandSpec { id: "home.format_painter", category: CommandCategory::Home, label: "Format Painter", shortcut: "", description: "Copy active cell style to next clicked cell" },
+    CommandSpec { id: "home.merge_center", category: CommandCategory::Home, label: "Merge & Center", shortcut: "", description: "Toggle merge and center on active selection" },
+    CommandSpec { id: "home.cond_format", category: CommandCategory::Home, label: "Conditional Formatting", shortcut: "", description: "Open conditional formatting rules dialog" },
+    CommandSpec { id: "home.cell_style", category: CommandCategory::Home, label: "Cell Style", shortcut: "", description: "Cycle cell visual style preset" },
+    CommandSpec { id: "home.table_style", category: CommandCategory::Home, label: "Format as Table", shortcut: "Ctrl+T", description: "Apply structured table styling to selection" },
     CommandSpec { id: "home.bold", category: CommandCategory::Home, label: "Bold", shortcut: "Ctrl+B", description: "Toggle bold formatting" },
     CommandSpec { id: "home.italic", category: CommandCategory::Home, label: "Italic", shortcut: "Ctrl+I", description: "Toggle italic formatting" },
     CommandSpec { id: "home.underline", category: CommandCategory::Home, label: "Underline", shortcut: "Ctrl+U", description: "Toggle underline formatting" },
@@ -111,6 +118,9 @@ pub const COMMAND_CATALOG: &[CommandSpec] = &[
     CommandSpec { id: "view.gridlines", category: CommandCategory::View, label: "Gridlines", shortcut: "", description: "Toggle worksheet gridlines" },
     CommandSpec { id: "view.headers", category: CommandCategory::View, label: "Headers", shortcut: "", description: "Toggle row and column headers" },
     CommandSpec { id: "view.freeze", category: CommandCategory::View, label: "Freeze", shortcut: "", description: "Freeze top row and first column" },
+    CommandSpec { id: "view.mode_normal", category: CommandCategory::View, label: "Normal View", shortcut: "", description: "Switch to Normal worksheet view" },
+    CommandSpec { id: "view.mode_break", category: CommandCategory::View, label: "Page Break", shortcut: "", description: "Switch to Page Break preview" },
+    CommandSpec { id: "view.mode_layout", category: CommandCategory::View, label: "Page Layout", shortcut: "", description: "Switch to Page Layout view" },
 ];
 
 /// Result of dispatching a unified command.

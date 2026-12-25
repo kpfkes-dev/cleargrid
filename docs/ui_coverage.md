@@ -7,13 +7,13 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 ## 1. Top-Level Screens & Shell
 - [x] Start Screen (`Создать` / `Открыть` / `Демо-лист` / `Недавние файлы`)
 - [x] Main Window Shell (Menu bar, Ribbon tabs, Ribbon strip, Formula bar, Grid, Sheet tabs, Status bar)
-- [x] Light and Dark themes (`theme::Tokens`) with WCAG 2.x AA contrast tests (`>= 4.5:1` text, `>= 3.0:1` icons)
+- [x] Light and Dark themes (`theme::Tokens`) with WCAG 2.x AA contrast tests (`>= 4.5:1` text, `>= 3.0:1` icons) and white worksheet canvas in Dark mode
 - [x] Vector icon set (`icons.rs`) drawn in code with theme colors (zero external assets)
 - [x] Offscreen snapshot mode (`--snapshot <out.png>`)
 - [x] Localhost JSON-lines control channel (`--control <port>`)
 
 ## 2. Menu Bar & Quick Access
-- [x] Quick Access `Save` icon button (`Ctrl+S`)
+- [x] Quick Access `Save` icon button (`Ctrl+S`), `AutoSave` toggle, and `Command Search` palette (`Ctrl+K`)
 - [x] `File` menu (Start Screen, New, Open, Save)
 - [x] `Edit` menu (Undo, Redo, Find & Replace, Format Cells, Clear)
 - [x] `Formulas` menu (Recalculate `F9`, X-Ray Trace `Ctrl+D`)
@@ -23,7 +23,7 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 
 ## 3. Ribbon Tabs (8 Tabs, all checked by `RibbonOverflow` at 960px)
 - [x] `File` (New, Open, Save, Start Screen, Export `.cgrid`/`.xlsx` trigger)
-- [x] `Home` (Paste, Copy, Cut, Undo, Redo, Bold, Italic, Underline, Format Cells, AutoSum split, Find, Clear)
+- [x] `Home` (Clipboard + Format Painter, Font, Alignment + VAlign + Merge & Center, Number + `,` thousands, Styles, Cells, Editing)
 - [x] `Insert` (Table, Pivot, Chart split, Function, Comment)
 - [x] `Page Layout` (Orientation, Size, Margins, Print Gridlines, Print Headers)
 - [x] `Formulas` (Recalc, X-Ray, Heatmap, Show fx)
@@ -34,8 +34,9 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 ## 4. Dialogs & Floating Windows
 - [x] Format Cells dialog (`Ctrl+1`): Bold, Italic, Underline, Text Color, Fill Color, Borders, Alignment, Number Format (General / Number / Currency / Percent / Date / Text)
 - [x] Find & Replace dialog (`Ctrl+F` / `Ctrl+H`): Query, Replacement, Match Case, Find Next, Replace, Replace All, live match count
-- [ ] Conditional Formatting rule editor dialog
-- [ ] Data Validation rule editor dialog
+- [x] Conditional Formatting rule editor dialog
+- [x] Data Validation rule editor dialog
+- [x] Command Search palette (`Ctrl+K`)
 - [ ] Chart builder / properties dialog
 - [ ] Print Preview / Page Setup dialog
 - [ ] PivotTable field list pane
@@ -48,14 +49,14 @@ Legend: `[x]` implemented & visually verified | `[ ]` planned next
 ## 6. Interactive Grid & Sheet Tabs
 - [x] Virtualized 1,048,576 × 16,384 grid with smooth scroll and zoom (`50%–200%`)
 - [x] Single-cell selection & keyboard arrow navigation
-- [x] Formula bar editing (`Enter` commits & moves down, `Esc` cancels)
+- [x] Formula bar editing (`Enter` commits & moves down, `Esc` cancels) with `X` / `OK` / `fx` buttons
 - [x] Per-cell visual styling rendering (`CellStyle`: bold, italic, underline, bg fill, fg color, borders, alignment, number format)
 - [x] Right-click context menu on cells (Cut, Copy, Paste, Format Cells, Find, Insert Row, Delete Row, Clear, X-Ray Trace)
 - [x] Column width & row height mouse drag resizing on headers
 - [x] Fill handle (bottom-right square of active cell) drag-fill for numbers/text-numbers
 - [x] Sheet tabs bar with `+` button to add sheets
 - [x] Sheet tab double-click inline rename
-- [x] Status bar with live `Avg / Sum / Count` selection aggregates and zoom controls
+- [x] Status bar with live `Avg / Sum / Count` selection aggregates, `Normal / Break / Layout` view toggles, and zoom slider (`50%–200%`)
 - [x] Multi-cell range drag selection & `Shift+Arrow` selection
 - [ ] In-cell floating edit box (double-click / `F2`)
 - [ ] Freeze pane split rendering

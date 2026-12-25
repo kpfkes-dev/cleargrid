@@ -67,6 +67,14 @@ pub enum NumberFmt {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VAlign {
+    Top,
+    #[default]
+    Middle,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CellStyle {
     pub bold: bool,
     pub italic: bool,
@@ -75,10 +83,109 @@ pub struct CellStyle {
     pub bg_rgb: Option<[u8; 3]>,
     pub border: BorderPreset,
     pub align: HAlign,
+    pub valign: VAlign,
     pub num_fmt: NumberFmt,
     pub font_size: u8,
     pub wrap_text: bool,
     pub decimals: u8,
+    pub thousands: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CondOp {
+    GreaterThan,
+    LessThan,
+    Equal,
+    Contains,
+}
+
+impl CondOp {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::GreaterThan => ">",
+            Self::LessThan => "<",
+            Self::Equal => "=",
+            Self::Contains => "contains",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CondPreset {
+    GreenFill,
+    YellowFill,
+    RedFill,
+    AccentBold,
+}
+
+impl CondPreset {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::GreenFill => "Green Fill",
+            Self::YellowFill => "Yellow Fill",
+            Self::RedFill => "Red Fill",
+            Self::AccentBold => "Accent Bold",
+        }
+    }
+
+    pub const fn bg_rgb(self) -> Option<[u8; 3]> {
+        match self {
+            Self::GreenFill => Some([0xD4, 0xF0, 0xDF]),
+            Self::YellowFill => Some([0xFF, 0xF3, 0xC4]),
+            Self::RedFill => Some([0xFB, 0xDC, 0xDA]),
+            Self::AccentBold => None,
+        }
+    }
+
+    pub const fn fg_rgb(self) -> [u8; 3] {
+        match self {
+            Self::GreenFill => [0x0D, 0x54, 0x36],
+            Self::YellowFill => [0x7A, 0x4E, 0x00],
+            Self::RedFill => [0x8E, 0x1B, 0x14],
+            Self::AccentBold => [0x0E, 0x6E, 0x48],
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CondFormatRule {
+    pub r0: u32,
+    pub c0: u32,
+    pub r1: u32,
+    pub c1: u32,
+    pub op: CondOp,
+    pub threshold: String,
+    pub preset: CondPreset,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ValidationKind {
+    #[default]
+    Any,
+    WholeNumber,
+    Decimal,
+    List,
+    TextLength,
+}
+
+impl ValidationKind {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Any => "Any",
+            Self::WholeNumber => "Whole Number",
+            Self::Decimal => "Decimal",
+            Self::List => "List",
+            Self::TextLength => "Text Length",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ValidationRuleDef {
+    pub kind: ValidationKind,
+    pub min: String,
+    pub max: String,
+    pub list_csv: String,
 }
 
 #[derive(Debug, Clone)]
@@ -102,6 +209,9 @@ pub struct DesktopModel {
     pub risk_report: RiskReport,
     pub raw_cells: BTreeMap<(u32, u32), String>,
     pub cell_styles: BTreeMap<(u32, u32), CellStyle>,
+    pub cond_rules: Vec<CondFormatRule>,
+    pub validations: BTreeMap<(u32, u32), ValidationRuleDef>,
+    pub merged_ranges: Vec<(u32, u32, u32, u32)>,
     pub clipboard: String,
     pub status_msg: String,
     pub panel_kind: PanelKind,
@@ -138,6 +248,9 @@ impl DesktopModel {
             risk_report: audit_workbook_risk(&[]),
             raw_cells: BTreeMap::new(),
             cell_styles: BTreeMap::new(),
+            cond_rules: Vec::new(),
+            validations: BTreeMap::new(),
+            merged_ranges: Vec::new(),
             clipboard: String::new(),
             status_msg: "Ready".to_owned(),
             panel_kind: PanelKind::None,
@@ -234,12 +347,109 @@ impl DesktopModel {
             return base;
         };
         let dec = if st.decimals == 0 { 2 } else { usize::from(st.decimals.min(6)) };
-        match fmt {
+        let formatted = match fmt {
             NumberFmt::Number2 => format!("{n:.dec$}"),
             NumberFmt::Currency => format!("${n:.dec$}"),
             NumberFmt::Percent => format!("{:.1}%", n * 100.0),
             NumberFmt::Date => format!("Serial {}", n.round() as i64),
-            NumberFmt::General | NumberFmt::Text => base,
+            NumberFmt::General | NumberFmt::Text => return base,
+        };
+        if st.thousands && (fmt == NumberFmt::Number2 || fmt == NumberFmt::Currency) {
+            add_thousands_sep(&formatted)
+        } else {
+            formatted
+        }
+    }
+
+    pub fn eval_cond_format(&self, r: u32, c: u32) -> Option<CondPreset> {
+        let disp = self.display_of(r, c);
+        if disp.is_empty() {
+            return None;
+        }
+        let num = disp.parse::<f64>().ok();
+        for rule in &self.cond_rules {
+            if r < rule.r0 || r > rule.r1 || c < rule.c0 || c > rule.c1 {
+                continue;
+            }
+            let matched = match rule.op {
+                CondOp::GreaterThan => match (num, rule.threshold.trim().parse::<f64>().ok()) {
+                    (Some(a), Some(b)) => a > b,
+                    _ => false,
+                },
+                CondOp::LessThan => match (num, rule.threshold.trim().parse::<f64>().ok()) {
+                    (Some(a), Some(b)) => a < b,
+                    _ => false,
+                },
+                CondOp::Equal => {
+                    if let (Some(a), Some(b)) = (num, rule.threshold.trim().parse::<f64>().ok()) {
+                        (a - b).abs() < 1e-9
+                    } else {
+                        disp.eq_ignore_ascii_case(rule.threshold.trim())
+                    }
+                }
+                CondOp::Contains => {
+                    !rule.threshold.is_empty()
+                        && disp.to_lowercase().contains(&rule.threshold.to_lowercase())
+                }
+            };
+            if matched {
+                return Some(rule.preset);
+            }
+        }
+        None
+    }
+
+    pub fn is_valid_cell(&self, r: u32, c: u32) -> Result<(), String> {
+        let Some(rule) = self.validations.get(&(r, c)) else {
+            return Ok(());
+        };
+        let disp = self.display_of(r, c);
+        if disp.is_empty() || rule.kind == ValidationKind::Any {
+            return Ok(());
+        }
+        match rule.kind {
+            ValidationKind::Any => Ok(()),
+            ValidationKind::WholeNumber => {
+                let n = disp.parse::<f64>().map_err(|_| "Must be an integer".to_owned())?;
+                if n.fract() != 0.0 {
+                    return Err("Must be a whole number".to_owned());
+                }
+                if let Ok(lo) = rule.min.trim().parse::<f64>() {
+                    if n < lo { return Err(format!("Must be >= {lo}")); }
+                }
+                if let Ok(hi) = rule.max.trim().parse::<f64>() {
+                    if n > hi { return Err(format!("Must be <= {hi}")); }
+                }
+                Ok(())
+            }
+            ValidationKind::Decimal => {
+                let n = disp.parse::<f64>().map_err(|_| "Must be a number".to_owned())?;
+                if let Ok(lo) = rule.min.trim().parse::<f64>() {
+                    if n < lo { return Err(format!("Must be >= {lo}")); }
+                }
+                if let Ok(hi) = rule.max.trim().parse::<f64>() {
+                    if n > hi { return Err(format!("Must be <= {hi}")); }
+                }
+                Ok(())
+            }
+            ValidationKind::List => {
+                let allowed: Vec<&str> = rule.list_csv.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+                if allowed.iter().any(|a| a.eq_ignore_ascii_case(disp.trim())) {
+                    Ok(())
+                } else {
+                    Err(format!("Allowed: {}", allowed.join(", ")))
+                }
+            }
+            ValidationKind::TextLength => {
+                let len = disp.chars().count() as f64;
+                if let Ok(lo) = rule.min.trim().parse::<f64>() {
+                    if len < lo { return Err(format!("Length >= {lo}")); }
+                }
+                if let Ok(hi) = rule.max.trim().parse::<f64>() {
+                    if len > hi { return Err(format!("Length <= {hi}")); }
+                }
+                Ok(())
+            }
         }
     }
 
@@ -785,6 +995,35 @@ impl DesktopModel {
             path.file_name().and_then(|n| n.to_str()).unwrap_or("file")
         );
         Ok(())
+    }
+}
+
+fn add_thousands_sep(s: &str) -> String {
+    let (prefix, rest) = if let Some(stripped) = s.strip_prefix('$') {
+        ("$", stripped)
+    } else {
+        ("", s)
+    };
+    let (neg, body) = if let Some(stripped) = rest.strip_prefix('-') {
+        ("-", stripped)
+    } else {
+        ("", rest)
+    };
+    let (int_part, frac_part) = match body.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (body, None),
+    };
+    let mut out = String::with_capacity(s.len() + 4);
+    let chars: Vec<char> = int_part.chars().collect();
+    for (i, ch) in chars.iter().enumerate() {
+        if i > 0 && (chars.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(*ch);
+    }
+    match frac_part {
+        Some(f) => format!("{prefix}{neg}{out}.{f}"),
+        None => format!("{prefix}{neg}{out}"),
     }
 }
 

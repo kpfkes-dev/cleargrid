@@ -15,6 +15,10 @@ pub enum Icon {
     Cut,
     Copy,
     Paste,
+    Painter,
+    Merge,
+    CondFmt,
+    StylePreset,
     Bold,
     Italic,
     Underline,
@@ -131,6 +135,36 @@ pub fn draw(painter: &Painter, icon: Icon, rect: Rect, color: Color32) {
             painter.rect_stroke(board, 1.5, stroke, egui::StrokeKind::Inside);
             let clip = Rect::from_min_max(p(-0.26, -0.72), p(0.26, -0.34));
             painter.rect_filled(clip, 1.0, color);
+        }
+        Icon::Painter => {
+            let brush = Rect::from_min_max(p(-0.48, -0.72), p(0.48, -0.18));
+            painter.rect_stroke(brush, 1.0, stroke, egui::StrokeKind::Inside);
+            painter.line_segment([p(0.0, -0.18), p(0.0, 0.16)], stroke);
+            let handle = Rect::from_min_max(p(-0.14, 0.16), p(0.14, 0.72));
+            painter.rect_filled(handle, 1.0, color);
+        }
+        Icon::Merge => {
+            let r = Rect::from_min_max(p(-0.7, -0.46), p(0.7, 0.46));
+            painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Inside);
+            painter.line_segment([p(-0.46, 0.0), p(-0.12, 0.0)], thin);
+            painter.line_segment([p(-0.24, -0.18), p(-0.12, 0.0)], thin);
+            painter.line_segment([p(-0.24, 0.18), p(-0.12, 0.0)], thin);
+            painter.line_segment([p(0.46, 0.0), p(0.12, 0.0)], thin);
+            painter.line_segment([p(0.24, -0.18), p(0.12, 0.0)], thin);
+            painter.line_segment([p(0.24, 0.18), p(0.12, 0.0)], thin);
+        }
+        Icon::CondFmt => {
+            let r = Rect::from_min_max(p(-0.68, -0.62), p(0.68, 0.62));
+            painter.rect_stroke(r, 1.0, thin, egui::StrokeKind::Inside);
+            painter.rect_filled(Rect::from_min_max(p(-0.56, -0.48), p(-0.08, -0.12)), 0.5, color);
+            painter.rect_filled(Rect::from_min_max(p(-0.56, 0.08), p(0.28, 0.44)), 0.5, color);
+            painter.line_segment([p(0.08, -0.3), p(0.56, -0.3)], thin);
+        }
+        Icon::StylePreset => {
+            let r = Rect::from_min_max(p(-0.68, -0.58), p(0.68, 0.58));
+            painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Inside);
+            painter.rect_filled(Rect::from_min_max(p(-0.68, -0.58), p(0.68, -0.18)), 0.0, color);
+            painter.line_segment([p(-0.42, 0.18), p(0.42, 0.18)], thin);
         }
         Icon::Bold => {
             painter.line_segment([p(-0.35, -0.65), p(-0.35, 0.65)], Stroke::new(stroke.width * 1.4, color));

@@ -268,10 +268,10 @@ pub fn ribbon_group<R>(
 ) -> R {
     let mut out = None;
     ui.vertical(|ui| {
-        ui.set_min_height(84.0);
+        ui.set_min_height(94.0);
         ui.spacing_mut().item_spacing = Vec2::new(3.0, 3.0);
         let body = ui.horizontal(|ui| {
-            ui.set_min_height(64.0);
+            ui.set_min_height(74.0);
             out = Some(add_contents(ui));
         });
         let w = body.response.rect.width().max(40.0);
@@ -284,7 +284,7 @@ pub fn ribbon_group<R>(
             tokens.text_secondary,
         );
     });
-    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(9.0, 78.0), Sense::hover());
+    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(9.0, 88.0), Sense::hover());
     ui.painter().line_segment(
         [
             egui::Pos2::new(sep_r.center().x, sep_r.top() + 4.0),
