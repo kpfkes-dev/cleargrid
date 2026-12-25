@@ -87,6 +87,7 @@ pub struct CellStyle {
     pub valign: VAlign,
     pub num_fmt: NumberFmt,
     pub font_size: u8,
+    pub font_family: u8,
     pub wrap_text: bool,
     pub decimals: u8,
     pub thousands: bool,

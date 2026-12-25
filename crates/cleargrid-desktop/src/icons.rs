@@ -5,6 +5,8 @@
 
 use egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
 
+use crate::theme::Tokens;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     NewFile,
@@ -64,6 +66,40 @@ pub enum Icon {
     Plus,
     Recent,
     ChevronDown,
+    Link,
+    Sparkline,
+    GoalSeek,
+    CursorSelect,
+    Keyboard,
+}
+
+/// Draw `icon` with semantic multi-tone accent color chosen from `Tokens`.
+pub fn draw_semantic(painter: &Painter, icon: Icon, rect: Rect, tokens: &Tokens) {
+    let accent = match icon {
+        Icon::Chart
+        | Icon::Filter
+        | Icon::SortAsc
+        | Icon::SortDesc
+        | Icon::Link
+        | Icon::Sparkline
+        | Icon::GoalSeek
+        | Icon::CursorSelect
+        | Icon::XRay
+        | Icon::Recalc
+        | Icon::ZoomIn
+        | Icon::ZoomOut
+        | Icon::PrDiff => tokens.icon_blue,
+        Icon::Comment
+        | Icon::CondFmt
+        | Icon::StylePreset
+        | Icon::Shield
+        | Icon::SunMoon
+        | Icon::Keyboard
+        | Icon::Heatmap => tokens.icon_amber,
+        Icon::Trash | Icon::Reject | Icon::Clear | Icon::Dedupe => tokens.icon_danger,
+        _ => tokens.accent,
+    };
+    draw_accented(painter, icon, rect, tokens.icon_primary, accent);
 }
 
 /// Draw `icon` centered inside `rect` with stroke/fill color `color`.
@@ -132,8 +168,8 @@ pub fn draw_accented(painter: &Painter, icon: Icon, rect: Rect, color: Color32, 
             );
         }
         Icon::Cut => {
-            painter.circle_stroke(p(-0.36, 0.42), s * 0.14, thin);
-            painter.circle_stroke(p(0.36, 0.42), s * 0.14, thin);
+            painter.circle_stroke(p(-0.36, 0.42), s * 0.14, acc_stroke);
+            painter.circle_stroke(p(0.36, 0.42), s * 0.14, acc_stroke);
             painter.line_segment([p(-0.25, 0.28), p(0.42, -0.62)], stroke);
             painter.line_segment([p(0.25, 0.28), p(-0.42, -0.62)], stroke);
         }
@@ -288,8 +324,8 @@ pub fn draw_accented(painter: &Painter, icon: Icon, rect: Rect, color: Color32, 
             painter.line_segment([p(0.0, -0.42), p(0.0, 0.42)], thin);
         }
         Icon::Clear => {
-            painter.line_segment([p(-0.55, -0.55), p(0.55, 0.55)], stroke);
-            painter.line_segment([p(0.55, -0.55), p(-0.55, 0.55)], stroke);
+            painter.line_segment([p(-0.52, -0.52), p(0.52, 0.52)], acc_stroke);
+            painter.line_segment([p(0.52, -0.52), p(-0.52, 0.52)], acc_stroke);
         }
         Icon::Sum => {
             painter.line(
@@ -300,7 +336,7 @@ pub fn draw_accented(painter: &Painter, icon: Icon, rect: Rect, color: Color32, 
                     p(-0.48, 0.68),
                     p(0.48, 0.68),
                 ],
-                stroke,
+                acc_stroke,
             );
         }
         Icon::Table => {
@@ -337,22 +373,25 @@ pub fn draw_accented(painter: &Painter, icon: Icon, rect: Rect, color: Color32, 
         }
         Icon::Comment => {
             let b = Rect::from_min_max(p(-0.68, -0.58), p(0.68, 0.28));
-            painter.rect_stroke(b, 2.0, stroke, egui::StrokeKind::Inside);
-            painter.line_segment([p(-0.25, 0.28), p(-0.42, 0.68)], thin);
-            painter.line_segment([p(-0.42, 0.68), p(0.06, 0.28)], thin);
+            painter.rect_filled(b.shrink(1.0), 1.5, Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 52));
+            painter.rect_stroke(b, 2.0, acc_stroke, egui::StrokeKind::Inside);
+            painter.line_segment([p(-0.25, 0.28), p(-0.42, 0.68)], acc_stroke);
+            painter.line_segment([p(-0.42, 0.68), p(0.06, 0.28)], acc_stroke);
+            painter.line_segment([p(-0.4, -0.26), p(0.4, -0.26)], thin);
+            painter.line_segment([p(-0.4, 0.02), p(0.2, 0.02)], thin);
         }
         Icon::SortAsc => {
-            painter.line_segment([p(-0.25, -0.62), p(-0.25, 0.62)], stroke);
-            painter.line_segment([p(-0.55, 0.28), p(-0.25, 0.62)], stroke);
-            painter.line_segment([p(0.05, 0.28), p(-0.25, 0.62)], stroke);
+            painter.line_segment([p(-0.25, -0.62), p(-0.25, 0.62)], acc_stroke);
+            painter.line_segment([p(-0.55, 0.28), p(-0.25, 0.62)], acc_stroke);
+            painter.line_segment([p(0.05, 0.28), p(-0.25, 0.62)], acc_stroke);
             painter.line_segment([p(0.24, -0.46), p(0.68, -0.46)], thin);
             painter.line_segment([p(0.24, -0.05), p(0.56, -0.05)], thin);
             painter.line_segment([p(0.24, 0.36), p(0.42, 0.36)], thin);
         }
         Icon::SortDesc => {
-            painter.line_segment([p(-0.25, -0.62), p(-0.25, 0.62)], stroke);
-            painter.line_segment([p(-0.55, -0.28), p(-0.25, -0.62)], stroke);
-            painter.line_segment([p(0.05, -0.28), p(-0.25, -0.62)], stroke);
+            painter.line_segment([p(-0.25, -0.62), p(-0.25, 0.62)], acc_stroke);
+            painter.line_segment([p(-0.55, -0.28), p(-0.25, -0.62)], acc_stroke);
+            painter.line_segment([p(0.05, -0.28), p(-0.25, -0.62)], acc_stroke);
             painter.line_segment([p(0.24, -0.46), p(0.42, -0.46)], thin);
             painter.line_segment([p(0.24, -0.05), p(0.56, -0.05)], thin);
             painter.line_segment([p(0.24, 0.36), p(0.68, 0.36)], thin);
@@ -368,7 +407,7 @@ pub fn draw_accented(painter: &Painter, icon: Icon, rect: Rect, color: Color32, 
                     p(-0.16, 0.08),
                     p(-0.68, -0.58),
                 ],
-                stroke,
+                acc_stroke,
             );
         }
         Icon::Validate => {
@@ -480,6 +519,69 @@ pub fn draw_accented(painter: &Painter, icon: Icon, rect: Rect, color: Color32, 
         }
         Icon::ChevronDown => {
             painter.line(vec![p(-0.42, -0.16), p(0.0, 0.26), p(0.42, -0.16)], thin);
+        }
+        Icon::Link => {
+            // Interlocking two-link chain
+            let a = Rect::from_min_max(p(-0.72, -0.28), p(0.08, 0.32));
+            let b = Rect::from_min_max(p(-0.08, -0.32), p(0.72, 0.28));
+            painter.rect_stroke(a, s * 0.14, stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(b, s * 0.14, acc_stroke, egui::StrokeKind::Inside);
+            painter.line_segment([p(-0.22, 0.0), p(0.22, 0.0)], acc_stroke);
+        }
+        Icon::Sparkline => {
+            // Compact framed mini trend line with accented peak dot
+            let frame = Rect::from_min_max(p(-0.72, -0.52), p(0.72, 0.52));
+            painter.rect_stroke(frame, 1.0, thin, egui::StrokeKind::Inside);
+            painter.line(
+                vec![
+                    p(-0.56, 0.28),
+                    p(-0.24, -0.06),
+                    p(0.04, 0.16),
+                    p(0.32, -0.28),
+                    p(0.56, -0.08),
+                ],
+                acc_stroke,
+            );
+            painter.circle_filled(p(0.32, -0.28), s * 0.08, accent);
+        }
+        Icon::GoalSeek => {
+            // Bullseye target with converging arrow
+            painter.circle_stroke(c, s * 0.34, stroke);
+            painter.circle_stroke(c, s * 0.18, acc_stroke);
+            painter.circle_filled(c, s * 0.07, accent);
+            painter.line_segment([p(0.22, -0.22), p(0.72, -0.72)], acc_stroke);
+            painter.line_segment([p(0.22, -0.22), p(0.22, -0.46)], acc_stroke);
+            painter.line_segment([p(0.22, -0.22), p(0.46, -0.22)], acc_stroke);
+        }
+        Icon::CursorSelect => {
+            // Clean pointer arrow
+            let pts = vec![
+                p(-0.36, -0.68),
+                p(-0.36, 0.52),
+                p(-0.08, 0.26),
+                p(0.18, 0.68),
+                p(0.36, 0.58),
+                p(0.1, 0.16),
+                p(0.44, 0.16),
+                p(-0.36, -0.68),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                vec![p(-0.34, -0.62), p(-0.34, 0.44), p(0.36, 0.14)],
+                Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 64),
+                Stroke::NONE,
+            ));
+            painter.line(pts, stroke);
+        }
+        Icon::Keyboard => {
+            // Compact keyboard frame with keycaps
+            let body = Rect::from_min_max(p(-0.74, -0.46), p(0.74, 0.46));
+            painter.rect_stroke(body, 1.5, stroke, egui::StrokeKind::Inside);
+            for col in 0..4 {
+                let x = -0.52 + col as f32 * 0.3;
+                painter.rect_filled(Rect::from_min_size(p(x, -0.26), Vec2::splat(s * 0.09)), 0.5, accent);
+                painter.rect_filled(Rect::from_min_size(p(x, -0.02), Vec2::splat(s * 0.09)), 0.5, color);
+            }
+            painter.line_segment([p(-0.36, 0.24), p(0.36, 0.24)], acc_stroke);
         }
     }
 }

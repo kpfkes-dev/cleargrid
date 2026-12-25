@@ -134,7 +134,7 @@ pub fn big_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str, active:
             egui::Pos2::new(rect.center().x, rect.top() + 22.0),
             Vec2::splat(22.0),
         );
-        icons::draw_accented(ui.painter(), icon, icon_rect, tokens.icon_primary, tokens.accent);
+        icons::draw_semantic(ui.painter(), icon, icon_rect, tokens);
         ui.painter().text(
             egui::Pos2::new(rect.center().x, rect.bottom() - 12.0),
             Align2::CENTER_CENTER,
@@ -173,13 +173,13 @@ pub fn toggle_button(
         ui.painter().rect_filled(rect, 3.0, bg);
         if label.is_empty() {
             let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0));
-            icons::draw_accented(ui.painter(), icon, icon_rect, tokens.icon_primary, tokens.accent);
+            icons::draw_semantic(ui.painter(), icon, icon_rect, tokens);
         } else {
             let icon_rect = Rect::from_center_size(
                 egui::Pos2::new(rect.left() + 13.0, rect.center().y),
                 Vec2::splat(14.0),
             );
-            icons::draw_accented(ui.painter(), icon, icon_rect, tokens.icon_primary, tokens.accent);
+            icons::draw_semantic(ui.painter(), icon, icon_rect, tokens);
             ui.painter().text(
                 egui::Pos2::new(rect.left() + 25.0, rect.center().y),
                 Align2::LEFT_CENTER,
@@ -225,7 +225,7 @@ pub fn split_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str) -> (R
             egui::Pos2::new(main_rect.center().x, main_rect.top() + 22.0),
             Vec2::splat(22.0),
         );
-        icons::draw_accented(ui.painter(), icon, icon_rect, tokens.icon_primary, tokens.accent);
+        icons::draw_semantic(ui.painter(), icon, icon_rect, tokens);
         ui.painter().text(
             egui::Pos2::new(main_rect.center().x, main_rect.bottom() - 12.0),
             Align2::CENTER_CENTER,
@@ -246,25 +246,76 @@ pub fn ribbon_group<R>(
     label: &str,
     add_contents: impl FnOnce(&mut Ui) -> R,
 ) -> R {
+    ribbon_group_inner(ui, tokens, label, false, add_contents).0
+}
+
+/// Renders a ribbon group with a small bottom-right dialog launcher button (`↘`).
+/// Returns `(body_result, launcher_clicked)`.
+pub fn ribbon_group_launched<R>(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    label: &str,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> (R, bool) {
+    ribbon_group_inner(ui, tokens, label, true, add_contents)
+}
+
+fn ribbon_group_inner<R>(
+    ui: &mut Ui,
+    tokens: &Tokens,
+    label: &str,
+    show_launcher: bool,
+    add_contents: impl FnOnce(&mut Ui) -> R,
+) -> (R, bool) {
     let mut out = None;
+    let mut launched = false;
     ui.vertical(|ui| {
         ui.set_min_height(82.0);
-        ui.spacing_mut().item_spacing = Vec2::new(2.0, 2.0);
+        ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);
         let body = ui.horizontal(|ui| {
-            ui.set_min_height(64.0);
+            ui.set_min_height(66.0);
             out = Some(add_contents(ui));
         });
         let w = body.response.rect.width().max(40.0);
-        let (lbl_r, _) = ui.allocate_exact_size(Vec2::new(w, 15.0), Sense::hover());
+        let (lbl_r, _) = ui.allocate_exact_size(Vec2::new(w, 14.0), Sense::hover());
+        let text_cx = if show_launcher { lbl_r.center().x - 5.0 } else { lbl_r.center().x };
         ui.painter().text(
-            lbl_r.center(),
+            egui::Pos2::new(text_cx, lbl_r.center().y + 1.0),
             Align2::CENTER_CENTER,
             label,
             FontId::proportional(10.0),
             tokens.text_secondary,
         );
+        if show_launcher {
+            let lr = Rect::from_min_size(
+                egui::Pos2::new(lbl_r.right() - 12.0, lbl_r.top() + 1.0),
+                Vec2::splat(12.0),
+            );
+            let lresp = ui.interact(lr, ui.id().with(("dlg_launch", label)), Sense::click());
+            if lresp.hovered() {
+                ui.painter().rect_filled(lr, 2.0, tokens.bg_hover);
+            }
+            let c = lr.center();
+            let col = if lresp.hovered() { tokens.accent } else { tokens.icon_muted };
+            let st = Stroke::new(1.0, col);
+            ui.painter().line_segment(
+                [egui::Pos2::new(c.x - 3.0, c.y - 3.0), egui::Pos2::new(c.x + 2.5, c.y + 2.5)],
+                st,
+            );
+            ui.painter().line_segment(
+                [egui::Pos2::new(c.x + 2.5, c.y - 1.5), egui::Pos2::new(c.x + 2.5, c.y + 2.5)],
+                st,
+            );
+            ui.painter().line_segment(
+                [egui::Pos2::new(c.x - 1.5, c.y + 2.5), egui::Pos2::new(c.x + 2.5, c.y + 2.5)],
+                st,
+            );
+            if lresp.on_hover_text(format!("{label} Settings")).clicked() {
+                launched = true;
+            }
+        }
     });
-    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(7.0, 78.0), Sense::hover());
+    let (sep_r, _) = ui.allocate_exact_size(Vec2::new(7.0, 80.0), Sense::hover());
     ui.painter().line_segment(
         [
             egui::Pos2::new(sep_r.center().x, sep_r.top() + 3.0),
@@ -272,7 +323,7 @@ pub fn ribbon_group<R>(
         ],
         Stroke::new(1.0, tokens.border),
     );
-    out.expect("group body executed")
+    (out.expect("group body executed"), launched)
 }
 
 /// Compact square text/symbol button for dense ribbon rows (`B`, `I`, `U`, `$`, `%`, `,`, etc.).
@@ -364,10 +415,10 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::big("insert.table", "Table", Icon::Table),
         RibbonItemSpec::sep(),
         RibbonItemSpec::split("insert.chart", "Chart", Icon::Chart),
-        RibbonItemSpec::big("insert.sparkline", "Sparkline", Icon::Heatmap),
+        RibbonItemSpec::big("insert.sparkline", "Sparkline", Icon::Sparkline),
         RibbonItemSpec::sep(),
         RibbonItemSpec::small("insert.checkbox", "Checkbox", Icon::Accept, 84.0),
-        RibbonItemSpec::small("insert.link", "Link", Icon::Open, 68.0),
+        RibbonItemSpec::small("insert.link", "Link", Icon::Link, 68.0),
         RibbonItemSpec::small("insert.header_footer", "Hdr/Ftr", Icon::Margins, 78.0),
         RibbonItemSpec::small("insert.symbol", "Symbol", Icon::Sum, 74.0),
         RibbonItemSpec::sep(),
@@ -413,7 +464,7 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::small("data.dedupe", "Dedupe", Icon::Dedupe, 76.0),
         RibbonItemSpec::big("data.validation", "Validate", Icon::Validate),
         RibbonItemSpec::sep(),
-        RibbonItemSpec::big("data.goal_seek", "Goal Seek", Icon::XRay),
+        RibbonItemSpec::big("data.goal_seek", "Goal Seek", Icon::GoalSeek),
         RibbonItemSpec::sep(),
         RibbonItemSpec::small("data.group", "Group", Icon::RowInsert, 70.0),
         RibbonItemSpec::small("data.subtotal", "Subtotal", Icon::Sum, 74.0),
@@ -444,7 +495,7 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::small("view.zoom_out", "Zoom -", Icon::ZoomOut, 72.0),
     ];
     const DRAW: &[RibbonItemSpec] = &[
-        RibbonItemSpec::big("draw.select", "Select", Icon::AlignLeft),
+        RibbonItemSpec::big("draw.select", "Select", Icon::CursorSelect),
         RibbonItemSpec::big("draw.pen", "Pen", Icon::Painter),
         RibbonItemSpec::big("draw.eraser", "Clear Ink", Icon::Clear),
     ];
@@ -454,7 +505,7 @@ pub fn ribbon_tabs() -> Vec<(&'static str, &'static [RibbonItemSpec])> {
         RibbonItemSpec::big("automate.open_console", "Commands", Icon::Search),
     ];
     const HELP: &[RibbonItemSpec] = &[
-        RibbonItemSpec::big("help.shortcuts", "Shortcuts", Icon::Comment),
+        RibbonItemSpec::big("help.shortcuts", "Shortcuts", Icon::Keyboard),
         RibbonItemSpec::big("help.parity", "Parity", Icon::Table),
         RibbonItemSpec::big("help.about", "About", Icon::Shield),
     ];

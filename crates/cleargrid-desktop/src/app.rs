@@ -127,6 +127,13 @@ fn cell_font_id(size: f32, bold: bool, italic: bool) -> FontId {
     FontId::new(size, family)
 }
 
+fn cell_font_id_with_family(size: f32, bold: bool, italic: bool, fam: u8) -> FontId {
+    match fam {
+        2 => FontId::new(size, egui::FontFamily::Monospace),
+        _ => cell_font_id(size, bold, italic),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Start,
@@ -196,6 +203,13 @@ pub struct ClearGridApp {
     start_tab: usize,
     start_search: String,
     context_menu_pos: Option<Pos2>,
+    // Home ribbon popovers
+    fill_palette_open: Option<Pos2>,
+    fg_palette_open: Option<Pos2>,
+    paste_menu_open: Option<Pos2>,
+    autosum_menu_open: Option<Pos2>,
+    last_fill_rgb: [u8; 3],
+    last_fg_rgb: [u8; 3],
     // Sheet rename
     renaming_sheet: Option<usize>,
     rename_buf: String,
@@ -306,6 +320,12 @@ impl ClearGridApp {
             start_tab: 0,
             start_search: String::new(),
             context_menu_pos: None,
+            fill_palette_open: None,
+            fg_palette_open: None,
+            paste_menu_open: None,
+            autosum_menu_open: None,
+            last_fill_rgb: [0xFF, 0xF3, 0xBF],
+            last_fg_rgb: [0xB3, 0x26, 0x1E],
             renaming_sheet: None,
             rename_buf: String::new(),
             resizing_col: None,
@@ -2066,26 +2086,40 @@ impl ClearGridApp {
 
     fn draw_dense_home_ribbon(&mut self, ctx: &Context, ui: &mut egui::Ui) {
         let t = self.tokens;
+        let (r0, c0, r1, c1) = self.selection.bounds();
         let (ar, ac) = (self.selection.active_row, self.selection.active_col);
         let mut st = self.model.style_of(ar, ac);
         let mut style_dirty = false;
         let mut fired: Option<&'static str> = None;
+        let mut apply_bg: Option<Option<[u8; 3]>> = None;
+        let mut apply_fg: Option<Option<[u8; 3]>> = None;
+        let mut close_popovers = false;
 
         ui.horizontal(|ui| {
             // 1. Clipboard group
             widgets::ribbon_group(ui, &t, "Clipboard", |ui| {
-                if widgets::big_button(ui, &t, Icon::Paste, "Paste", false)
-                    .on_hover_text("Paste (Ctrl+V)")
-                    .clicked()
-                {
+                let (p_main, p_drop) = widgets::split_button(ui, &t, Icon::Paste, "Paste");
+                if p_main.on_hover_text("Paste (Ctrl+V)").clicked() {
                     fired = Some("home.paste");
+                    close_popovers = true;
+                }
+                let p_drop_pos = p_drop.rect.left_bottom();
+                if p_drop.on_hover_text("Paste Special").clicked() {
+                    self.paste_menu_open = if self.paste_menu_open.is_some() {
+                        None
+                    } else {
+                        Some(p_drop_pos)
+                    };
+                    self.fg_palette_open = None;
+                    self.fill_palette_open = None;
+                    self.autosum_menu_open = None;
                 }
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    if widgets::small_button(ui, &t, Icon::Cut, "Cut", 64.0).clicked() {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if widgets::small_button(ui, &t, Icon::Cut, "Cut", 62.0).clicked() {
                         fired = Some("home.cut");
                     }
-                    if widgets::small_button(ui, &t, Icon::Copy, "Copy", 64.0).clicked() {
+                    if widgets::small_button(ui, &t, Icon::Copy, "Copy", 62.0).clicked() {
                         fired = Some("home.copy");
                     }
                     if widgets::toggle_button(
@@ -2093,7 +2127,7 @@ impl ClearGridApp {
                         &t,
                         Icon::Painter,
                         "Painter",
-                        64.0,
+                        62.0,
                         self.format_painter_style.is_some(),
                     )
                     .on_hover_text("Copy style to next clicked cell")
@@ -2104,54 +2138,61 @@ impl ClearGridApp {
                 });
             });
 
-            // 2. Font group
-            widgets::ribbon_group(ui, &t, "Font", |ui| {
+            // 2. Font group (with working ComboBoxes, color bars + palettes, and dialog launcher)
+            let (_, font_launch) = widgets::ribbon_group_launched(ui, &t, "Font", |ui| {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let fams = ["Segoe UI", "Sans", "Mono"];
+                        let cur_fam = fams.get(st.font_family as usize).copied().unwrap_or("Segoe UI");
+                        egui::ComboBox::from_id_salt("home_font_family")
+                            .width(74.0)
+                            .selected_text(egui::RichText::new(cur_fam).size(11.0))
+                            .show_ui(ui, |ui| {
+                                for (idx, name) in fams.iter().enumerate() {
+                                    if ui.selectable_value(&mut st.font_family, idx as u8, *name).changed() {
+                                        style_dirty = true;
+                                    }
+                                }
+                            });
                         let fsize = if st.font_size == 0 { 12 } else { st.font_size };
-                        Frame::new()
-                            .fill(t.bg_input)
-                            .stroke(Stroke::new(1.0, t.border))
-                            .corner_radius(3.0)
-                            .inner_margin(Margin::symmetric(5, 2))
-                            .show(ui, |ui| {
-                                ui.set_min_width(72.0);
-                                ui.label(egui::RichText::new("Sans").size(11.5).color(t.text_primary));
+                        egui::ComboBox::from_id_salt("home_font_size")
+                            .width(38.0)
+                            .selected_text(egui::RichText::new(format!("{fsize}")).size(11.0))
+                            .show_ui(ui, |ui| {
+                                for sz in [9u8, 10, 11, 12, 13, 14, 16, 18, 20, 24] {
+                                    if ui.selectable_value(&mut st.font_size, sz, format!("{sz}")).changed() {
+                                        style_dirty = true;
+                                    }
+                                }
                             });
-                        Frame::new()
-                            .fill(t.bg_input)
-                            .stroke(Stroke::new(1.0, t.border))
-                            .corner_radius(3.0)
-                            .inner_margin(Margin::symmetric(4, 2))
-                            .show(ui, |ui| {
-                                ui.set_min_width(22.0);
-                                ui.label(egui::RichText::new(format!("{fsize}")).size(11.5).color(t.text_primary));
-                            });
-                        if widgets::mini_btn(ui, &t, "A+", 24.0, false).clicked() {
+                        if widgets::mini_btn(ui, &t, "A+", 22.0, false).clicked() {
                             st.font_size = (fsize + 1).min(24);
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "A-", 24.0, false).clicked() {
+                        if widgets::mini_btn(ui, &t, "A-", 22.0, false).clicked() {
                             st.font_size = fsize.saturating_sub(1).max(9);
                             style_dirty = true;
                         }
                     });
                     ui.horizontal(|ui| {
-                        if widgets::mini_btn(ui, &t, "B", 22.0, st.bold).clicked() {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if widgets::mini_btn(ui, &t, "B", 20.0, st.bold).clicked() {
                             st.bold = !st.bold;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "I", 22.0, st.italic).clicked() {
+                        if widgets::mini_btn(ui, &t, "I", 20.0, st.italic).clicked() {
                             st.italic = !st.italic;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "U", 22.0, st.underline).clicked() {
+                        if widgets::mini_btn(ui, &t, "U", 20.0, st.underline).clicked() {
                             st.underline = !st.underline;
                             style_dirty = true;
                         }
                         let border_active = st.border != BorderPreset::None;
-                        if widgets::mini_icon_btn(ui, &t, Icon::Borders, 24.0, border_active)
+                        if widgets::mini_icon_btn(ui, &t, Icon::Borders, 22.0, border_active)
                             .on_hover_text("Cycle Borders")
                             .clicked()
                         {
@@ -2163,42 +2204,123 @@ impl ClearGridApp {
                             };
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "Fill", 30.0, st.bg_rgb.is_some())
-                            .on_hover_text("Fill Color / Format Cells")
-                            .clicked()
-                        {
-                            fired = Some("home.format_cells");
+                        // Fill Color split with live color bar
+                        let (fill_main, fill_drop) = ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            let (mr, mresp) = ui.allocate_exact_size(Vec2::new(26.0, 22.0), Sense::click());
+                            if mresp.hovered() {
+                                ui.painter().rect_filled(mr, 2.0, t.bg_hover);
+                            }
+                            ui.painter().text(
+                                Pos2::new(mr.center().x, mr.top() + 8.5),
+                                Align2::CENTER_CENTER,
+                                "Fill",
+                                FontId::proportional(9.5),
+                                t.text_primary,
+                            );
+                            let [br, bg, bb] = st.bg_rgb.unwrap_or(self.last_fill_rgb);
+                            ui.painter().rect_filled(
+                                Rect::from_min_max(
+                                    Pos2::new(mr.left() + 3.0, mr.bottom() - 5.0),
+                                    Pos2::new(mr.right() - 3.0, mr.bottom() - 2.0),
+                                ),
+                                0.5,
+                                Color32::from_rgb(br, bg, bb),
+                            );
+                            let (dr, dresp) = ui.allocate_exact_size(Vec2::new(11.0, 22.0), Sense::click());
+                            if dresp.hovered() {
+                                ui.painter().rect_filled(dr, 2.0, t.bg_hover);
+                            }
+                            icons::draw(ui.painter(), Icon::ChevronDown, Rect::from_center_size(dr.center(), Vec2::splat(8.0)), t.icon_muted);
+                            (mresp, dresp)
+                        }).inner;
+                        if fill_main.on_hover_text("Apply Fill Color").clicked() {
+                            apply_bg = Some(Some(self.last_fill_rgb));
                         }
-                        if widgets::mini_btn(ui, &t, "A", 22.0, st.fg_rgb.is_some())
-                            .on_hover_text("Text Color / Format Cells")
-                            .clicked()
-                        {
-                            fired = Some("home.format_cells");
+                        let fill_drop_pos = fill_drop.rect.left_bottom();
+                        if fill_drop.on_hover_text("Fill Color Palette").clicked() {
+                            self.fill_palette_open = if self.fill_palette_open.is_some() {
+                                None
+                            } else {
+                                Some(fill_drop_pos)
+                            };
+                            self.fg_palette_open = None;
+                            self.paste_menu_open = None;
+                            self.autosum_menu_open = None;
+                        }
+                        // Font Color split with live color bar
+                        let (fg_main, fg_drop) = ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            let (mr, mresp) = ui.allocate_exact_size(Vec2::new(22.0, 22.0), Sense::click());
+                            if mresp.hovered() {
+                                ui.painter().rect_filled(mr, 2.0, t.bg_hover);
+                            }
+                            ui.painter().text(
+                                Pos2::new(mr.center().x, mr.top() + 8.5),
+                                Align2::CENTER_CENTER,
+                                "A",
+                                cell_font_id(11.5, true, false),
+                                t.text_primary,
+                            );
+                            let [fr, fg, fb] = st.fg_rgb.unwrap_or(self.last_fg_rgb);
+                            ui.painter().rect_filled(
+                                Rect::from_min_max(
+                                    Pos2::new(mr.left() + 3.0, mr.bottom() - 5.0),
+                                    Pos2::new(mr.right() - 3.0, mr.bottom() - 2.0),
+                                ),
+                                0.5,
+                                Color32::from_rgb(fr, fg, fb),
+                            );
+                            let (dr, dresp) = ui.allocate_exact_size(Vec2::new(11.0, 22.0), Sense::click());
+                            if dresp.hovered() {
+                                ui.painter().rect_filled(dr, 2.0, t.bg_hover);
+                            }
+                            icons::draw(ui.painter(), Icon::ChevronDown, Rect::from_center_size(dr.center(), Vec2::splat(8.0)), t.icon_muted);
+                            (mresp, dresp)
+                        }).inner;
+                        if fg_main.on_hover_text("Apply Font Color").clicked() {
+                            apply_fg = Some(Some(self.last_fg_rgb));
+                        }
+                        let fg_drop_pos = fg_drop.rect.left_bottom();
+                        if fg_drop.on_hover_text("Font Color Palette").clicked() {
+                            self.fg_palette_open = if self.fg_palette_open.is_some() {
+                                None
+                            } else {
+                                Some(fg_drop_pos)
+                            };
+                            self.fill_palette_open = None;
+                            self.paste_menu_open = None;
+                            self.autosum_menu_open = None;
                         }
                     });
                 });
             });
+            if font_launch {
+                fired = Some("home.format_cells");
+            }
 
-            // 3. Alignment group
-            widgets::ribbon_group(ui, &t, "Alignment", |ui| {
+            // 3. Alignment group (with dialog launcher)
+            let (_, align_launch) = widgets::ribbon_group_launched(ui, &t, "Alignment", |ui| {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        if widgets::mini_icon_btn(ui, &t, Icon::AlignTop, 22.0, st.valign == VAlign::Top)
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignTop, 20.0, st.valign == VAlign::Top)
                             .on_hover_text("Align Top")
                             .clicked()
                         {
                             st.valign = VAlign::Top;
                             style_dirty = true;
                         }
-                        if widgets::mini_icon_btn(ui, &t, Icon::AlignMid, 22.0, st.valign == VAlign::Middle)
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignMid, 20.0, st.valign == VAlign::Middle)
                             .on_hover_text("Align Middle")
                             .clicked()
                         {
                             st.valign = VAlign::Middle;
                             style_dirty = true;
                         }
-                        if widgets::mini_icon_btn(ui, &t, Icon::AlignBot, 22.0, st.valign == VAlign::Bottom)
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignBot, 20.0, st.valign == VAlign::Bottom)
                             .on_hover_text("Align Bottom")
                             .clicked()
                         {
@@ -2211,21 +2333,22 @@ impl ClearGridApp {
                         }
                     });
                     ui.horizontal(|ui| {
-                        if widgets::mini_icon_btn(ui, &t, Icon::AlignLeft, 22.0, st.align == HAlign::Left)
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignLeft, 20.0, st.align == HAlign::Left)
                             .on_hover_text("Align Left")
                             .clicked()
                         {
                             st.align = HAlign::Left;
                             style_dirty = true;
                         }
-                        if widgets::mini_icon_btn(ui, &t, Icon::AlignCenter, 22.0, st.align == HAlign::Center)
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignCenter, 20.0, st.align == HAlign::Center)
                             .on_hover_text("Align Center")
                             .clicked()
                         {
                             st.align = HAlign::Center;
                             style_dirty = true;
                         }
-                        if widgets::mini_icon_btn(ui, &t, Icon::AlignRight, 22.0, st.align == HAlign::Right)
+                        if widgets::mini_icon_btn(ui, &t, Icon::AlignRight, 20.0, st.align == HAlign::Right)
                             .on_hover_text("Align Right")
                             .clicked()
                         {
@@ -2233,7 +2356,7 @@ impl ClearGridApp {
                             style_dirty = true;
                         }
                         let merged_here = self.model.merged_ranges.contains(&self.selection.bounds());
-                        if widgets::toggle_button(ui, &t, Icon::Merge, "Merge", 60.0, merged_here)
+                        if widgets::toggle_button(ui, &t, Icon::Merge, "Merge", 58.0, merged_here)
                             .on_hover_text("Merge & Center selected range")
                             .clicked()
                         {
@@ -2242,11 +2365,15 @@ impl ClearGridApp {
                     });
                 });
             });
+            if align_launch {
+                fired = Some("home.format_cells");
+            }
 
-            // 4. Number group
-            widgets::ribbon_group(ui, &t, "Number", |ui| {
+            // 4. Number group (with dialog launcher)
+            let (_, num_launch) = widgets::ribbon_group_launched(ui, &t, "Number", |ui| {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.add_space(4.0);
                     let fmt_label = match st.num_fmt {
                         NumberFmt::General => "General",
                         NumberFmt::Number2 => "Number",
@@ -2255,38 +2382,34 @@ impl ClearGridApp {
                         NumberFmt::Date => "Date",
                         NumberFmt::Text => "Text",
                     };
-                    let fmt_resp = ui.add(
-                        egui::Button::new(egui::RichText::new(fmt_label).size(11.0))
-                            .fill(t.bg_input)
-                            .stroke(Stroke::new(1.0, t.border))
-                            .min_size(Vec2::new(118.0, 22.0)),
-                    );
-                    let chev_rect = Rect::from_center_size(
-                        Pos2::new(fmt_resp.rect.right() - 10.0, fmt_resp.rect.center().y),
-                        Vec2::splat(9.0),
-                    );
-                    icons::draw(ui.painter(), Icon::ChevronDown, chev_rect, t.icon_muted);
-                    if fmt_resp.clicked() {
-                        st.num_fmt = match st.num_fmt {
-                            NumberFmt::General => NumberFmt::Number2,
-                            NumberFmt::Number2 => NumberFmt::Currency,
-                            NumberFmt::Currency => NumberFmt::Percent,
-                            NumberFmt::Percent => NumberFmt::Date,
-                            NumberFmt::Date => NumberFmt::Text,
-                            NumberFmt::Text => NumberFmt::General,
-                        };
-                        style_dirty = true;
-                    }
+                    egui::ComboBox::from_id_salt("home_num_fmt")
+                        .width(108.0)
+                        .selected_text(egui::RichText::new(fmt_label).size(11.0))
+                        .show_ui(ui, |ui| {
+                            for (val, name) in [
+                                (NumberFmt::General, "General"),
+                                (NumberFmt::Number2, "Number"),
+                                (NumberFmt::Currency, "Currency"),
+                                (NumberFmt::Percent, "Percent"),
+                                (NumberFmt::Date, "Date"),
+                                (NumberFmt::Text, "Text"),
+                            ] {
+                                if ui.selectable_value(&mut st.num_fmt, val, name).changed() {
+                                    style_dirty = true;
+                                }
+                            }
+                        });
                     ui.horizontal(|ui| {
-                        if widgets::mini_btn(ui, &t, "$", 21.0, st.num_fmt == NumberFmt::Currency).clicked() {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        if widgets::mini_btn(ui, &t, "$", 20.0, st.num_fmt == NumberFmt::Currency).clicked() {
                             st.num_fmt = NumberFmt::Currency;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, "%", 21.0, st.num_fmt == NumberFmt::Percent).clicked() {
+                        if widgets::mini_btn(ui, &t, "%", 20.0, st.num_fmt == NumberFmt::Percent).clicked() {
                             st.num_fmt = NumberFmt::Percent;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, ",", 20.0, st.thousands)
+                        if widgets::mini_btn(ui, &t, ",", 19.0, st.thousands)
                             .on_hover_text("Thousands Separator")
                             .clicked()
                         {
@@ -2296,7 +2419,7 @@ impl ClearGridApp {
                             st.thousands = !st.thousands;
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, ".0+", 26.0, false).clicked() {
+                        if widgets::mini_btn(ui, &t, ".0+", 24.0, false).clicked() {
                             if st.num_fmt == NumberFmt::General {
                                 st.num_fmt = NumberFmt::Number2;
                             }
@@ -2304,7 +2427,7 @@ impl ClearGridApp {
                             st.decimals = (d + 1).min(6);
                             style_dirty = true;
                         }
-                        if widgets::mini_btn(ui, &t, ".0-", 26.0, false).clicked() {
+                        if widgets::mini_btn(ui, &t, ".0-", 24.0, false).clicked() {
                             if st.num_fmt == NumberFmt::General {
                                 st.num_fmt = NumberFmt::Number2;
                             }
@@ -2315,24 +2438,27 @@ impl ClearGridApp {
                     });
                 });
             });
+            if num_launch {
+                fired = Some("home.format_cells");
+            }
 
-            // 5. Styles group
+            // 5. Styles group (3 tight 22px rows = 66px exact fit inside 92px ribbon)
             widgets::ribbon_group(ui, &t, "Styles", |ui| {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    if widgets::small_button(ui, &t, Icon::CondFmt, "Cond Fmt", 78.0)
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    if widgets::small_button(ui, &t, Icon::CondFmt, "Cond Fmt", 76.0)
                         .on_hover_text("Conditional Formatting Rules")
                         .clicked()
                     {
                         fired = Some("home.cond_format");
                     }
-                    if widgets::small_button(ui, &t, Icon::Table, "Table", 78.0)
+                    if widgets::small_button(ui, &t, Icon::Table, "Table", 76.0)
                         .on_hover_text("Format as Table")
                         .clicked()
                     {
                         fired = Some("home.table_style");
                     }
-                    if widgets::small_button(ui, &t, Icon::StylePreset, "Cell Style", 78.0)
+                    if widgets::small_button(ui, &t, Icon::StylePreset, "Cell Style", 76.0)
                         .on_hover_text("Cycle Cell Style Preset")
                         .clicked()
                     {
@@ -2344,11 +2470,12 @@ impl ClearGridApp {
             // 6. Cells group
             widgets::ribbon_group(ui, &t, "Cells", |ui| {
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    if widgets::small_button(ui, &t, Icon::RowInsert, "Insert", 62.0).clicked() {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(6.0);
+                    if widgets::small_button(ui, &t, Icon::RowInsert, "Insert", 58.0).clicked() {
                         fired = Some("home.insert_row");
                     }
-                    if widgets::small_button(ui, &t, Icon::Trash, "Delete", 62.0).clicked() {
+                    if widgets::small_button(ui, &t, Icon::Trash, "Delete", 58.0).clicked() {
                         fired = Some("home.delete_row");
                     }
                 });
@@ -2360,8 +2487,20 @@ impl ClearGridApp {
             // 7. Editing group
             widgets::ribbon_group(ui, &t, "Editing", |ui| {
                 let (m_r, d_r) = widgets::split_button(ui, &t, Icon::Sum, "AutoSum");
-                if m_r.clicked() || d_r.clicked() {
+                if m_r.on_hover_text("Insert SUM formula").clicked() {
                     fired = Some("home.autosum");
+                    close_popovers = true;
+                }
+                let d_r_pos = d_r.rect.left_bottom();
+                if d_r.on_hover_text("More functions").clicked() {
+                    self.autosum_menu_open = if self.autosum_menu_open.is_some() {
+                        None
+                    } else {
+                        Some(d_r_pos)
+                    };
+                    self.fill_palette_open = None;
+                    self.fg_palette_open = None;
+                    self.paste_menu_open = None;
                 }
                 if widgets::big_button(ui, &t, Icon::Search, "Find", false).clicked() {
                     fired = Some("home.find");
@@ -2372,8 +2511,127 @@ impl ClearGridApp {
             });
         });
 
+        // Floating swatch palettes & split menus
+        const SWATCHES: &[[u8; 3]] = &[
+            [0x1B, 0x20, 0x28], [0x5B, 0x65, 0x73], [0x0E, 0x6E, 0x48], [0x1D, 0x5F, 0xA8],
+            [0xB3, 0x26, 0x1E], [0x9E, 0x62, 0x00], [0xD8, 0xF3, 0xE6], [0xDC, 0xEA, 0xFB],
+            [0xFF, 0xF3, 0xCD], [0xFD, 0xE2, 0xE1], [0xE4, 0xE9, 0xF0], [0xFF, 0xFF, 0xFF],
+        ];
+        if let Some(pos) = self.fill_palette_open {
+            egui::Area::new(egui::Id::new("fill_palette_pop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .show(ctx, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(6)).show(ui, |ui| {
+                        ui.label(egui::RichText::new("Fill Color").size(10.5).color(t.text_secondary));
+                        for chunk in SWATCHES.chunks(6) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                for &rgb in chunk {
+                                    let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                                    ui.painter().rect_filled(sr, 2.0, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                                    ui.painter().rect_stroke(sr, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                                    if sresp.clicked() {
+                                        self.last_fill_rgb = rgb;
+                                        apply_bg = Some(Some(rgb));
+                                        close_popovers = true;
+                                    }
+                                }
+                            });
+                        }
+                        if ui.small_button("No Fill").clicked() {
+                            apply_bg = Some(None);
+                            close_popovers = true;
+                        }
+                    });
+                });
+        }
+        if let Some(pos) = self.fg_palette_open {
+            egui::Area::new(egui::Id::new("fg_palette_pop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .show(ctx, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(6)).show(ui, |ui| {
+                        ui.label(egui::RichText::new("Font Color").size(10.5).color(t.text_secondary));
+                        for chunk in SWATCHES.chunks(6) {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 3.0;
+                                for &rgb in chunk {
+                                    let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
+                                    ui.painter().rect_filled(sr, 2.0, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                                    ui.painter().rect_stroke(sr, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                                    if sresp.clicked() {
+                                        self.last_fg_rgb = rgb;
+                                        apply_fg = Some(Some(rgb));
+                                        close_popovers = true;
+                                    }
+                                }
+                            });
+                        }
+                        if ui.small_button("Automatic").clicked() {
+                            apply_fg = Some(None);
+                            close_popovers = true;
+                        }
+                    });
+                });
+        }
+        if let Some(pos) = self.paste_menu_open {
+            egui::Area::new(egui::Id::new("paste_menu_pop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .show(ctx, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(4)).show(ui, |ui| {
+                        ui.set_min_width(130.0);
+                        for (lbl, cmd) in [("Paste Values", "home.paste"), ("Paste Formulas", "home.paste"), ("Paste Formatting", "home.format_painter")] {
+                            if ui.selectable_label(false, lbl).clicked() {
+                                fired = Some(cmd);
+                                close_popovers = true;
+                            }
+                        }
+                    });
+                });
+        }
+        if let Some(pos) = self.autosum_menu_open {
+            egui::Area::new(egui::Id::new("autosum_menu_pop"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .show(ctx, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(4)).show(ui, |ui| {
+                        ui.set_min_width(110.0);
+                        for fn_name in ["SUM", "AVERAGE", "COUNT", "MIN", "MAX"] {
+                            if ui.selectable_label(false, fn_name).clicked() {
+                                let col_l = col_index_to_label(ac).unwrap_or_else(|_| "A".to_owned());
+                                let formula = format!("={fn_name}({col_l}1:{col_l}{})", ar.saturating_sub(1).max(1));
+                                self.model.set_cell_raw(ar, ac, &formula);
+                                self.sync_formula_bar();
+                                self.model.status_msg = format!("Inserted {formula}");
+                                close_popovers = true;
+                            }
+                        }
+                    });
+                });
+        }
+
+        if let Some(bg) = apply_bg {
+            st.bg_rgb = bg;
+            style_dirty = true;
+        }
+        if let Some(fg) = apply_fg {
+            st.fg_rgb = fg;
+            style_dirty = true;
+        }
         if style_dirty {
-            self.model.set_style(ar, ac, st);
+            for r in r0..=r1 {
+                for c in c0..=c1 {
+                    self.model.set_style(r, c, st);
+                }
+            }
+        }
+        if close_popovers {
+            self.fill_palette_open = None;
+            self.fg_palette_open = None;
+            self.paste_menu_open = None;
+            self.autosum_menu_open = None;
         }
         if let Some(cmd) = fired {
             let _ = self.run_command(ctx, cmd, "");
@@ -2510,8 +2768,9 @@ impl ClearGridApp {
                         HAlign::Right => (cx + cw - 6.0, Align2::RIGHT_CENTER),
                     };
                     let is_bold = st.bold || cond_hit == Some(CondPreset::AccentBold);
-                    let f = if is_bold || st.italic {
-                        cell_font_id((11.5 * z).clamp(9.0, 20.0), is_bold, st.italic)
+                    let sz = if st.font_size == 0 { 11.5 } else { st.font_size as f32 };
+                    let f = if is_bold || st.italic || st.font_family != 0 {
+                        cell_font_id_with_family((sz * z).clamp(9.0, 24.0), is_bold, st.italic, st.font_family)
                     } else {
                         font.clone()
                     };
@@ -3643,6 +3902,12 @@ mod tests {
             start_tab: 0,
             start_search: String::new(),
             context_menu_pos: None,
+            fill_palette_open: None,
+            fg_palette_open: None,
+            paste_menu_open: None,
+            autosum_menu_open: None,
+            last_fill_rgb: [0xFF, 0xF3, 0xBF],
+            last_fg_rgb: [0xB3, 0x26, 0x1E],
             renaming_sheet: None,
             rename_buf: String::new(),
             resizing_col: None,
