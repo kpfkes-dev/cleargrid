@@ -260,7 +260,7 @@ pub struct ClearGridApp {
     symbol_dialog: SymbolDialogState,
     pub(crate) filter_menu_col: Option<(u32, Pos2)>,
     start_tab: usize,
-    start_search: String,
+    pub(crate) start_search: String,
     pub(crate) backstage_section: usize,
     pub(crate) context_menu_pos: Option<Pos2>,
     // Home ribbon popovers
@@ -491,6 +491,54 @@ impl ClearGridApp {
                 "backstage" => {
                     app.backstage_section = 0;
                     app.screen = Screen::Backstage;
+                }
+                "backstage_export" => {
+                    app.backstage_section = 5;
+                    app.screen = Screen::Backstage;
+                }
+                "backstage_options" => {
+                    app.backstage_section = 7;
+                    app.screen = Screen::Backstage;
+                }
+                "condfmt_bars" => {
+                    app.model.raw_cells.clear();
+                    app.model.set_cell_raw(1, 1, "Region");
+                    app.model.set_cell_raw(1, 2, "Revenue");
+                    app.model.set_cell_raw(1, 3, "Growth %");
+                    for (i, (reg, rev, gr)) in [
+                        ("North", "48200", "28"),
+                        ("South", "39150", "15"),
+                        ("East", "55300", "19"),
+                        ("West", "61020", "25"),
+                        ("Central", "28740", "7"),
+                        ("Online", "72410", "56"),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        let r = i as u32 + 2;
+                        app.model.set_cell_raw(r, 1, reg);
+                        app.model.set_cell_raw(r, 2, rev);
+                        app.model.set_cell_raw(r, 3, gr);
+                    }
+                    app.model.cond_rules.push(crate::app_model::CondFormatRule {
+                        r0: 2,
+                        c0: 2,
+                        r1: 7,
+                        c1: 2,
+                        op: crate::app_model::CondOp::GreaterThan,
+                        threshold: "0".to_owned(),
+                        preset: crate::app_model::CondPreset::DataBarBlue,
+                    });
+                    app.model.cond_rules.push(crate::app_model::CondFormatRule {
+                        r0: 2,
+                        c0: 3,
+                        r1: 7,
+                        c1: 3,
+                        op: crate::app_model::CondOp::GreaterThan,
+                        threshold: "0".to_owned(),
+                        preset: crate::app_model::CondPreset::IconSetArrows,
+                    });
                 }
                 "print" => app.print_dialog.open = true,
                 "comment" => {
@@ -3528,5 +3576,46 @@ mod tests {
         model.paste_range_mode(4, 3, PasteMode::All);
         assert_eq!(model.raw_of(4, 3), "=A2+$B$1");
         assert_eq!(model.raw_of(2, 3), "");
+    }
+
+    #[test]
+    fn wave2_cond_format_data_bars_and_icon_sets() {
+        use crate::app_model::{cond_bar_fraction, cond_icon_tier, CondFormatRule, CondOp, CondPreset};
+
+        assert!((cond_bar_fraction(0.0, 0.0, 100.0) - 0.0).abs() < 1e-6);
+        assert!((cond_bar_fraction(50.0, 0.0, 100.0) - 0.5).abs() < 1e-6);
+        assert!((cond_bar_fraction(100.0, 0.0, 100.0) - 1.0).abs() < 1e-6);
+        assert_eq!(cond_icon_tier(10.0, 10.0, 100.0), -1);
+        assert_eq!(cond_icon_tier(55.0, 10.0, 100.0), 0);
+        assert_eq!(cond_icon_tier(95.0, 10.0, 100.0), 1);
+
+        let mut model = DesktopModel::new();
+        model.raw_cells.clear();
+        model.set_cell_raw(1, 1, "20");
+        model.set_cell_raw(2, 1, "50");
+        model.set_cell_raw(3, 1, "100");
+        model.cond_rules.push(CondFormatRule {
+            r0: 1,
+            c0: 1,
+            r1: 3,
+            c1: 1,
+            op: CondOp::GreaterThan,
+            threshold: "0".to_owned(),
+            preset: CondPreset::DataBarBlue,
+        });
+        model.cond_rules.push(CondFormatRule {
+            r0: 1,
+            c0: 1,
+            r1: 3,
+            c1: 1,
+            op: CondOp::GreaterThan,
+            threshold: "0".to_owned(),
+            preset: CondPreset::IconSetArrows,
+        });
+        let v_mid = model.eval_cond_visual(2, 1);
+        assert!((v_mid.bar.unwrap().0 - 0.5).abs() < 1e-5);
+        assert_eq!(v_mid.icon_tier, Some(0));
+        assert_eq!(model.eval_cond_visual(1, 1).icon_tier, Some(-1));
+        assert_eq!(model.eval_cond_visual(3, 1).icon_tier, Some(1));
     }
 }

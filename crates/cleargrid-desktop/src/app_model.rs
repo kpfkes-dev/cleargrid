@@ -147,6 +147,9 @@ pub enum CondPreset {
     YellowFill,
     RedFill,
     AccentBold,
+    DataBarBlue,
+    DataBarGreen,
+    IconSetArrows,
 }
 
 impl CondPreset {
@@ -156,6 +159,9 @@ impl CondPreset {
             Self::YellowFill => "Yellow Fill",
             Self::RedFill => "Red Fill",
             Self::AccentBold => "Accent Bold",
+            Self::DataBarBlue => "Data Bar (Blue)",
+            Self::DataBarGreen => "Data Bar (Green)",
+            Self::IconSetArrows => "Icon Set (Arrows)",
         }
     }
 
@@ -164,7 +170,7 @@ impl CondPreset {
             Self::GreenFill => Some([0xD4, 0xF0, 0xDF]),
             Self::YellowFill => Some([0xFF, 0xF3, 0xC4]),
             Self::RedFill => Some([0xFB, 0xDC, 0xDA]),
-            Self::AccentBold => None,
+            Self::AccentBold | Self::DataBarBlue | Self::DataBarGreen | Self::IconSetArrows => None,
         }
     }
 
@@ -173,9 +179,18 @@ impl CondPreset {
             Self::GreenFill => [0x0D, 0x54, 0x36],
             Self::YellowFill => [0x7A, 0x4E, 0x00],
             Self::RedFill => [0x8E, 0x1B, 0x14],
-            Self::AccentBold => [0x0E, 0x6E, 0x48],
+            Self::AccentBold | Self::DataBarGreen => [0x0E, 0x6E, 0x48],
+            Self::DataBarBlue => [0x1D, 0x5F, 0xA8],
+            Self::IconSetArrows => [0x1B, 0x20, 0x28],
         }
     }
+}
+
+/// Visual overlay computed from conditional formatting rules (Data Bars / Icon Sets).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CondVisual {
+    pub bar: Option<(f32, [u8; 3])>, // (fraction 0.0..=1.0, rgb)
+    pub icon_tier: Option<i8>,       // -1 down (red), 0 flat (amber), 1 up (green)
 }
 
 #[derive(Debug, Clone)]
@@ -575,6 +590,12 @@ impl DesktopModel {
             if r < rule.r0 || r > rule.r1 || c < rule.c0 || c > rule.c1 {
                 continue;
             }
+            if matches!(
+                rule.preset,
+                CondPreset::DataBarBlue | CondPreset::DataBarGreen | CondPreset::IconSetArrows
+            ) {
+                continue;
+            }
             let matched = match rule.op {
                 CondOp::GreaterThan => match (num, rule.threshold.trim().parse::<f64>().ok()) {
                     (Some(a), Some(b)) => a > b,
@@ -601,6 +622,60 @@ impl DesktopModel {
             }
         }
         None
+    }
+
+    /// Computes Data Bar fill fraction (0.0..=1.0) and 3-tier Icon Set state (-1, 0, 1)
+    /// across the rule's numeric range.
+    pub fn eval_cond_visual(&self, r: u32, c: u32) -> CondVisual {
+        let mut vis = CondVisual {
+            bar: None,
+            icon_tier: None,
+        };
+        let disp = self.display_of(r, c);
+        let Ok(val) = disp.trim().parse::<f64>() else {
+            return vis;
+        };
+        for rule in &self.cond_rules {
+            if r < rule.r0 || r > rule.r1 || c < rule.c0 || c > rule.c1 {
+                continue;
+            }
+            match rule.preset {
+                CondPreset::DataBarBlue | CondPreset::DataBarGreen => {
+                    let mut min_v = f64::INFINITY;
+                    let mut max_v = f64::NEG_INFINITY;
+                    for rr in rule.r0..=rule.r1 {
+                        for cc in rule.c0..=rule.c1 {
+                            if let Ok(v) = self.display_of(rr, cc).trim().parse::<f64>() {
+                                min_v = min_v.min(v);
+                                max_v = max_v.max(v);
+                            }
+                        }
+                    }
+                    let frac = cond_bar_fraction(val, min_v, max_v);
+                    let rgb = if rule.preset == CondPreset::DataBarBlue {
+                        [0x5B, 0x9B, 0xD5]
+                    } else {
+                        [0x63, 0xBE, 0x7B]
+                    };
+                    vis.bar = Some((frac, rgb));
+                }
+                CondPreset::IconSetArrows => {
+                    let mut min_v = f64::INFINITY;
+                    let mut max_v = f64::NEG_INFINITY;
+                    for rr in rule.r0..=rule.r1 {
+                        for cc in rule.c0..=rule.c1 {
+                            if let Ok(v) = self.display_of(rr, cc).trim().parse::<f64>() {
+                                min_v = min_v.min(v);
+                                max_v = max_v.max(v);
+                            }
+                        }
+                    }
+                    vis.icon_tier = Some(cond_icon_tier(val, min_v, max_v));
+                }
+                _ => {}
+            }
+        }
+        vis
     }
 
     pub fn is_valid_cell(&self, r: u32, c: u32) -> Result<(), String> {
@@ -1481,6 +1556,9 @@ impl DesktopModel {
                     "yellow" => CondPreset::YellowFill,
                     "red" => CondPreset::RedFill,
                     "accent_bold" => CondPreset::AccentBold,
+                    "data_bar_blue" => CondPreset::DataBarBlue,
+                    "data_bar_green" => CondPreset::DataBarGreen,
+                    "icon_set_arrows" => CondPreset::IconSetArrows,
                     _ => CondPreset::GreenFill,
                 };
                 self.cond_rules.push(CondFormatRule {
@@ -1556,6 +1634,9 @@ impl DesktopModel {
                 CondPreset::YellowFill => "yellow",
                 CondPreset::RedFill => "red",
                 CondPreset::AccentBold => "accent_bold",
+                CondPreset::DataBarBlue => "data_bar_blue",
+                CondPreset::DataBarGreen => "data_bar_green",
+                CondPreset::IconSetArrows => "icon_set_arrows",
             }
             .to_owned();
             sh.cond_rules.push(SheetCondRule {
@@ -1874,6 +1955,33 @@ fn add_thousands_sep(s: &str) -> String {
     match frac_part {
         Some(f) => format!("{prefix}{neg}{out}.{f}"),
         None => format!("{prefix}{neg}{out}"),
+    }
+}
+
+pub fn cond_bar_fraction(val: f64, min_v: f64, max_v: f64) -> f32 {
+    if !val.is_finite() || !min_v.is_finite() || !max_v.is_finite() {
+        return 0.0;
+    }
+    let lo = min_v.min(0.0);
+    let span = max_v - lo;
+    if span <= 1e-12 {
+        return if val > 0.0 { 1.0 } else { 0.0 };
+    }
+    ((val - lo) / span).clamp(0.0, 1.0) as f32
+}
+
+pub fn cond_icon_tier(val: f64, min_v: f64, max_v: f64) -> i8 {
+    let span = max_v - min_v;
+    if span <= 1e-12 {
+        return 0;
+    }
+    let norm = (val - min_v) / span;
+    if norm >= 0.66 {
+        1
+    } else if norm >= 0.33 {
+        0
+    } else {
+        -1
     }
 }
 

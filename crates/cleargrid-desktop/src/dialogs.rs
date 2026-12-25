@@ -322,6 +322,9 @@ pub fn show_cond_fmt_dialog(
         CondPreset::YellowFill,
         CondPreset::RedFill,
         CondPreset::AccentBold,
+        CondPreset::DataBarBlue,
+        CondPreset::DataBarGreen,
+        CondPreset::IconSetArrows,
     ];
     let mut open = state.open;
     Window::new(format!("Conditional Formatting — {range_label}"))
@@ -647,7 +650,6 @@ pub fn show_settings_dialog(
     let mut open = state.open;
     let loc = i18n_locales::locale_spec(&state.app.locale).code;
     let tr = |k: &'static str| i18n_locales::ui_text(loc, k);
-    let cats: Vec<&'static str> = SETTINGS_CATEGORY_KEYS.iter().map(|k| tr(k)).collect();
     Window::new(tr("options_title"))
         .open(&mut open)
         .collapsible(false)
@@ -655,68 +657,96 @@ pub fn show_settings_dialog(
         .fixed_size(Vec2::new(680.0, 440.0))
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                // Left category rail
-                egui::Frame::new()
-                    .fill(tokens.bg_panel)
-                    .stroke(Stroke::new(1.0, tokens.border))
-                    .corner_radius(4.0)
-                    .inner_margin(egui::Margin::same(6))
-                    .show(ui, |ui| {
-                        ui.set_min_width(196.0);
-                        ui.set_min_height(352.0);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            for (idx, cat) in cats.iter().enumerate() {
-                                let active = state.category == idx;
-                                let (rect, resp) = ui.allocate_exact_size(
-                                    Vec2::new(192.0, 26.0),
-                                    egui::Sense::click(),
-                                );
-                                if active {
-                                    ui.painter().rect_filled(rect, 3.0, tokens.bg_active);
-                                    ui.painter().line_segment(
-                                        [
-                                            egui::Pos2::new(rect.left() + 2.0, rect.top() + 5.0),
-                                            egui::Pos2::new(rect.left() + 2.0, rect.bottom() - 5.0),
-                                        ],
-                                        Stroke::new(2.0, tokens.accent),
-                                    );
-                                } else if resp.hovered() {
-                                    ui.painter().rect_filled(rect, 3.0, tokens.bg_hover);
-                                }
-                                ui.painter().text(
-                                    egui::Pos2::new(rect.left() + 10.0, rect.center().y),
-                                    egui::Align2::LEFT_CENTER,
-                                    *cat,
-                                    egui::FontId::proportional(11.5),
-                                    if active { tokens.text_primary } else { tokens.text_secondary },
-                                );
-                                if resp.clicked() {
-                                    state.category = idx;
-                                }
-                            }
-                        });
-                    });
+            let (acc, close) = draw_settings_pane(ui, tokens, state, false);
+            if acc {
+                accepted = true;
+            }
+            if close {
+                state.open = false;
+            }
+        });
+    if !open {
+        state.open = false;
+    }
+    accepted
+}
 
-                ui.add_space(10.0);
-
-                // Right scrollable settings pane
+/// Reusable two-pane 12-category Options panel (used in both modal and `File Backstage -> Options`).
+/// Returns `(applied, close_requested)`.
+pub fn draw_settings_pane(
+    ui: &mut egui::Ui,
+    tokens: &Tokens,
+    state: &mut SettingsDialogState,
+    embedded: bool,
+) -> (bool, bool) {
+    let mut accepted = false;
+    let mut close_req = false;
+    let loc = i18n_locales::locale_spec(&state.app.locale).code;
+    let tr = |k: &'static str| i18n_locales::ui_text(loc, k);
+    let cats: Vec<&'static str> = SETTINGS_CATEGORY_KEYS.iter().map(|k| tr(k)).collect();
+    let pane_h = if embedded { 470.0 } else { 352.0 };
+    ui.horizontal(|ui| {
+        // Left category rail
+        egui::Frame::new()
+            .fill(tokens.bg_card)
+            .stroke(Stroke::new(1.0, tokens.border))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                ui.set_min_width(196.0);
+                ui.set_min_height(pane_h);
                 ui.vertical(|ui| {
-                    ui.set_min_width(430.0);
-                    ui.set_min_height(352.0);
-                    let heading = cats.get(state.category).copied().unwrap_or(cats[0]);
-                    ui.label(
-                        egui::RichText::new(heading)
-                            .size(15.0)
-                            .strong()
-                            .color(tokens.text_primary),
-                    );
-                    ui.separator();
-                    ui.add_space(4.0);
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for (idx, cat) in cats.iter().enumerate() {
+                        let active = state.category == idx;
+                        let (rect, resp) = ui.allocate_exact_size(
+                            Vec2::new(192.0, 26.0),
+                            egui::Sense::click(),
+                        );
+                        if active {
+                            ui.painter().rect_filled(rect, 3.0, tokens.bg_active);
+                            ui.painter().line_segment(
+                                [
+                                    egui::Pos2::new(rect.left() + 2.0, rect.top() + 5.0),
+                                    egui::Pos2::new(rect.left() + 2.0, rect.bottom() - 5.0),
+                                ],
+                                Stroke::new(2.0, tokens.accent),
+                            );
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(rect, 3.0, tokens.bg_hover);
+                        }
+                        ui.painter().text(
+                            egui::Pos2::new(rect.left() + 10.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            *cat,
+                            egui::FontId::proportional(11.5),
+                            if active { tokens.text_primary } else { tokens.text_secondary },
+                        );
+                        if resp.clicked() {
+                            state.category = idx;
+                        }
+                    }
+                });
+            });
 
-                    egui::ScrollArea::vertical().max_height(312.0).show(ui, |ui| {
-                        match state.category {
+        ui.add_space(12.0);
+
+        // Right scrollable settings pane
+        ui.vertical(|ui| {
+            ui.set_min_width(if embedded { 560.0 } else { 430.0 });
+            ui.set_min_height(pane_h);
+            let heading = cats.get(state.category).copied().unwrap_or(cats[0]);
+            ui.label(
+                egui::RichText::new(heading)
+                    .size(16.0)
+                    .strong()
+                    .color(tokens.text_primary),
+            );
+            ui.separator();
+            ui.add_space(4.0);
+
+            egui::ScrollArea::vertical().max_height(pane_h - 42.0).show(ui, |ui| {
+                match state.category {
                             0 => {
                                 ui.label(egui::RichText::new(tr("opt_theme")).strong());
                                 ui.horizontal(|ui| {
@@ -852,30 +882,34 @@ pub fn show_settings_dialog(
                                         .color(tokens.text_secondary),
                                 );
                             }
-                            _ => {}
-                        }
-                    });
-                });
-            });
-
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(tr("options_cancel")).clicked() {
-                        state.open = false;
-                    }
-                    if ui.button("OK").clicked() {
-                        state.app.normalize();
-                        accepted = true;
-                        state.open = false;
-                    }
-                });
+                _ => {}
+            }
             });
         });
-    if !open {
-        state.open = false;
-    }
-    accepted
+    });
+
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if !embedded && ui.button(tr("options_cancel")).clicked() {
+                close_req = true;
+            }
+            let ok_lbl = if embedded { "Apply Settings" } else { "OK" };
+            let ok_btn = egui::Button::new(
+                egui::RichText::new(ok_lbl).color(tokens.text_on_accent),
+            )
+            .fill(tokens.accent)
+            .corner_radius(4.0);
+            if ui.add(ok_btn).clicked() {
+                state.app.normalize();
+                accepted = true;
+                if !embedded {
+                    close_req = true;
+                }
+            }
+        });
+    });
+    (accepted, close_req)
 }
 
 #[derive(Debug, Clone)]

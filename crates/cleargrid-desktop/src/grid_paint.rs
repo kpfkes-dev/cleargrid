@@ -126,11 +126,51 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                 let st = app.model.style_of(row, col);
                 let cell_rect = Rect::from_min_size(Pos2::new(cx, ry), Vec2::new(cw, rh));
                 let cond_hit = app.model.eval_cond_format(row, col);
+                let cond_vis = app.model.eval_cond_visual(row, col);
                 let cond_bg = cond_hit
                     .and_then(|p| p.bg_rgb())
                     .map(|[br, bg, bb]| Color32::from_rgb(br, bg, bb));
                 if let Some(bg) = cond_bg.or_else(|| st.bg_rgb.map(|[br, bg, bb]| Color32::from_rgb(br, bg, bb))) {
                     painter.rect_filled(cell_rect, 0.0, bg);
+                }
+                if let Some((frac, [br, bg, bb])) = cond_vis.bar {
+                    let max_w = (cw - 4.0).max(1.0);
+                    let bw = (max_w * frac).max(if frac > 0.0 { 2.0 } else { 0.0 });
+                    if bw > 0.5 {
+                        let bar_r = Rect::from_min_size(
+                            Pos2::new(cx + 2.0, ry + 2.0),
+                            Vec2::new(bw, (rh - 4.0).max(2.0)),
+                        );
+                        painter.rect_filled(bar_r, 1.0, Color32::from_rgba_unmultiplied(br, bg, bb, 150));
+                        painter.rect_stroke(
+                            bar_r,
+                            1.0,
+                            Stroke::new(0.8, Color32::from_rgb(br, bg, bb)),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                }
+                if let Some(tier) = cond_vis.icon_tier {
+                    let icx = cx + 8.0;
+                    let icy = ry + rh * 0.5;
+                    let d = (rh * 0.22).clamp(3.0, 5.0);
+                    let (pts, col) = if tier > 0 {
+                        (
+                            vec![Pos2::new(icx, icy - d), Pos2::new(icx - d, icy + d * 0.8), Pos2::new(icx + d, icy + d * 0.8)],
+                            Color32::from_rgb(0x10, 0x7C, 0x41),
+                        )
+                    } else if tier < 0 {
+                        (
+                            vec![Pos2::new(icx, icy + d), Pos2::new(icx - d, icy - d * 0.8), Pos2::new(icx + d, icy - d * 0.8)],
+                            Color32::from_rgb(0xC4, 0x2B, 0x1C),
+                        )
+                    } else {
+                        (
+                            vec![Pos2::new(icx + d, icy), Pos2::new(icx - d * 0.8, icy - d), Pos2::new(icx - d * 0.8, icy + d)],
+                            Color32::from_rgb(0xD9, 0x91, 0x00),
+                        )
+                    };
+                    painter.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
                 }
                 match st.border {
                     BorderPreset::None => {}

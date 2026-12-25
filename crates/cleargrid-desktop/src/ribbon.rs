@@ -8,9 +8,64 @@ use engine_core::col_index_to_label;
 
 use crate::app::{cell_font_id, ClearGridApp, Screen};
 use crate::app_model::{BorderPreset, HAlign, NumberFmt, PanelKind, PasteMode, VAlign};
-use crate::dialogs::show_settings_dialog;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
+
+    fn backstage_template_card(
+        ui: &mut egui::Ui,
+        tokens: &crate::theme::Tokens,
+        title: &str,
+        sub: &str,
+        bars: &[f32],
+    ) -> bool {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(178.0, 146.0), Sense::click());
+        let bg = if resp.hovered() { tokens.bg_hover } else { tokens.bg_card };
+        ui.painter().rect_filled(rect, 8.0, bg);
+        ui.painter().rect_stroke(
+            rect,
+            8.0,
+            Stroke::new(1.0, if resp.hovered() { tokens.accent } else { tokens.border }),
+            egui::StrokeKind::Inside,
+        );
+        // Mini-grid preview rendered directly via egui::Painter
+        let prev = Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.top() + 12.0), Vec2::new(154.0, 82.0));
+        ui.painter().rect_filled(prev, 3.0, Color32::WHITE);
+        ui.painter().rect_stroke(prev, 3.0, Stroke::new(1.0, Color32::from_rgb(0xDC, 0xE0, 0xE5)), egui::StrokeKind::Inside);
+        let grid_c = Color32::from_rgb(0xE8, 0xEC, 0xF0);
+        for r in 1..6 {
+            let y = prev.top() + (prev.height() / 6.0) * r as f32;
+            ui.painter().line_segment([Pos2::new(prev.left(), y), Pos2::new(prev.right(), y)], Stroke::new(0.8, grid_c));
+        }
+        for c in 1..4 {
+            let x = prev.left() + (prev.width() / 4.0) * c as f32;
+            ui.painter().line_segment([Pos2::new(x, prev.top()), Pos2::new(x, prev.bottom())], Stroke::new(0.8, grid_c));
+        }
+        if !bars.is_empty() {
+            let hdr = Rect::from_min_size(prev.min, Vec2::new(prev.width(), prev.height() / 6.0));
+            ui.painter().rect_filled(hdr, 0.0, Color32::from_rgba_unmultiplied(tokens.accent.r(), tokens.accent.g(), tokens.accent.b(), 36));
+            for (i, &frac) in bars.iter().enumerate().take(5) {
+                let y = prev.top() + (prev.height() / 6.0) * (i as f32 + 1.25);
+                let bw = (prev.width() * 0.56 * frac.clamp(0.15, 1.0)).max(12.0);
+                let br = Rect::from_min_size(Pos2::new(prev.left() + 42.0, y), Vec2::new(bw, 6.0));
+                ui.painter().rect_filled(br, 2.0, tokens.accent);
+            }
+        }
+        ui.painter().text(
+            Pos2::new(rect.left() + 12.0, rect.bottom() - 34.0),
+            Align2::LEFT_CENTER,
+            title,
+            cell_font_id(12.5, true, false),
+            tokens.text_primary,
+        );
+        ui.painter().text(
+            Pos2::new(rect.left() + 12.0, rect.bottom() - 16.0),
+            Align2::LEFT_CENTER,
+            sub,
+            FontId::proportional(10.5),
+            tokens.text_secondary,
+        );
+        resp.clicked()
+    }
 
     pub fn draw_backstage_screen(app: &mut ClearGridApp, ctx: &Context) {
         let t = app.tokens;
@@ -22,54 +77,68 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
             return;
         }
 
+        // Keep SettingsDialogState synced while viewing Backstage -> Options
+        if app.backstage_section == 7 {
+            if !app.settings_dialog.open {
+                app.settings_dialog.app = app.model.app_settings.clone();
+                app.settings_dialog.wb = app.model.wb_settings.clone();
+                app.settings_dialog.allow_plugins = app.model.allow_plugins;
+                app.settings_dialog.allow_vba = app.model.allow_vba;
+                app.settings_dialog.spell_check = app.model.spell_check;
+                app.settings_dialog.a11y_hints = app.model.a11y_hints;
+                app.settings_dialog.open = true;
+            }
+        }
+
         egui::SidePanel::left("backstage_rail")
             .exact_width(214.0)
             .resizable(false)
             .frame(Frame::new().fill(t.accent).inner_margin(Margin::same(12)))
             .show(ctx, |ui| {
-                if ui
-                    .add(
-                        egui::Button::new(
-                            egui::RichText::new("←  Back to Sheet")
-                                .size(12.5)
-                                .color(t.text_on_accent),
-                        )
-                        .fill(Color32::TRANSPARENT)
-                        .stroke(Stroke::NONE)
-                        .min_size(Vec2::new(188.0, 32.0)),
-                    )
-                    .clicked()
-                {
+                let (back_r, back_resp) = ui.allocate_exact_size(Vec2::new(190.0, 32.0), Sense::click());
+                if back_resp.hovered() {
+                    ui.painter().rect_filled(back_r, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 28));
+                }
+                ui.painter().text(
+                    Pos2::new(back_r.left() + 10.0, back_r.center().y),
+                    Align2::LEFT_CENTER,
+                    "<-  Back to Sheet",
+                    cell_font_id(12.5, true, false),
+                    t.text_on_accent,
+                );
+                if back_resp.clicked() {
+                    app.settings_dialog.open = false;
                     app.screen = Screen::Grid;
                 }
                 ui.add_space(10.0);
-                for (idx, lbl) in [
-                    (0usize, "Info"),
-                    (1, "New"),
-                    (2, "Open"),
-                    (3, "Save / Save As"),
-                    (4, "Print"),
-                ] {
+                let items: &[(usize, Icon, &str)] = &[
+                    (0, Icon::Home, "Home"),
+                    (1, Icon::Info, "Info"),
+                    (2, Icon::NewFile, "New"),
+                    (3, Icon::Open, "Open"),
+                    (4, Icon::Save, "Save As"),
+                    (5, Icon::Export, "Export"),
+                    (6, Icon::Print, "Print"),
+                ];
+                for &(idx, ic, lbl) in items {
                     let active = app.backstage_section == idx;
-                    let fill = if active {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 42)
-                    } else {
-                        Color32::TRANSPARENT
-                    };
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(lbl)
-                                    .size(13.0)
-                                    .color(t.text_on_accent),
-                            )
-                            .fill(fill)
-                            .stroke(Stroke::NONE)
-                            .min_size(Vec2::new(188.0, 34.0)),
-                        )
-                        .clicked()
-                    {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(190.0, 34.0), Sense::click());
+                    if active {
+                        ui.painter().rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 44));
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
+                    }
+                    icons::draw(ui.painter(), ic, Rect::from_center_size(Pos2::new(r.left() + 18.0, r.center().y), Vec2::splat(16.0)), t.text_on_accent);
+                    ui.painter().text(
+                        Pos2::new(r.left() + 36.0, r.center().y),
+                        Align2::LEFT_CENTER,
+                        lbl,
+                        if active { cell_font_id(13.0, true, false) } else { FontId::proportional(13.0) },
+                        t.text_on_accent,
+                    );
+                    if resp.clicked() {
                         app.backstage_section = idx;
+                        app.settings_dialog.open = false;
                     }
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
@@ -79,20 +148,23 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                             .color(Color32::from_rgba_unmultiplied(255, 255, 255, 190)),
                     );
                     ui.add_space(6.0);
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new(tr("start_options"))
-                                    .size(12.5)
-                                    .color(t.text_on_accent),
-                            )
-                            .fill(Color32::TRANSPARENT)
-                            .stroke(Stroke::NONE)
-                            .min_size(Vec2::new(188.0, 30.0)),
-                        )
-                        .clicked()
-                    {
-                        app.open_settings_dialog();
+                    let active = app.backstage_section == 7;
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(190.0, 34.0), Sense::click());
+                    if active {
+                        ui.painter().rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 44));
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
+                    }
+                    icons::draw(ui.painter(), Icon::Settings, Rect::from_center_size(Pos2::new(r.left() + 18.0, r.center().y), Vec2::splat(16.0)), t.text_on_accent);
+                    ui.painter().text(
+                        Pos2::new(r.left() + 36.0, r.center().y),
+                        Align2::LEFT_CENTER,
+                        tr("start_options"),
+                        if active { cell_font_id(13.0, true, false) } else { FontId::proportional(13.0) },
+                        t.text_on_accent,
+                    );
+                    if resp.clicked() {
+                        app.backstage_section = 7;
                     }
                 });
             });
@@ -101,7 +173,63 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
             .frame(Frame::new().fill(t.bg_window).inner_margin(Margin::same(28)))
             .show(ctx, |ui| {
                 match app.backstage_section {
+                    // 0 = Home (templates with mini-grid previews + recent/pinned search)
                     0 => {
+                        ui.label(egui::RichText::new("Home").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if backstage_template_card(ui, &t, tr("tpl_blank"), tr("tpl_blank_sub"), &[]) {
+                                let _ = app.run_command(ctx, "file.new", "");
+                            }
+                            ui.add_space(10.0);
+                            if backstage_template_card(ui, &t, tr("tpl_budget"), tr("tpl_budget_sub"), &[0.6, 0.9, 0.45, 0.78, 0.35]) {
+                                app.model.load_template("budget");
+                                app.screen = Screen::Grid;
+                                app.sync_formula_bar();
+                            }
+                            ui.add_space(10.0);
+                            if backstage_template_card(ui, &t, tr("tpl_tracker"), tr("tpl_tracker_sub"), &[0.4, 0.75, 0.95, 0.5, 0.82]) {
+                                app.model.load_template("tracker");
+                                app.screen = Screen::Grid;
+                                app.sync_formula_bar();
+                            }
+                            ui.add_space(10.0);
+                            if backstage_template_card(ui, &t, tr("tpl_schedule"), tr("tpl_schedule_sub"), &[0.85, 0.3, 0.65, 0.92, 0.55]) {
+                                app.model.load_template("schedule");
+                                app.screen = Screen::Grid;
+                                app.sync_formula_bar();
+                            }
+                        });
+                        ui.add_space(18.0);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Recent").font(cell_font_id(15.0, true, false)).color(t.text_primary));
+                            ui.add_space(16.0);
+                            ui.add(egui::TextEdit::singleline(&mut app.start_search).desired_width(240.0).hint_text("Search recent workbooks..."));
+                        });
+                        ui.add_space(8.0);
+                        let q = app.start_search.to_lowercase();
+                        let matches: Vec<_> = app
+                            .model
+                            .recent_files
+                            .iter()
+                            .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q) || e.subtitle.to_lowercase().contains(&q))
+                            .cloned()
+                            .collect();
+                        if matches.is_empty() {
+                            ui.label(egui::RichText::new(tr("start_no_recent")).color(t.text_secondary));
+                        } else {
+                            for e in matches {
+                                if ui.button(format!("{} — {}", e.name, e.subtitle)).clicked() {
+                                    if app.model.open_file(&e.path).is_ok() {
+                                        app.screen = Screen::Grid;
+                                        app.sync_formula_bar();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // 1 = Info
+                    1 => {
                         let formula_count = app.model.raw_cells.values().filter(|v| v.starts_with('=')).count();
                         let error_count = app
                             .model
@@ -116,7 +244,7 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                         Frame::new()
                             .fill(t.bg_card)
                             .stroke(Stroke::new(1.0, t.border))
-                            .corner_radius(4.0)
+                            .corner_radius(6.0)
                             .inner_margin(Margin::same(16))
                             .show(ui, |ui| {
                                 egui::Grid::new("backstage_info_grid")
@@ -161,34 +289,36 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                             }
                         });
                     }
-                    1 => {
+                    // 2 = New
+                    2 => {
                         ui.label(egui::RichText::new("New Workbook").font(cell_font_id(22.0, true, false)).color(t.text_primary));
                         ui.add_space(14.0);
                         ui.horizontal(|ui| {
-                            if app.start_card(ui, Icon::NewFile, tr("tpl_blank"), tr("tpl_blank_sub"), true) {
+                            if backstage_template_card(ui, &t, tr("tpl_blank"), tr("tpl_blank_sub"), &[]) {
                                 let _ = app.run_command(ctx, "file.new", "");
                             }
                             ui.add_space(10.0);
-                            if app.start_card(ui, Icon::Table, tr("tpl_budget"), tr("tpl_budget_sub"), false) {
+                            if backstage_template_card(ui, &t, tr("tpl_budget"), tr("tpl_budget_sub"), &[0.6, 0.9, 0.45, 0.78, 0.35]) {
                                 app.model.load_template("budget");
                                 app.screen = Screen::Grid;
                                 app.sync_formula_bar();
                             }
                             ui.add_space(10.0);
-                            if app.start_card(ui, Icon::CondFmt, tr("tpl_tracker"), tr("tpl_tracker_sub"), false) {
+                            if backstage_template_card(ui, &t, tr("tpl_tracker"), tr("tpl_tracker_sub"), &[0.4, 0.75, 0.95, 0.5, 0.82]) {
                                 app.model.load_template("tracker");
                                 app.screen = Screen::Grid;
                                 app.sync_formula_bar();
                             }
                             ui.add_space(10.0);
-                            if app.start_card(ui, Icon::StylePreset, tr("tpl_schedule"), tr("tpl_schedule_sub"), false) {
+                            if backstage_template_card(ui, &t, tr("tpl_schedule"), tr("tpl_schedule_sub"), &[0.85, 0.3, 0.65, 0.92, 0.55]) {
                                 app.model.load_template("schedule");
                                 app.screen = Screen::Grid;
                                 app.sync_formula_bar();
                             }
                         });
                     }
-                    2 => {
+                    // 3 = Open
+                    3 => {
                         ui.label(egui::RichText::new("Open Workbook").font(cell_font_id(22.0, true, false)).color(t.text_primary));
                         ui.add_space(10.0);
                         if ui.button("Browse (.xlsx / .cgrid)...").clicked() {
@@ -212,37 +342,62 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                             }
                         }
                     }
-                    3 => {
-                        ui.label(egui::RichText::new("Save / Export").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                    // 4 = Save As
+                    4 => {
+                        ui.label(egui::RichText::new("Save As").font(cell_font_id(22.0, true, false)).color(t.text_primary));
                         ui.add_space(12.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("Save (.xlsx / .cgrid)...").clicked() {
-                                app.save_file_dialog();
-                            }
-                            if ui.button("Export CSV...").clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("CSV", &["csv"])
-                                    .set_file_name("export.csv")
-                                    .save_file()
-                                {
-                                    let max_r = app.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
-                                    let max_c = app.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(1);
-                                    let mut lines = Vec::with_capacity(max_r as usize);
-                                    for r in 1..=max_r {
-                                        let row_s: Vec<String> = (1..=max_c)
-                                            .map(|c| app.model.display_of(r, c))
-                                            .collect();
-                                        lines.push(row_s.join(","));
+                        ui.label(egui::RichText::new("Save the active workbook with full formulas, comments, conditional formatting, charts, column widths, AutoFilter, and freeze panes.").color(t.text_secondary));
+                        ui.add_space(12.0);
+                        if ui.button("Save Workbook (.xlsx / .cgrid)...").clicked() {
+                            app.save_file_dialog();
+                        }
+                    }
+                    // 5 = Export (.xlsx, .cgrid, .csv, .tsv)
+                    5 => {
+                        ui.label(egui::RichText::new("Export").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(12.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 8.0;
+                            if ui.add_sized(Vec2::new(280.0, 32.0), egui::Button::new("Export Excel Workbook (.xlsx)")).clicked() {
+                                if let Some(path) = rfd::FileDialog::new().add_filter("Excel Workbook", &["xlsx"]).set_file_name("export.xlsx").save_file() {
+                                    match app.model.save_file(&path) {
+                                        Ok(()) => app.model.status_msg = format!("Exported XLSX to {}", path.display()),
+                                        Err(e) => app.model.status_msg = format!("XLSX export error: {e}"),
                                     }
-                                    match std::fs::write(&path, lines.join("\n")) {
-                                        Ok(()) => app.model.status_msg = format!("Exported CSV to {}", path.display()),
-                                        Err(e) => app.model.status_msg = format!("CSV export error: {e}"),
+                                }
+                            }
+                            if ui.add_sized(Vec2::new(280.0, 32.0), egui::Button::new("Export ClearGrid Snapshot (.cgrid)")).clicked() {
+                                if let Some(path) = rfd::FileDialog::new().add_filter("ClearGrid", &["cgrid"]).set_file_name("export.cgrid").save_file() {
+                                    match app.model.save_file(&path) {
+                                        Ok(()) => app.model.status_msg = format!("Exported CGRID to {}", path.display()),
+                                        Err(e) => app.model.status_msg = format!("CGRID export error: {e}"),
+                                    }
+                                }
+                            }
+                            for (lbl, ext, sep) in [
+                                ("Export CSV (.csv)", "csv", ","),
+                                ("Export TSV (.tsv)", "tsv", "\t"),
+                            ] {
+                                if ui.add_sized(Vec2::new(280.0, 32.0), egui::Button::new(lbl)).clicked() {
+                                    if let Some(path) = rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(format!("export.{ext}")).save_file() {
+                                        let max_r = app.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
+                                        let max_c = app.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(1);
+                                        let mut lines = Vec::with_capacity(max_r as usize);
+                                        for r in 1..=max_r {
+                                            let row_s: Vec<String> = (1..=max_c).map(|c| app.model.display_of(r, c)).collect();
+                                            lines.push(row_s.join(sep));
+                                        }
+                                        match std::fs::write(&path, lines.join("\n")) {
+                                            Ok(()) => app.model.status_msg = format!("Exported {ext} to {}", path.display()),
+                                            Err(e) => app.model.status_msg = format!("{ext} export error: {e}"),
+                                        }
                                     }
                                 }
                             }
                         });
                     }
-                    _ => {
+                    // 6 = Print
+                    6 => {
                         ui.label(egui::RichText::new("Print & Page Setup").font(cell_font_id(22.0, true, false)).color(t.text_primary));
                         ui.add_space(12.0);
                         if ui.button("Open Print Preview...").clicked() {
@@ -250,12 +405,17 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                             app.screen = Screen::Grid;
                         }
                     }
+                    // 7 = Embedded Options (all 12 categories + 9 i18n-locales)
+                    _ => {
+                        ui.label(egui::RichText::new("Options").font(cell_font_id(22.0, true, false)).color(t.text_primary));
+                        ui.add_space(10.0);
+                        let (applied, _) = crate::dialogs::draw_settings_pane(ui, &t, &mut app.settings_dialog, true);
+                        if applied {
+                            app.apply_settings_from_dialog(ctx);
+                        }
+                    }
                 }
             });
-
-        if show_settings_dialog(ctx, &t, &mut app.settings_dialog) {
-            app.apply_settings_from_dialog(ctx);
-        }
     }
 
 
