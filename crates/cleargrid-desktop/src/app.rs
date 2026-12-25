@@ -136,6 +136,17 @@ fn cell_font_id_with_family(size: f32, bold: bool, italic: bool, fam: u8) -> Fon
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditState {
+    pub cell: (u32, u32),
+    pub text: String,
+    pub original: String,
+    pub from_formula_bar: bool,
+    pub enter_mode: bool,
+    pub request_focus: bool,
+    pub seeded_this_frame: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Start,
@@ -183,11 +194,9 @@ pub struct ClearGridApp {
     replaying_macro: bool,
     format_painter_style: Option<CellStyle>,
     selection: Selection,
-    formula_text: String,
-    formula_editing: bool,
-    inline_editing: bool,
-    inline_buf: String,
-    inline_focus_req: bool,
+    pub editor: Option<EditState>,
+    last_grid_rect: Rect,
+    last_click_cell: Option<(u32, u32)>,
     // Dialogs & overlays
     format_dialog: FormatDialogState,
     find_dialog: FindDialogState,
@@ -276,7 +285,6 @@ impl ClearGridApp {
         });
 
         let initial_dialog = opts.initial_dialog.clone();
-        let formula_text = model.raw_of(1, 1).to_owned();
         let mut app = Self {
             screen,
             theme_mode: opts.initial_theme,
@@ -306,11 +314,9 @@ impl ClearGridApp {
             replaying_macro: false,
             format_painter_style: None,
             selection: Selection::range(1, 1, 1, 1),
-            formula_text,
-            formula_editing: false,
-            inline_editing: false,
-            inline_buf: String::new(),
-            inline_focus_req: false,
+            editor: None,
+            last_grid_rect: Rect::NOTHING,
+            last_click_cell: None,
             format_dialog: FormatDialogState::default(),
             find_dialog: FindDialogState::default(),
             cond_dialog: CondFmtDialogState::default(),
@@ -444,21 +450,157 @@ impl ClearGridApp {
         app
     }
 
-    fn sync_formula_bar(&mut self) {
-        self.formula_text = self
-            .model
-            .raw_of(self.selection.active_row, self.selection.active_col)
-            .to_owned();
-        self.formula_editing = false;
+    fn has_blocking_overlay(&self) -> bool {
+        self.screen != Screen::Grid
+            || self.format_dialog.open
+            || self.find_dialog.open
+            || self.cond_dialog.open
+            || self.validation_dialog.open
+            || self.palette.open
+            || self.settings_dialog.open
+            || self.insert_fn_dialog.open
+            || self.name_mgr_dialog.open
+            || self.goal_seek_dialog.open
+            || self.text_cols_dialog.open
+            || self.chart_dialog.open
+            || self.pivot_pane.open
+            || self.print_dialog.open
+            || self.comment_dialog.open
+            || self.help_dialog.open
+            || self.link_dialog.open
+            || self.symbol_dialog.open
+            || self.filter_menu_col.is_some()
+            || self.context_menu_pos.is_some()
+            || self.fill_palette_open.is_some()
+            || self.fg_palette_open.is_some()
+            || self.paste_menu_open.is_some()
+            || self.autosum_menu_open.is_some()
+            || self.renaming_sheet.is_some()
     }
 
-    fn commit_formula_bar(&mut self) {
-        self.model.set_cell_raw(
-            self.selection.active_row,
-            self.selection.active_col,
-            &self.formula_text,
-        );
-        self.formula_editing = false;
+    fn clear_editor_focus(ctx: Option<&Context>) {
+        if let Some(ctx) = ctx {
+            let inline_id = egui::Id::new("inline_cell_editor_input");
+            let bar_id = egui::Id::new("formula_bar_editor");
+            ctx.memory_mut(|m| {
+                if let Some(focused) = m.focused() {
+                    if focused == inline_id || focused == bar_id {
+                        m.surrender_focus(focused);
+                    }
+                }
+            });
+        }
+    }
+
+    /// Starts editing `cell`. If editing a different cell, commits it first.
+    /// When `initial_text` is `Some(s)`, starts in enter mode with `s` while keeping
+    /// the cell's previous raw text in `original` (so Escape restores cleanly).
+    pub fn begin_edit(
+        &mut self,
+        ctx: Option<&Context>,
+        cell: (u32, u32),
+        initial_text: Option<String>,
+        from_formula_bar: bool,
+        enter_mode: bool,
+    ) -> bool {
+        if self.protected {
+            self.model.status_msg = "Sheet is protected — unprotect in Review".to_owned();
+            return false;
+        }
+        if let Some(ref cur) = self.editor {
+            if cur.cell != cell {
+                self.commit_edit(ctx, 0, 0);
+            } else if cur.from_formula_bar == from_formula_bar && initial_text.is_none() {
+                return true;
+            }
+        }
+        let original = self.model.raw_of(cell.0, cell.1).to_owned();
+        let seeded_this_frame = initial_text.is_some() && enter_mode;
+        let text = initial_text.unwrap_or_else(|| original.clone());
+        self.selection = Selection::range(cell.0, cell.1, cell.0, cell.1);
+        if !seeded_this_frame {
+            if let Some(ctx) = ctx {
+                let target_id = if from_formula_bar {
+                    egui::Id::new("formula_bar_editor")
+                } else {
+                    egui::Id::new("inline_cell_editor_input")
+                };
+                let mut state = egui::text_edit::TextEditState::default();
+                let end = egui::text::CCursor::new(text.chars().count());
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(end)));
+                state.store(ctx, target_id);
+                ctx.memory_mut(|m| m.request_focus(target_id));
+            }
+        }
+        self.editor = Some(EditState {
+            cell,
+            text,
+            original,
+            from_formula_bar,
+            enter_mode,
+            request_focus: true,
+            seeded_this_frame,
+        });
+        true
+    }
+
+    /// Commits the active edit (only recording an Undo step when `text != original`),
+    /// closes the editor, and optionally moves the active selection by `(dr, dc)`.
+    pub fn commit_edit(&mut self, ctx: Option<&Context>, dr: i64, dc: i64) -> bool {
+        let Some(ed) = self.editor.take() else {
+            return false;
+        };
+        Self::clear_editor_focus(ctx);
+        if ed.text != ed.original {
+            self.model.set_cell_raw(ed.cell.0, ed.cell.1, &ed.text);
+        }
+        if dr != 0 || dc != 0 {
+            let nr = (ed.cell.0 as i64 + dr).clamp(1, MAX_ROWS as i64) as u32;
+            let nc = (ed.cell.1 as i64 + dc).clamp(1, MAX_COLS as i64) as u32;
+            self.selection = Selection::range(nr, nc, nr, nc);
+        }
+        true
+    }
+
+    /// Cancels the active edit without modifying workbook cells or Undo history.
+    pub fn cancel_edit(&mut self, ctx: Option<&Context>) -> bool {
+        let had = self.editor.take().is_some();
+        if had {
+            Self::clear_editor_focus(ctx);
+        }
+        had
+    }
+
+    fn sync_formula_bar(&mut self) {
+        self.cancel_edit(None);
+    }
+
+    fn cell_screen_rect(&self, row: u32, col: u32) -> Rect {
+        let rect = self.last_grid_rect;
+        if rect == Rect::NOTHING {
+            return Rect::NOTHING;
+        }
+        let rh_w = if self.show_headers { ROW_HEADER_W } else { 0.0 };
+        let ch_h = if self.show_headers { COL_HEADER_H } else { 0.0 };
+        let z = self.zoom.clamp(0.5, 2.0);
+        let grid_origin = Pos2::new(rect.left() + rh_w, rect.top() + ch_h);
+        let x = grid_origin.x + (self.cols.offset_of(col) as f32 - self.scroll_x) * z;
+        let y = grid_origin.y + (self.rows.offset_of(row) as f32 - self.scroll_y) * z;
+        let w = self.cols.size_of(col) as f32 * z;
+        let h = self.rows.size_of(row) as f32 * z;
+        Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h))
+    }
+
+    fn is_cell_hidden_by_freeze(&self, row: u32, col: u32, grid_origin: Pos2, sel_rect: Rect) -> bool {
+        if !self.freeze_panes {
+            return false;
+        }
+        let z = self.zoom.clamp(0.5, 2.0);
+        let fy = grid_origin.y + self.rows.size_of(1) as f32 * z;
+        let fx = grid_origin.x + self.cols.size_of(1) as f32 * z;
+        (row > 1 && sel_rect.top() < fy - 0.5) || (col > 1 && sel_rect.left() < fx - 0.5)
     }
 
     fn set_theme(&mut self, ctx: &Context, mode: ThemeMode) {
@@ -504,6 +646,9 @@ impl ClearGridApp {
     }
 
     fn run_command(&mut self, ctx: &Context, id: &str, arg: &str) -> DispatchResult {
+        if self.editor.is_some() && id != "view.theme_toggle" && !id.starts_with("view.zoom") {
+            self.commit_edit(Some(ctx), 0, 0);
+        }
         if self.recording_macro && !self.replaying_macro && !id.starts_with("automate.") {
             self.model.recorded_actions.push((id.to_owned(), arg.to_owned()));
         }
@@ -601,16 +746,12 @@ impl ClearGridApp {
             let _ = self.run_command(ctx, "home.format_cells", "");
         } else if f1 {
             let _ = self.run_command(ctx, "help.shortcuts", "");
-        } else if f2 && self.screen == Screen::Grid && !self.inline_editing {
-            if self.protected {
-                self.model.status_msg = "Sheet is protected — unprotect in Review".to_owned();
-            } else {
-                self.inline_buf = self
-                    .model
-                    .raw_of(self.selection.active_row, self.selection.active_col)
-                    .to_owned();
-                self.inline_editing = true;
-                self.inline_focus_req = true;
+        } else if f2 && self.screen == Screen::Grid && !self.has_blocking_overlay() {
+            if self.editor.is_none() {
+                let rc = (self.selection.active_row, self.selection.active_col);
+                self.begin_edit(Some(ctx), rc, None, false, false);
+            } else if let Some(ed) = self.editor.as_mut() {
+                ed.enter_mode = false;
             }
         } else if f9 {
             let _ = self.run_command(ctx, "formulas.recalc", "");
@@ -621,6 +762,11 @@ impl ClearGridApp {
         } else if zoom_0 {
             let _ = self.run_command(ctx, "view.zoom_reset", "");
         } else if esc {
+            // Priority 1: if editing a cell/formula bar without a blocking modal, cancel edit only.
+            if self.editor.is_some() && !self.has_blocking_overlay() {
+                self.cancel_edit(Some(ctx));
+                return;
+            }
             self.model.close_panel();
             self.format_dialog.open = false;
             self.find_dialog.open = false;
@@ -636,14 +782,98 @@ impl ClearGridApp {
             self.print_dialog.open = false;
             self.comment_dialog.open = false;
             self.help_dialog.open = false;
-            self.inline_editing = false;
+            self.link_dialog.open = false;
+            self.symbol_dialog.open = false;
+            self.filter_menu_col = None;
+            self.fill_palette_open = None;
+            self.fg_palette_open = None;
+            self.paste_menu_open = None;
+            self.autosum_menu_open = None;
+            self.cancel_edit(Some(ctx));
             self.format_painter_style = None;
             self.context_menu_pos = None;
             self.renaming_sheet = None;
-            self.sync_formula_bar();
         }
 
-        if self.screen == Screen::Grid && !self.formula_editing && !ctx.wants_keyboard_input() {
+        // If any blocking overlay opened while an edit is active, commit cleanly before overlay owns input.
+        if self.editor.is_some() && self.has_blocking_overlay() {
+            self.commit_edit(Some(ctx), 0, 0);
+        }
+
+        // While actively editing (in-cell or formula bar), handle Enter/Tab/Shift+Tab centrally once.
+        if self.editor.is_some() && self.screen == Screen::Grid && !self.has_blocking_overlay() {
+            let (enter_p, tab_p, shift_p) = ctx.input(|i| {
+                (
+                    i.key_pressed(Key::Enter),
+                    i.key_pressed(Key::Tab),
+                    i.modifiers.shift,
+                )
+            });
+            if enter_p {
+                self.commit_edit(Some(ctx), 1, 0);
+                return;
+            } else if tab_p {
+                self.commit_edit(Some(ctx), 0, if shift_p { -1 } else { 1 });
+                return;
+            }
+            // Do not run grid arrow/clipboard/direct-typing handlers while editing text.
+            return;
+        }
+
+        if self.screen == Screen::Grid
+            && self.editor.is_none()
+            && !self.has_blocking_overlay()
+            && !ctx.wants_keyboard_input()
+        {
+            // Direct typing & IME commit (deduplicate if both ImeEvent::Commit and Event::Text arrive)
+            let direct_text = ctx.input(|i| {
+                let has_shortcut_mod = i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::Key {
+                            pressed: true,
+                            modifiers: m,
+                            ..
+                        } if (m.command || m.ctrl) && !m.alt
+                    )
+                });
+                if has_shortcut_mod {
+                    return None;
+                }
+                let mut ime_commit: Option<String> = None;
+                let mut plain_text = String::new();
+                for ev in &i.events {
+                    match ev {
+                        egui::Event::Ime(egui::ImeEvent::Commit(s)) if !s.is_empty() => {
+                            let clean: String = s.chars().filter(|c| !c.is_control()).collect();
+                            if !clean.is_empty() {
+                                ime_commit
+                                    .get_or_insert_with(String::new)
+                                    .push_str(&clean);
+                            }
+                        }
+                        egui::Event::Text(s) if !s.is_empty() => {
+                            for ch in s.chars().filter(|c| !c.is_control()) {
+                                plain_text.push(ch);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if let Some(ime) = ime_commit {
+                    Some(ime)
+                } else if !plain_text.is_empty() {
+                    Some(plain_text)
+                } else {
+                    None
+                }
+            });
+            if let Some(seed) = direct_text {
+                let rc = (self.selection.active_row, self.selection.active_col);
+                self.begin_edit(Some(ctx), rc, Some(seed), false, true);
+                return;
+            }
+
             // TSV Copy / Cut / Paste via egui clipboard events
             let (copy_ev, cut_ev, paste_text) = ctx.input(|i| {
                 let mut copy = false;
@@ -1942,15 +2172,16 @@ impl ClearGridApp {
                             );
                         });
 
+                    let is_editing = self.editor.is_some();
                     let cancel_btn = widgets::mini_btn(ui, &t, "X", 20.0, false)
                         .on_hover_text("Cancel edit (Esc)");
                     if cancel_btn.clicked() {
-                        self.sync_formula_bar();
+                        self.cancel_edit(Some(ctx));
                     }
-                    let commit_btn = widgets::mini_btn(ui, &t, "OK", 24.0, self.formula_editing)
+                    let commit_btn = widgets::mini_btn(ui, &t, "OK", 24.0, is_editing)
                         .on_hover_text("Commit edit (Enter)");
                     if commit_btn.clicked() {
-                        self.commit_formula_bar();
+                        self.commit_edit(Some(ctx), 0, 0);
                     }
                     let (fx_rect, fx_resp) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::click());
                     if fx_resp.hovered() {
@@ -1959,22 +2190,42 @@ impl ClearGridApp {
                     icons::draw(ui.painter(), Icon::Function, fx_rect.shrink(2.0), t.accent);
                     let fx_clicked = fx_resp.on_hover_text("Insert Function (Shift+F3)").clicked();
 
-                    let te = egui::TextEdit::singleline(&mut self.formula_text)
-                        .desired_width(ui.available_width())
-                        .font(FontId::proportional(11.5))
-                        .margin(Margin::symmetric(5, 1));
-                    let resp = ui.add(te);
+                    let bar_id = egui::Id::new("formula_bar_editor");
+                    if let Some(ed) = self.editor.as_mut() {
+                        let te = egui::TextEdit::singleline(&mut ed.text)
+                            .id(bar_id)
+                            .desired_width(ui.available_width())
+                            .font(FontId::proportional(11.5))
+                            .margin(Margin::symmetric(5, 1));
+                        let resp = ui.add(te);
+                        if ed.from_formula_bar && ed.request_focus {
+                            resp.request_focus();
+                            ed.request_focus = false;
+                        }
+                    } else {
+                        let mut view_buf = self
+                            .model
+                            .raw_of(self.selection.active_row, self.selection.active_col)
+                            .to_owned();
+                        let te = egui::TextEdit::singleline(&mut view_buf)
+                            .id(bar_id)
+                            .desired_width(ui.available_width())
+                            .font(FontId::proportional(11.5))
+                            .margin(Margin::symmetric(5, 1));
+                        let resp = ui.add(te);
+                        if resp.gained_focus() || resp.changed() {
+                            let rc = (self.selection.active_row, self.selection.active_col);
+                            let seed = if resp.changed() { Some(view_buf) } else { None };
+                            if self.begin_edit(Some(ctx), rc, seed, true, false) {
+                                if let Some(ed) = self.editor.as_mut() {
+                                    ed.request_focus = false;
+                                }
+                            }
+                        }
+                    }
                     if fx_clicked {
+                        self.commit_edit(Some(ctx), 0, 0);
                         self.insert_fn_dialog.open = true;
-                    }
-                    if resp.gained_focus() {
-                        self.formula_editing = true;
-                    }
-                    if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        self.commit_formula_bar();
-                        let next_r = (self.selection.active_row + 1).min(MAX_ROWS);
-                        self.selection = Selection::range(next_r, self.selection.active_col, next_r, self.selection.active_col);
-                        self.sync_formula_bar();
                     }
                 });
             });
@@ -2149,11 +2400,12 @@ impl ClearGridApp {
                             if active { t.text_grid } else { t.text_secondary },
                         );
                         if resp.double_clicked() {
+                            self.commit_edit(Some(ctx), 0, 0);
                             self.renaming_sheet = Some(idx);
                             self.rename_buf = name.clone();
                         } else if resp.clicked() {
+                            self.commit_edit(Some(ctx), 0, 0);
                             self.model.select_sheet(idx);
-                            self.sync_formula_bar();
                         }
                     }
                     let (plus_r, plus_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
@@ -2255,8 +2507,8 @@ impl ClearGridApp {
             self.apply_settings_from_dialog(ctx);
         }
         if let Some(fn_name) = show_insert_fn_dialog(ctx, &t, &mut self.insert_fn_dialog) {
-            self.formula_text = format!("={fn_name}()");
-            self.formula_editing = true;
+            let rc = (self.selection.active_row, self.selection.active_col);
+            self.begin_edit(Some(ctx), rc, Some(format!("={fn_name}()")), true, false);
             self.model.status_msg = format!("Inserted {fn_name}()");
         }
         show_name_manager_dialog(ctx, &t, &mut self.name_mgr_dialog, &mut self.model);
@@ -3085,6 +3337,7 @@ impl ClearGridApp {
     fn draw_grid(&mut self, ui: &mut egui::Ui) {
         let t = self.tokens;
         let rect = ui.max_rect();
+        self.last_grid_rect = rect;
         let resp = ui.allocate_rect(rect, Sense::click());
         let painter = ui.painter_at(rect);
 
@@ -3316,6 +3569,7 @@ impl ClearGridApp {
             }
         }
         if let Some(hit) = filter_click_hit {
+            self.commit_edit(Some(ui.ctx()), 0, 0);
             self.filter_menu_col = if self.filter_menu_col.map(|x| x.0) == Some(hit.0) {
                 None
             } else {
@@ -3510,53 +3764,119 @@ impl ClearGridApp {
             }
         }
 
-        // Inline cell editor (F2 / double-click)
-        if self.inline_editing && sel_rect.right() > grid_origin.x && sel_rect.bottom() > grid_origin.y {
-            let edit_rect = Rect::from_min_size(sel_rect.min, Vec2::new(sel_rect.width().max(110.0), sel_rect.height().max(24.0)));
-            let mut commit_down = false;
-            let mut commit_right = false;
-            let mut cancel = false;
-            egui::Area::new(egui::Id::new("inline_cell_editor"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(edit_rect.min)
-                .show(ui.ctx(), |ui| {
-                    Frame::new()
-                        .fill(Color32::WHITE)
-                        .stroke(Stroke::new(2.0, t.accent))
-                        .inner_margin(Margin::symmetric(4, 2))
-                        .show(ui, |ui| {
-                            let te = egui::TextEdit::singleline(&mut self.inline_buf)
-                                .desired_width((edit_rect.width() - 10.0).max(96.0))
-                                .frame(false)
-                                .text_color(t.text_grid)
-                                .font(FontId::proportional((12.5 * z).clamp(10.0, 20.0)));
-                            let r = ui.add(te);
-                            if self.inline_focus_req {
-                                r.request_focus();
-                                self.inline_focus_req = false;
-                            }
-                            if ui.input(|i| i.key_pressed(Key::Enter)) {
-                                commit_down = true;
-                            } else if ui.input(|i| i.key_pressed(Key::Tab)) {
-                                commit_right = true;
-                            } else if ui.input(|i| i.key_pressed(Key::Escape)) {
-                                cancel = true;
-                            }
-                        });
-                });
-            if cancel {
-                self.inline_editing = false;
-            } else if commit_down || commit_right {
-                self.model.set_cell_raw(self.selection.active_row, self.selection.active_col, &self.inline_buf);
-                self.inline_editing = false;
-                if commit_down {
-                    let nr = (self.selection.active_row + 1).min(MAX_ROWS);
-                    self.selection = Selection::range(nr, self.selection.active_col, nr, self.selection.active_col);
-                } else {
-                    let nc = (self.selection.active_col + 1).min(MAX_COLS);
-                    self.selection = Selection::range(self.selection.active_row, nc, self.selection.active_row, nc);
+        // Inline cell editor (single source of truth via `self.editor`)
+        // Strictly hidden behind any blocking overlay, outside grid bounds, or under Freeze Panes.
+        let show_inline = match self.editor.as_ref() {
+            Some(ed) => {
+                let er = self.cell_screen_rect(ed.cell.0, ed.cell.1);
+                !ed.from_formula_bar
+                    && !self.has_blocking_overlay()
+                    && er.right() > grid_origin.x
+                    && er.bottom() > grid_origin.y
+                    && er.left() < rect.right()
+                    && er.top() < rect.bottom()
+                    && !self.is_cell_hidden_by_freeze(ed.cell.0, ed.cell.1, grid_origin, er)
+            }
+            None => false,
+        };
+        if show_inline {
+            let ed_cell = self.editor.as_ref().map(|e| e.cell).unwrap_or((1, 1));
+            let cell_rect = self.cell_screen_rect(ed_cell.0, ed_cell.1);
+            let row_h = (DEFAULT_ROW_H as f32 * z).max(18.0);
+            let font_sz = (11.5 * z).clamp(9.0, 20.0);
+            let ed_text_w = self
+                .editor
+                .as_ref()
+                .map(|e| {
+                    ui.painter()
+                        .layout_no_wrap(e.text.clone(), FontId::proportional(font_sz), t.text_grid)
+                        .size()
+                        .x
+                })
+                .unwrap_or(0.0);
+            let max_w = (rect.right() - cell_rect.left()).max(cell_rect.width());
+            // Match Excel: never bleed into neighbor cell while text fits inside the cell.
+            let edit_w = if ed_text_w + 12.0 <= cell_rect.width() {
+                cell_rect.width()
+            } else {
+                (ed_text_w + 14.0 + font_sz).min(max_w)
+            };
+            let edit_h = cell_rect.height().max(row_h);
+            let edit_rect = Rect::from_min_size(
+                Pos2::new(cell_rect.left().max(grid_origin.x), cell_rect.top().max(grid_origin.y)),
+                Vec2::new(edit_w, edit_h),
+            );
+            let mut clip = Rect::from_min_max(grid_origin, rect.right_bottom());
+            if self.freeze_panes {
+                let fy = grid_origin.y + self.rows.size_of(1) as f32 * z;
+                let fx = grid_origin.x + self.cols.size_of(1) as f32 * z;
+                if ed_cell.0 > 1 {
+                    clip.min.y = clip.min.y.max(fy);
                 }
-                self.sync_formula_bar();
+                if ed_cell.1 > 1 {
+                    clip.min.x = clip.min.x.max(fx);
+                }
+            }
+            if let Some(ed) = self.editor.as_mut() {
+                let input_id = egui::Id::new("inline_cell_editor_input");
+                egui::Area::new(egui::Id::new("inline_cell_editor"))
+                    .order(egui::Order::Middle)
+                    .fixed_pos(edit_rect.min)
+                    .show(ui.ctx(), |ui| {
+                        ui.set_clip_rect(clip);
+                        Frame::new()
+                            .fill(Color32::WHITE)
+                            .stroke(Stroke::new(2.0, t.accent))
+                            .inner_margin(Margin::symmetric(3, 1))
+                            .show(ui, |ui| {
+                                ui.set_min_size(Vec2::new(
+                                    (edit_rect.width() - 6.0).max(16.0),
+                                    (edit_rect.height() - 2.0).max(16.0),
+                                ));
+                                let was_seeded = ed.seeded_this_frame;
+                                let need_focus = ed.request_focus;
+                                let te = egui::TextEdit::singleline(&mut ed.text)
+                                    .id(input_id)
+                                    .desired_width((edit_rect.width() - 8.0).max(16.0))
+                                    .frame(false)
+                                    .text_color(t.text_grid)
+                                    .font(FontId::proportional(font_sz));
+                                let mut out = te.show(ui);
+                                let has_focus_after = ui.memory(|m| m.has_focus(input_id));
+                                if need_focus {
+                                    // If user typed right after F2/double-click on the first frame of the new
+                                    // widget (before egui registers its interact rect and accepts focus), capture
+                                    // those events once (never when seeded_this_frame already consumed them).
+                                    if !was_seeded && !has_focus_after && !out.response.changed() {
+                                        let early = ui.input(|i| {
+                                            let mut ime = String::new();
+                                            let mut txt = String::new();
+                                            for ev in &i.events {
+                                                match ev {
+                                                    egui::Event::Ime(egui::ImeEvent::Commit(s)) => {
+                                                        ime.extend(s.chars().filter(|c| !c.is_control()));
+                                                    }
+                                                    egui::Event::Text(s) => {
+                                                        txt.extend(s.chars().filter(|c| !c.is_control()));
+                                                    }
+                                                    _ => {}
+                                                }
+                                            }
+                                            if !ime.is_empty() { ime } else { txt }
+                                        });
+                                        if !early.is_empty() {
+                                            ed.text.push_str(&early);
+                                        }
+                                    }
+                                    out.response.request_focus();
+                                    let end = egui::text::CCursor::new(ed.text.chars().count());
+                                    out.state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+                                    out.state.store(ui.ctx(), input_id);
+                                    ed.request_focus = false;
+                                }
+                                ed.seeded_this_frame = false;
+                            });
+                    });
             }
         }
 
@@ -3761,15 +4081,15 @@ impl ClearGridApp {
             }
         }
 
-        // Right-click opens context menu
+        // Right-click opens context menu (commits any active edit first)
         if resp.secondary_clicked() {
             if let Some(pos) = resp.interact_pointer_pos() {
+                self.commit_edit(Some(ui.ctx()), 0, 0);
                 if pos.x > grid_origin.x && pos.y > grid_origin.y {
                     let gx = (self.scroll_x + (pos.x - grid_origin.x) / z) as u64;
                     let gy = (self.scroll_y + (pos.y - grid_origin.y) / z) as u64;
                     if let (Some(row), Some(col)) = (self.rows.hit_test(gy), self.cols.hit_test(gx)) {
                         self.selection = Selection::range(row, col, row, col);
-                        self.sync_formula_bar();
                     }
                 }
                 self.context_menu_pos = Some(pos);
@@ -3803,13 +4123,17 @@ impl ClearGridApp {
                     let gx = (self.scroll_x + (pos.x - grid_origin.x) / z) as u64;
                     let gy = (self.scroll_y + (pos.y - grid_origin.y) / z) as u64;
                     if let (Some(row), Some(col)) = (self.rows.hit_test(gy), self.cols.hit_test(gx)) {
-                        self.selection = Selection::range(row, col, row, col);
-                        if self.protected {
-                            self.model.status_msg = "Sheet is protected — unprotect in Review".to_owned();
+                        // Only enter edit mode on a true same-cell double-click (not fast A1 -> B1 clicks!).
+                        if self.last_click_cell == Some((row, col)) {
+                            self.begin_edit(Some(ui.ctx()), (row, col), None, false, false);
                         } else {
-                            self.inline_buf = self.model.raw_of(row, col).to_owned();
-                            self.inline_editing = true;
-                            self.inline_focus_req = true;
+                            if let Some(ed_cell) = self.editor.as_ref().map(|e| e.cell) {
+                                if ed_cell != (row, col) {
+                                    self.commit_edit(Some(ui.ctx()), 0, 0);
+                                }
+                            }
+                            self.selection = Selection::range(row, col, row, col);
+                            self.last_click_cell = Some((row, col));
                         }
                     }
                 }
@@ -3822,20 +4146,25 @@ impl ClearGridApp {
                     let gx = (self.scroll_x + (pos.x - grid_origin.x) / z) as u64;
                     let gy = (self.scroll_y + (pos.y - grid_origin.y) / z) as u64;
                     if let (Some(row), Some(col)) = (self.rows.hit_test(gy), self.cols.hit_test(gx)) {
+                        if let Some(ed_cell) = self.editor.as_ref().map(|e| e.cell) {
+                            if ed_cell != (row, col) {
+                                self.commit_edit(Some(ui.ctx()), 0, 0);
+                            }
+                        }
                         if let Some(cur) = self.model.checkboxes.get_mut(&(row, col)) {
                             *cur = !*cur;
                             self.model.status_msg = format!("Checkbox={}", *cur);
-                        }
-                        if self.formula_editing {
-                            self.commit_formula_bar();
                         }
                         if let Some(painted) = self.format_painter_style.take() {
                             self.model.set_style(row, col, painted);
                             self.model.status_msg = "Applied Format Painter style".to_owned();
                         }
                         self.selection = Selection::range(row, col, row, col);
-                        self.sync_formula_bar();
+                        self.last_click_cell = Some((row, col));
                     }
+                } else {
+                    self.commit_edit(Some(ui.ctx()), 0, 0);
+                    self.last_click_cell = None;
                 }
             }
         }
@@ -4377,8 +4706,8 @@ impl CommandHandler for ClearGridApp {
     }
 }
 
-impl eframe::App for ClearGridApp {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+impl ClearGridApp {
+    pub fn update_inner(&mut self, ctx: &Context) {
         // OS drag-and-drop file open
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -4432,13 +4761,18 @@ impl eframe::App for ClearGridApp {
     }
 }
 
+impl eframe::App for ClearGridApp {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.update_inner(ctx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn test_app() -> ClearGridApp {
         let model = DesktopModel::new();
-        let formula_text = model.raw_of(1, 1).to_owned();
         ClearGridApp {
             screen: Screen::Grid,
             theme_mode: ThemeMode::Light,
@@ -4468,11 +4802,9 @@ mod tests {
             replaying_macro: false,
             format_painter_style: None,
             selection: Selection::range(1, 1, 1, 1),
-            formula_text,
-            formula_editing: false,
-            inline_editing: false,
-            inline_buf: String::new(),
-            inline_focus_req: false,
+            editor: None,
+            last_grid_rect: Rect::NOTHING,
+            last_click_cell: None,
             format_dialog: FormatDialogState::default(),
             find_dialog: FindDialogState::default(),
             cond_dialog: CondFmtDialogState::default(),
@@ -4732,5 +5064,221 @@ mod tests {
         let after = app.autofit_col(1);
         assert!(after > before, "expected autofit ({after}) > default ({before})");
         assert!(after >= 90, "expected autofit ({after}) to fit 'Demo Formula'");
+    }
+
+    fn run_frame(ctx: &Context, app: &mut ClearGridApp, events: Vec<egui::Event>) -> egui::FullOutput {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1180.0, 720.0))),
+            events,
+            ..Default::default()
+        };
+        ctx.run(raw, |ctx| app.update_inner(ctx))
+    }
+
+    fn click_events(pos: Pos2, button: egui::PointerButton) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::PointerButton {
+                pos,
+                button,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    fn press_key(key: Key) -> Vec<egui::Event> {
+        vec![
+            egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+            egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: false,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    fn click_cell(ctx: &Context, app: &mut ClearGridApp, row: u32, col: u32, button: egui::PointerButton) {
+        let pos = app.cell_screen_rect(row, col).center();
+        let _ = run_frame(ctx, app, vec![egui::Event::PointerMoved(pos)]);
+        let _ = run_frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos,
+                button,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        let _ = run_frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerButton {
+                pos,
+                button,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+    }
+
+    fn double_click_cell(ctx: &Context, app: &mut ClearGridApp, row: u32, col: u32) {
+        let pos = app.cell_screen_rect(row, col).center();
+        let _ = run_frame(ctx, app, click_events(pos, egui::PointerButton::Primary));
+        let _ = run_frame(ctx, app, click_events(pos, egui::PointerButton::Primary));
+    }
+
+    fn headless_ctx() -> (Context, ClearGridApp) {
+        let ctx = Context::default();
+        install_native_ui_font(&ctx);
+        let mut app = test_app();
+        app.model.raw_cells.clear();
+        app.tokens.apply(&ctx);
+        // Warm up 2 frames so layout rects (`last_grid_rect`) are populated.
+        let _ = run_frame(&ctx, &mut app, vec![]);
+        let _ = run_frame(&ctx, &mut app, vec![]);
+        (ctx, app)
+    }
+
+    #[test]
+    fn interactive_a_click_type_click_other_cell_commits_and_closes() {
+        let (ctx, mut app) = headless_ctx();
+        click_cell(&ctx, &mut app, 1, 1, egui::PointerButton::Primary);
+        assert_eq!((app.selection.active_row, app.selection.active_col), (1, 1));
+
+        // Direct typing without F2 opens editor with "1"
+        let _ = run_frame(&ctx, &mut app, vec![egui::Event::Text("1".to_owned())]);
+        assert!(app.editor.is_some(), "direct typing should open editor");
+        let _ = run_frame(&ctx, &mut app, vec![egui::Event::Text("2".to_owned())]);
+        let _ = run_frame(&ctx, &mut app, vec![egui::Event::Text("3".to_owned())]);
+        assert_eq!(app.editor.as_ref().map(|e| e.text.as_str()), Some("123"));
+
+        // Clicking B1 commits A1 and closes editor cleanly
+        click_cell(&ctx, &mut app, 1, 2, egui::PointerButton::Primary);
+        assert!(app.editor.is_none(), "editor must close on clicking B1");
+        assert_eq!(app.model.raw_of(1, 1), "123");
+        assert_eq!(app.model.raw_of(1, 2), "");
+        assert_eq!((app.selection.active_row, app.selection.active_col), (1, 2));
+    }
+
+    #[test]
+    fn interactive_b_f2_esc_preserves_value_and_undo_head() {
+        let (ctx, mut app) = headless_ctx();
+        app.model.set_cell_raw(1, 1, "keep");
+        let head_before = app.model.history.head();
+
+        click_cell(&ctx, &mut app, 1, 1, egui::PointerButton::Primary);
+        let _ = run_frame(&ctx, &mut app, press_key(Key::F2));
+        assert!(app.editor.is_some());
+        let _ = run_frame(&ctx, &mut app, vec![egui::Event::Text("!".to_owned())]);
+        let _ = run_frame(&ctx, &mut app, press_key(Key::Escape));
+
+        assert!(app.editor.is_none(), "Esc must close editor");
+        assert_eq!(app.model.raw_of(1, 1), "keep");
+        assert_eq!(app.model.history.head(), head_before, "Esc must not pollute undo history");
+
+        // No-op F2 -> Enter must also not create an undo step
+        let _ = run_frame(&ctx, &mut app, press_key(Key::F2));
+        let _ = run_frame(&ctx, &mut app, press_key(Key::Enter));
+        assert!(app.editor.is_none());
+        assert_eq!(app.model.raw_of(1, 1), "keep");
+        assert_eq!(app.model.history.head(), head_before, "no-op F2+Enter must not pollute undo history");
+    }
+
+    #[test]
+    fn interactive_c_enter_moves_down_and_tab_moves_right() {
+        let (ctx, mut app) = headless_ctx();
+        click_cell(&ctx, &mut app, 2, 2, egui::PointerButton::Primary);
+        let _ = run_frame(&ctx, &mut app, vec![egui::Event::Text("row".to_owned())]);
+        let _ = run_frame(&ctx, &mut app, press_key(Key::Enter));
+        assert!(app.editor.is_none());
+        assert_eq!(app.model.raw_of(2, 2), "row");
+        assert_eq!((app.selection.active_row, app.selection.active_col), (3, 2));
+
+        let _ = run_frame(&ctx, &mut app, vec![egui::Event::Text("col".to_owned())]);
+        let _ = run_frame(&ctx, &mut app, press_key(Key::Tab));
+        assert!(app.editor.is_none());
+        assert_eq!(app.model.raw_of(3, 2), "col");
+        assert_eq!((app.selection.active_row, app.selection.active_col), (3, 3));
+    }
+
+    #[test]
+    fn interactive_d_double_click_type_right_click_commits_and_opens_menu() {
+        let (ctx, mut app) = headless_ctx();
+        double_click_cell(&ctx, &mut app, 4, 3); // C4
+        assert_eq!(app.editor.as_ref().map(|e| e.cell), Some((4, 3)));
+        assert_eq!(app.editor.as_ref().map(|e| e.enter_mode), Some(false));
+
+        let _ = run_frame(&ctx, &mut app, vec![egui::Event::Text("abc".to_owned())]);
+        assert_eq!(app.editor.as_ref().map(|e| e.text.as_str()), Some("abc"));
+
+        click_cell(&ctx, &mut app, 12, 5, egui::PointerButton::Secondary); // E12
+        assert!(app.editor.is_none(), "right-click must commit & close editor");
+        assert_eq!(app.model.raw_of(4, 3), "abc");
+        assert!(app.context_menu_pos.is_some(), "right-click must open context menu");
+    }
+
+    #[test]
+    fn interactive_e_opening_modal_commits_and_hides_editor() {
+        let (ctx, mut app) = headless_ctx();
+        click_cell(&ctx, &mut app, 1, 1, egui::PointerButton::Primary);
+        let _ = run_frame(&ctx, &mut app, vec![egui::Event::Text("xyz".to_owned())]);
+        assert!(app.editor.is_some());
+
+        let _ = app.run_command(&ctx, "insert.comment", "");
+        let _ = run_frame(&ctx, &mut app, vec![]);
+        assert!(app.comment_dialog.open);
+        assert!(app.editor.is_none(), "opening Comment dialog must commit & close editor");
+        assert_eq!(app.model.raw_of(1, 1), "xyz");
+
+        // Also test Format Cells & Backstage
+        app.comment_dialog.open = false;
+        let _ = run_frame(&ctx, &mut app, vec![]);
+        click_cell(&ctx, &mut app, 2, 1, egui::PointerButton::Primary);
+        let _ = run_frame(&ctx, &mut app, vec![egui::Event::Text("fmt".to_owned())]);
+        let _ = app.run_command(&ctx, "home.format_cells", "");
+        let _ = run_frame(&ctx, &mut app, vec![]);
+        assert!(app.format_dialog.open);
+        assert!(app.editor.is_none());
+        assert_eq!(app.model.raw_of(2, 1), "fmt");
+    }
+
+    #[test]
+    fn interactive_f_direct_typing_and_cyrillic_ime_no_duplication() {
+        let (ctx, mut app) = headless_ctx();
+        click_cell(&ctx, &mut app, 1, 1, egui::PointerButton::Primary);
+        let _ = run_frame(&ctx, &mut app, vec![egui::Event::Text("hello".to_owned())]);
+        assert_eq!(app.editor.as_ref().map(|e| e.text.as_str()), Some("hello"));
+        let _ = run_frame(&ctx, &mut app, press_key(Key::Enter));
+        assert_eq!(app.model.raw_of(1, 1), "hello");
+
+        // Simulate IME commit + duplicate Text event in same frame for Cyrillic
+        click_cell(&ctx, &mut app, 2, 1, egui::PointerButton::Primary);
+        let _ = run_frame(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::Ime(egui::ImeEvent::Commit("Привіт".to_owned())),
+                egui::Event::Text("Привіт".to_owned()),
+            ],
+        );
+        assert_eq!(app.editor.as_ref().map(|e| e.text.as_str()), Some("Привіт"));
+        let _ = run_frame(&ctx, &mut app, press_key(Key::Enter));
+        assert_eq!(app.model.raw_of(2, 1), "Привіт");
     }
 }
