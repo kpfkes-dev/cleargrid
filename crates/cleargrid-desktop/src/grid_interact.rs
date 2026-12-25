@@ -20,7 +20,7 @@ pub fn handle_grid_interaction(
     painter: &egui::Painter,
     rect: Rect,
     grid_origin: Pos2,
-    grid_w: f32,
+    _grid_w: f32,
     grid_h: f32,
     z: f32,
     r_first: u32,
@@ -34,22 +34,15 @@ pub fn handle_grid_interaction(
     fill_handle: Rect,
 ) {
     let t = app.tokens;
-        // Interactive vertical and horizontal scrollbars along right and bottom edges of the grid
+        // Vertical scrollbar along right edge (horizontal scrollbar now shares the bottom sheet tab bar)
         let sb = 8.0;
         let max_scroll_r = app.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(50).max(60);
-        let max_scroll_c = app.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(20).max(24);
         let content_h = (app.rows.offset_of(max_scroll_r) as f32 + 200.0).max(grid_h / z + 1.0);
-        let content_w = (app.cols.offset_of(max_scroll_c) as f32 + 200.0).max(grid_w / z + 1.0);
         let max_sy = (content_h - grid_h / z).max(1.0);
-        let max_sx = (content_w - grid_w / z).max(1.0);
 
         let v_track = Rect::from_min_max(
             Pos2::new(rect.right() - sb, grid_origin.y),
-            Pos2::new(rect.right(), rect.bottom() - sb),
-        );
-        let h_track = Rect::from_min_max(
-            Pos2::new(grid_origin.x, rect.bottom() - sb),
-            Pos2::new(rect.right() - sb, rect.bottom()),
+            Pos2::new(rect.right(), rect.bottom()),
         );
         let v_frac = ((grid_h / z) / content_h).clamp(0.12, 1.0);
         let v_th = (v_track.height() * v_frac).max(22.0);
@@ -57,13 +50,7 @@ pub fn handle_grid_interaction(
         let v_ty = v_track.top() + (v_track.height() - v_th).max(0.0) * v_pos;
         let v_thumb = Rect::from_min_size(Pos2::new(v_track.left() + 1.5, v_ty + 1.0), Vec2::new(sb - 3.0, (v_th - 2.0).max(8.0)));
 
-        let h_frac = ((grid_w / z) / content_w).clamp(0.12, 1.0);
-        let h_tw = (h_track.width() * h_frac).max(28.0);
-        let h_pos = (app.scroll_x / max_sx).clamp(0.0, 1.0);
-        let h_tx = h_track.left() + (h_track.width() - h_tw).max(0.0) * h_pos;
-        let h_thumb = Rect::from_min_size(Pos2::new(h_tx + 1.0, h_track.top() + 1.5), Vec2::new((h_tw - 2.0).max(8.0), sb - 3.0));
-
-        // Pointer interaction for scrollbars (thumb drag + track jump)
+        // Pointer interaction for vertical scrollbar (thumb drag + track jump)
         let (ptr_pos, ptr_down, ptr_pressed, ptr_released) = ui.input(|i| {
             (
                 i.pointer.interact_pos(),
@@ -83,14 +70,6 @@ pub fn handle_grid_interaction(
                         let f = ((pos.y - v_track.top() - v_th * 0.5) / (v_track.height() - v_th).max(1.0)).clamp(0.0, 1.0);
                         app.scroll_y = f * max_sy;
                     }
-                } else if h_track.contains(pos) {
-                    consumed_by_scrollbar = true;
-                    if h_thumb.expand(2.0).contains(pos) {
-                        app.scrolling_h = Some((pos.x, app.scroll_x));
-                    } else {
-                        let f = ((pos.x - h_track.left() - h_tw * 0.5) / (h_track.width() - h_tw).max(1.0)).clamp(0.0, 1.0);
-                        app.scroll_x = f * max_sx;
-                    }
                 }
             }
         }
@@ -101,33 +80,17 @@ pub fn handle_grid_interaction(
                     let dy = pos.y - start_y;
                     let travel = (v_track.height() - v_th).max(1.0);
                     app.scroll_y = (orig_sy + (dy / travel) * max_sy).clamp(0.0, max_sy);
-                } else if let Some((start_x, orig_sx)) = app.scrolling_h {
-                    consumed_by_scrollbar = true;
-                    let dx = pos.x - start_x;
-                    let travel = (h_track.width() - h_tw).max(1.0);
-                    app.scroll_x = (orig_sx + (dx / travel) * max_sx).clamp(0.0, max_sx);
                 }
             }
         }
         if ptr_released {
             app.scrolling_v = None;
-            app.scrolling_h = None;
         }
 
         painter.rect_filled(v_track, 0.0, t.bg_header);
-        painter.rect_filled(h_track, 0.0, t.bg_header);
-        painter.rect_filled(
-            Rect::from_min_max(Pos2::new(rect.right() - sb, rect.bottom() - sb), rect.max),
-            0.0,
-            t.bg_header,
-        );
         if v_track.height() > 16.0 {
             let col = if app.scrolling_v.is_some() { t.accent } else { t.icon_muted };
             painter.rect_filled(v_thumb, 3.0, col);
-        }
-        if h_track.width() > 16.0 {
-            let col = if app.scrolling_h.is_some() { t.accent } else { t.icon_muted };
-            painter.rect_filled(h_thumb, 3.0, col);
         }
 
         // Fill-handle & header resize drag handling

@@ -262,27 +262,56 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
 pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
     let t = app.tokens;
         TopBottomPanel::top("menu_bar")
-            .exact_height(30.0)
-            .frame(Frame::new().fill(t.bg_panel).inner_margin(Margin::symmetric(8, 3)))
+            .exact_height(32.0)
+            .frame(Frame::new().fill(t.bg_window).inner_margin(Margin::symmetric(12, 3)))
             .show(ctx, |ui| {
+                let bar_r = ui.max_rect();
                 ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.inactive.bg_fill = Color32::TRANSPARENT;
                 ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
+
+                // Centered workbook title
+                let fname = app
+                    .model
+                    .active_file
+                    .as_ref()
+                    .and_then(|p| p.file_name())
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("Untitled");
+                ui.painter().text(
+                    bar_r.center(),
+                    Align2::CENTER_CENTER,
+                    fname,
+                    cell_font_id(12.5, true, false),
+                    t.text_primary,
+                );
+
                 ui.horizontal_centered(|ui| {
-                    let auto_lbl = if app.autosave { "AutoSave ON" } else { "AutoSave" };
-                    let auto_btn = egui::Button::new(
-                        egui::RichText::new(auto_lbl)
-                            .size(10.5)
-                            .color(if app.autosave { t.text_on_accent } else { t.text_secondary }),
-                    )
-                    .fill(if app.autosave { t.accent } else { Color32::TRANSPARENT })
-                    .stroke(Stroke::new(1.0, if app.autosave { t.accent } else { t.border }))
-                    .corner_radius(10.0)
-                    .min_size(Vec2::new(72.0, 20.0));
-                    if ui.add(auto_btn).on_hover_text("Toggle AutoSave").clicked() {
+                    // Compact AutoSave pill toggle switch (label + capsule with sliding thumb)
+                    ui.label(
+                        egui::RichText::new("AutoSave")
+                            .size(11.0)
+                            .color(if app.autosave { t.text_primary } else { t.text_secondary }),
+                    );
+                    let (sw_r, sw_resp) = ui.allocate_exact_size(Vec2::new(32.0, 17.0), Sense::click());
+                    let track_fill = if app.autosave { t.accent } else { t.bg_hover };
+                    ui.painter().rect_filled(sw_r, 8.5, track_fill);
+                    ui.painter().rect_stroke(
+                        sw_r,
+                        8.5,
+                        Stroke::new(1.0, if app.autosave { t.accent } else { t.border }),
+                        egui::StrokeKind::Inside,
+                    );
+                    let thumb_x = if app.autosave { sw_r.right() - 8.5 } else { sw_r.left() + 8.5 };
+                    ui.painter().circle_filled(
+                        Pos2::new(thumb_x, sw_r.center().y),
+                        6.0,
+                        if app.autosave { t.text_on_accent } else { t.bg_card },
+                    );
+                    if sw_resp.on_hover_text("Toggle AutoSave").clicked() {
                         let _ = app.run_command(ctx, "file.autosave", "");
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     for (ic, tip, cmd) in [
                         (Icon::Save, "Save (Ctrl+S)", "file.save"),
                         (Icon::Undo, "Undo (Ctrl+Z)", "home.undo"),
@@ -290,42 +319,24 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                     ] {
                         let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
                         if resp.hovered() {
-                            ui.painter().rect_filled(r, 3.0, t.bg_hover);
+                            ui.painter().rect_filled(r, 4.0, t.bg_hover);
                         }
                         icons::draw(ui.painter(), ic, r.shrink(4.0), t.icon_primary);
                         if resp.on_hover_text(tip).clicked() {
                             let _ = app.run_command(ctx, cmd, "");
                         }
                     }
-                    ui.separator();
-                    let fname = app
-                        .model
-                        .active_file
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .and_then(|n| n.to_str())
-                        .unwrap_or("Untitled");
-                    ui.label(
-                        egui::RichText::new(fname)
-                            .size(12.0)
-                            .strong()
-                            .color(t.text_primary),
-                    );
-                    ui.add_space(16.0);
-                    let search_btn = egui::Button::new(
-                        egui::RichText::new("Search commands...  (Ctrl+K)")
-                            .size(11.0)
-                            .color(t.text_secondary),
-                    )
-                    .fill(t.bg_input)
-                    .stroke(Stroke::new(1.0, t.border))
-                    .corner_radius(4.0)
-                    .min_size(Vec2::new(220.0, 21.0));
-                    if ui.add(search_btn).on_hover_text("Open Command Palette (Ctrl+K)").clicked() {
-                        let _ = app.run_command(ctx, "file.search", "");
-                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        let (theme_r, theme_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                        if theme_resp.hovered() {
+                            ui.painter().rect_filled(theme_r, 4.0, t.bg_hover);
+                        }
+                        icons::draw(ui.painter(), Icon::SunMoon, theme_r.shrink(4.0), t.icon_primary);
+                        if theme_resp.on_hover_text("Toggle Light / Dark theme").clicked() {
+                            let _ = app.run_command(ctx, "view.theme_toggle", "");
+                        }
                         let risk = app.model.risk_report.risk_score;
                         let risk_col = if risk >= 50 {
                             t.danger
@@ -336,22 +347,27 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                         };
                         let risk_btn = egui::Button::new(
                             egui::RichText::new(format!("RISK {risk}"))
-                                .size(11.0)
+                                .size(10.5)
                                 .strong()
                                 .color(t.text_on_accent),
                         )
                         .fill(risk_col)
-                        .corner_radius(4.0);
+                        .corner_radius(4.0)
+                        .min_size(Vec2::new(50.0, 20.0));
                         if ui.add(risk_btn).on_hover_text("Click to inspect risk audit").clicked() {
                             let _ = app.run_command(ctx, "review.risk", "");
                         }
-                        let (theme_r, theme_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-                        if theme_resp.hovered() {
-                            ui.painter().rect_filled(theme_r, 3.0, t.bg_hover);
-                        }
-                        icons::draw(ui.painter(), Icon::SunMoon, theme_r.shrink(4.0), t.icon_primary);
-                        if theme_resp.on_hover_text("Toggle Light / Dark theme").clicked() {
-                            let _ = app.run_command(ctx, "view.theme_toggle", "");
+                        let search_btn = egui::Button::new(
+                            egui::RichText::new("Search  Ctrl+K")
+                                .size(11.0)
+                                .color(t.text_secondary),
+                        )
+                        .fill(t.bg_input)
+                        .stroke(Stroke::new(1.0, t.border))
+                        .corner_radius(4.0)
+                        .min_size(Vec2::new(112.0, 20.0));
+                        if ui.add(search_btn).on_hover_text("Open Command Palette (Ctrl+K)").clicked() {
+                            let _ = app.run_command(ctx, "file.search", "");
                         }
                     });
                 });
@@ -396,6 +412,9 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                             if idx == 0 {
                                 app.screen = Screen::Backstage;
                             } else {
+                                if app.active_ribbon_tab != idx {
+                                    app.ribbon_scroll_x = 0.0;
+                                }
                                 app.active_ribbon_tab = idx;
                             }
                         }
@@ -420,15 +439,22 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                 ui.painter().rect_filled(card, 10.0, t.bg_ribbon);
                 ui.painter().rect_stroke(card, 10.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
                 let inner = card.shrink2(Vec2::new(10.0, 6.0));
+                let mut scroll_content_w = inner.width();
+                let mut cur_offset_x = app.ribbon_scroll_x;
                 ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-                if app.active_ribbon_tab == 1 {
-                    draw_dense_home_ribbon(app, ctx, ui);
-                    return;
-                }
-                let tab_idx = app.active_ribbon_tab;
-                let mut fired: Option<&'static str> = None;
-                let active_style = app.model.style_of(app.selection.active_row, app.selection.active_col);
-                ui.horizontal(|ui| {
+                    let sa_out = egui::ScrollArea::horizontal()
+                        .id_salt(("ribbon_scroll", app.active_ribbon_tab))
+                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                        .horizontal_scroll_offset(app.ribbon_scroll_x)
+                        .show(ui, |ui| {
+                            if app.active_ribbon_tab == 1 {
+                                draw_dense_home_ribbon(app, ctx, ui);
+                                return;
+                            }
+                            let tab_idx = app.active_ribbon_tab;
+                            let mut fired: Option<&'static str> = None;
+                            let active_style = app.model.style_of(app.selection.active_row, app.selection.active_col);
+                            ui.horizontal(|ui| {
                     let groups: Vec<(&'static str, &[RibbonItemSpec])> = match tab_idx {
                         0 => vec![
                             ("Workbook", &active_items[0..3]),
@@ -616,10 +642,41 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                         }
                     }
                 });
-                if let Some(cmd) = fired {
-                    let _ = app.run_command(ctx, cmd, "");
-                }
+                            if let Some(cmd) = fired {
+                                let _ = app.run_command(ctx, cmd, "");
+                            }
+                        });
+                    scroll_content_w = sa_out.content_size.x;
+                    cur_offset_x = sa_out.state.offset.x;
                 });
+                let max_scroll = (scroll_content_w - inner.width()).max(0.0);
+                app.ribbon_scroll_x = cur_offset_x.clamp(0.0, max_scroll);
+                if app.ribbon_scroll_x > 1.0 {
+                    let lr = Rect::from_min_size(
+                        Pos2::new(card.left() + 2.0, card.top() + 8.0),
+                        Vec2::new(22.0, card.height() - 16.0),
+                    );
+                    let lresp = ui.interact(lr, egui::Id::new("ribbon_overflow_left"), Sense::click());
+                    ui.painter().rect_filled(lr, 6.0, if lresp.hovered() { t.bg_hover } else { t.bg_ribbon });
+                    ui.painter().rect_stroke(lr, 6.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                    ui.painter().text(lr.center(), Align2::CENTER_CENTER, "<", cell_font_id(13.0, true, false), t.icon_primary);
+                    if lresp.on_hover_text("Scroll ribbon left").clicked() {
+                        app.ribbon_scroll_x = (app.ribbon_scroll_x - 180.0).max(0.0);
+                    }
+                }
+                if max_scroll > 2.0 && app.ribbon_scroll_x < max_scroll - 1.0 {
+                    let rr = Rect::from_min_size(
+                        Pos2::new(card.right() - 24.0, card.top() + 8.0),
+                        Vec2::new(22.0, card.height() - 16.0),
+                    );
+                    let rresp = ui.interact(rr, egui::Id::new("ribbon_overflow_right"), Sense::click());
+                    ui.painter().rect_filled(rr, 6.0, if rresp.hovered() { t.bg_hover } else { t.bg_ribbon });
+                    ui.painter().rect_stroke(rr, 6.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                    ui.painter().text(rr.center(), Align2::CENTER_CENTER, ">", cell_font_id(13.0, true, false), t.icon_primary);
+                    if rresp.on_hover_text("More commands").clicked() {
+                        app.ribbon_scroll_x = (app.ribbon_scroll_x + 180.0).min(max_scroll);
+                    }
+                }
             });
 }
 

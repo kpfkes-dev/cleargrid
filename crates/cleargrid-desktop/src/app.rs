@@ -66,6 +66,38 @@ fn install_native_ui_font(ctx: &Context) {
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
     ];
+    let cell_reg_candidates: &[&str] = &[
+        "C:\\Windows\\Fonts\\calibri.ttf",
+        "C:\\Windows\\Fonts\\segoeui.ttf",
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/truetype/crosextra/Carlito-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ];
+    let cell_bold_candidates: &[&str] = &[
+        "C:\\Windows\\Fonts\\calibrib.ttf",
+        "C:\\Windows\\Fonts\\segoeuib.ttf",
+        "/usr/share/fonts/truetype/crosextra/Carlito-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    ];
+    let cell_italic_candidates: &[&str] = &[
+        "C:\\Windows\\Fonts\\calibrii.ttf",
+        "C:\\Windows\\Fonts\\segoeuii.ttf",
+        "/usr/share/fonts/truetype/crosextra/Carlito-Italic.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+    ];
+    let cell_bi_candidates: &[&str] = &[
+        "C:\\Windows\\Fonts\\calibriz.ttf",
+        "C:\\Windows\\Fonts\\segoeuiz.ttf",
+        "/usr/share/fonts/truetype/crosextra/Carlito-BoldItalic.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+    ];
+    let mono_candidates: &[&str] = &[
+        "C:\\Windows\\Fonts\\consola.ttf",
+        "C:\\Windows\\Fonts\\cour.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    ];
 
     let mut load_into = |name: &str, candidates: &[&str]| -> bool {
         for path in candidates {
@@ -83,7 +115,13 @@ fn install_native_ui_font(ctx: &Context) {
     let has_bold = load_into("native_ui_bold", bold_candidates);
     let has_italic = load_into("native_ui_italic", italic_candidates);
     let has_bi = load_into("native_ui_bi", bold_italic_candidates);
+    let has_cell_reg = load_into("native_cell", cell_reg_candidates);
+    let has_cell_bold = load_into("native_cell_bold", cell_bold_candidates);
+    let has_cell_italic = load_into("native_cell_italic", cell_italic_candidates);
+    let has_cell_bi = load_into("native_cell_bi", cell_bi_candidates);
+    let has_mono = load_into("native_mono", mono_candidates);
 
+    let fallback = if has_reg { "native_ui" } else { "Ubuntu-Light" };
     if has_reg {
         fonts
             .families
@@ -91,7 +129,13 @@ fn install_native_ui_font(ctx: &Context) {
             .or_default()
             .insert(0, "native_ui".to_owned());
     }
-    let fallback = if has_reg { "native_ui" } else { "Ubuntu-Light" };
+    if has_mono {
+        fonts
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default()
+            .insert(0, "native_mono".to_owned());
+    }
     let bold_primary = if has_bold { "native_ui_bold" } else { fallback };
     let italic_primary = if has_italic { "native_ui_italic" } else { fallback };
     let bi_primary = if has_bi {
@@ -101,34 +145,41 @@ fn install_native_ui_font(ctx: &Context) {
     } else {
         fallback
     };
-    fonts.families.insert(
-        egui::FontFamily::Name("ui_bold".into()),
-        vec![bold_primary.to_owned(), fallback.to_owned()],
-    );
-    fonts.families.insert(
-        egui::FontFamily::Name("ui_italic".into()),
-        vec![italic_primary.to_owned(), fallback.to_owned()],
-    );
-    fonts.families.insert(
-        egui::FontFamily::Name("ui_bold_italic".into()),
-        vec![bi_primary.to_owned(), fallback.to_owned()],
-    );
+    let c_reg = if has_cell_reg { "native_cell" } else { fallback };
+    let c_bold = if has_cell_bold { "native_cell_bold" } else { bold_primary };
+    let c_italic = if has_cell_italic { "native_cell_italic" } else { italic_primary };
+    let c_bi = if has_cell_bi { "native_cell_bi" } else { bi_primary };
+    let mono_p = if has_mono { "native_mono" } else { "Hack" };
+
+    // Explicit semantic families: UI, UI_BOLD, CELL, CELL_BOLD, CELL_ITALIC, CELL_BOLD_ITALIC, MONO
+    let chain = |p: &str| vec![p.to_owned(), fallback.to_owned(), "Ubuntu-Light".to_owned()];
+    fonts.families.insert(egui::FontFamily::Name("UI".into()), chain(fallback));
+    fonts.families.insert(egui::FontFamily::Name("UI_BOLD".into()), chain(bold_primary));
+    fonts.families.insert(egui::FontFamily::Name("CELL".into()), chain(c_reg));
+    fonts.families.insert(egui::FontFamily::Name("CELL_BOLD".into()), chain(c_bold));
+    fonts.families.insert(egui::FontFamily::Name("CELL_ITALIC".into()), chain(c_italic));
+    fonts.families.insert(egui::FontFamily::Name("CELL_BOLD_ITALIC".into()), chain(c_bi));
+    fonts.families.insert(egui::FontFamily::Name("MONO".into()), chain(mono_p));
+    // Back-compatible aliases used across ribbon/dialogs
+    fonts.families.insert(egui::FontFamily::Name("ui_bold".into()), chain(bold_primary));
+    fonts.families.insert(egui::FontFamily::Name("ui_italic".into()), chain(italic_primary));
+    fonts.families.insert(egui::FontFamily::Name("ui_bold_italic".into()), chain(bi_primary));
     ctx.set_fonts(fonts);
 }
 
 pub fn cell_font_id(size: f32, bold: bool, italic: bool) -> FontId {
     let family = match (bold, italic) {
-        (true, true) => egui::FontFamily::Name("ui_bold_italic".into()),
-        (true, false) => egui::FontFamily::Name("ui_bold".into()),
-        (false, true) => egui::FontFamily::Name("ui_italic".into()),
-        (false, false) => egui::FontFamily::Proportional,
+        (true, true) => egui::FontFamily::Name("CELL_BOLD_ITALIC".into()),
+        (true, false) => egui::FontFamily::Name("CELL_BOLD".into()),
+        (false, true) => egui::FontFamily::Name("CELL_ITALIC".into()),
+        (false, false) => egui::FontFamily::Name("CELL".into()),
     };
     FontId::new(size, family)
 }
 
 pub fn cell_font_id_with_family(size: f32, bold: bool, italic: bool, fam: u8) -> FontId {
     match fam {
-        2 => FontId::new(size, egui::FontFamily::Monospace),
+        2 => FontId::new(size, egui::FontFamily::Name("MONO".into())),
         _ => cell_font_id(size, bold, italic),
     }
 }
@@ -221,6 +272,9 @@ pub struct ClearGridApp {
     pub(crate) last_fg_rgb: [u8; 3],
     // Sheet rename
     renaming_sheet: Option<usize>,
+    pub(crate) ribbon_scroll_x: f32,
+    pub(crate) sheet_list_open: bool,
+    pub(crate) tab_strip_ratio: f32,
     rename_buf: String,
     // Drag interactions
     pub(crate) resizing_col: Option<(u32, f32, u32)>,
@@ -342,6 +396,9 @@ impl ClearGridApp {
             last_fill_rgb: [0xFF, 0xF3, 0xBF],
             last_fg_rgb: [0xB3, 0x26, 0x1E],
             renaming_sheet: None,
+            ribbon_scroll_x: 0.0,
+            sheet_list_open: false,
+            tab_strip_ratio: 0.42,
             rename_buf: String::new(),
             resizing_col: None,
             resizing_row: None,
@@ -1636,90 +1693,233 @@ impl ClearGridApp {
                 });
             });
 
-        // 6. Sheet Tabs Bar with `+`, docked flat active tab, and double-click inline rename
+        // 6. Unified Bottom Row: < > ≡ | Sheet Tabs + `+` | splitter ⋮ | draggable horizontal scrollbar
         TopBottomPanel::bottom("sheet_tabs")
-            .exact_height(24.0)
+            .exact_height(26.0)
             .frame(
                 Frame::new()
                     .fill(t.bg_window)
                     .inner_margin(Margin {
-                        left: 10,
-                        right: 10,
+                        left: 6,
+                        right: 6,
                         top: 0,
                         bottom: 1,
                     }),
             )
             .show(ctx, |ui| {
+                let row_rect = ui.max_rect();
                 ui.painter().line_segment(
-                    [ui.max_rect().left_top(), ui.max_rect().right_top()],
+                    [row_rect.left_top(), row_rect.right_top()],
                     Stroke::new(1.0, t.border),
                 );
+                let total_w = ui.available_width().max(200.0);
+                let left_share = (total_w * self.tab_strip_ratio.clamp(0.20, 0.72)).max(150.0);
+                let hbar_w = (total_w - left_share - 14.0).max(80.0);
+                let mut list_btn_pos = Pos2::new(row_rect.left() + 44.0, row_rect.top());
+
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    // Navigation chevrons `<` `>` + sheet list `≡`
                     let names = self.model.sheet_names.clone();
                     let active_idx = self.model.sheet_idx;
-                    for (idx, name) in names.iter().enumerate() {
-                        if self.renaming_sheet == Some(idx) {
-                            let te = egui::TextEdit::singleline(&mut self.rename_buf)
-                                .desired_width(86.0)
-                                .font(FontId::proportional(11.5));
-                            let r = ui.add(te);
-                            r.request_focus();
-                            if r.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter)) {
-                                let new_name = self.rename_buf.clone();
-                                self.model.rename_sheet(idx, &new_name);
-                                self.renaming_sheet = None;
-                            }
-                            continue;
-                        }
-                        let active = idx == active_idx;
-                        let bg = if active { t.bg_grid } else { Color32::TRANSPARENT };
-                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(82.0, 23.0), Sense::click());
-                        ui.painter().rect_filled(rect, 0.0, bg);
-                        if active {
-                            // Flat tab docked directly to the grid above: no top border, crisp side borders + accent bar
-                            ui.painter().line_segment(
-                                [rect.left_top(), rect.left_bottom()],
-                                Stroke::new(1.0, t.border),
-                            );
-                            ui.painter().line_segment(
-                                [rect.right_top(), rect.right_bottom()],
-                                Stroke::new(1.0, t.border),
-                            );
-                            ui.painter().line_segment(
-                                [
-                                    Pos2::new(rect.left(), rect.bottom() - 1.0),
-                                    Pos2::new(rect.right(), rect.bottom() - 1.0),
-                                ],
-                                Stroke::new(2.0, t.accent),
-                            );
-                        } else if resp.hovered() {
-                            ui.painter().rect_filled(rect, 0.0, t.bg_hover);
-                        }
-                        ui.painter().text(
-                            rect.center(),
-                            Align2::CENTER_CENTER,
-                            name,
-                            FontId::proportional(11.5),
-                            if active { t.text_grid } else { t.text_secondary },
+                    let can_prev = active_idx > 0;
+                    let can_next = active_idx + 1 < names.len();
+                    let (pr, presp) = ui.allocate_exact_size(Vec2::new(20.0, 24.0), Sense::click());
+                    if presp.hovered() && can_prev {
+                        ui.painter().rect_filled(pr.shrink(2.0), 3.0, t.bg_hover);
+                    }
+                    ui.painter().text(
+                        pr.center(),
+                        Align2::CENTER_CENTER,
+                        "<",
+                        FontId::proportional(11.5),
+                        if can_prev { t.text_primary } else { t.icon_muted },
+                    );
+                    if presp.on_hover_text("Previous sheet").clicked() && can_prev {
+                        self.commit_edit(Some(ctx), 0, 0);
+                        self.model.select_sheet(active_idx - 1);
+                    }
+
+                    let (nr, nresp) = ui.allocate_exact_size(Vec2::new(20.0, 24.0), Sense::click());
+                    if nresp.hovered() && can_next {
+                        ui.painter().rect_filled(nr.shrink(2.0), 3.0, t.bg_hover);
+                    }
+                    ui.painter().text(
+                        nr.center(),
+                        Align2::CENTER_CENTER,
+                        ">",
+                        FontId::proportional(11.5),
+                        if can_next { t.text_primary } else { t.icon_muted },
+                    );
+                    if nresp.on_hover_text("Next sheet").clicked() && can_next {
+                        self.commit_edit(Some(ctx), 0, 0);
+                        self.model.select_sheet(active_idx + 1);
+                    }
+
+                    let (mr, mresp) = ui.allocate_exact_size(Vec2::new(22.0, 24.0), Sense::click());
+                    list_btn_pos = mr.left_top();
+                    if mresp.hovered() || self.sheet_list_open {
+                        ui.painter().rect_filled(mr.shrink(2.0), 3.0, t.bg_hover);
+                    }
+                    for dy in [-3.5f32, 0.0, 3.5] {
+                        ui.painter().line_segment(
+                            [Pos2::new(mr.center().x - 5.0, mr.center().y + dy), Pos2::new(mr.center().x + 5.0, mr.center().y + dy)],
+                            Stroke::new(1.3, t.icon_primary),
                         );
-                        if resp.double_clicked() {
-                            self.commit_edit(Some(ctx), 0, 0);
-                            self.renaming_sheet = Some(idx);
-                            self.rename_buf = name.clone();
-                        } else if resp.clicked() {
-                            self.commit_edit(Some(ctx), 0, 0);
-                            self.model.select_sheet(idx);
+                    }
+                    if mresp.on_hover_text("All sheets").clicked() {
+                        self.sheet_list_open = !self.sheet_list_open;
+                    }
+
+                    ui.add_space(4.0);
+                    // Sheet tabs container clipped to left_share
+                    let tabs_w = (left_share - 68.0).max(70.0);
+                    let tabs_rect = Rect::from_min_size(ui.cursor().min, Vec2::new(tabs_w, 25.0));
+                    ui.allocate_ui_with_layout(
+                        tabs_rect.size(),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_clip_rect(tabs_rect);
+                            for (idx, name) in names.iter().enumerate() {
+                                if self.renaming_sheet == Some(idx) {
+                                    let te = egui::TextEdit::singleline(&mut self.rename_buf)
+                                        .desired_width(82.0)
+                                        .font(FontId::proportional(11.5));
+                                    let r = ui.add(te);
+                                    r.request_focus();
+                                    if r.lost_focus() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                                        let new_name = self.rename_buf.clone();
+                                        self.model.rename_sheet(idx, &new_name);
+                                        self.renaming_sheet = None;
+                                    }
+                                    continue;
+                                }
+                                let active = idx == active_idx;
+                                let bg = if active { t.bg_grid } else { Color32::TRANSPARENT };
+                                let tw = (ui.painter().layout_no_wrap(name.clone(), FontId::proportional(11.5), t.text_primary).size().x + 24.0).max(60.0);
+                                let (rect, resp) = ui.allocate_exact_size(Vec2::new(tw, 24.0), Sense::click());
+                                ui.painter().rect_filled(rect, 0.0, bg);
+                                if active {
+                                    ui.painter().line_segment(
+                                        [rect.left_top(), rect.left_bottom()],
+                                        Stroke::new(1.0, t.border),
+                                    );
+                                    ui.painter().line_segment(
+                                        [rect.right_top(), rect.right_bottom()],
+                                        Stroke::new(1.0, t.border),
+                                    );
+                                    ui.painter().line_segment(
+                                        [
+                                            Pos2::new(rect.left() + 6.0, rect.bottom() - 2.0),
+                                            Pos2::new(rect.right() - 6.0, rect.bottom() - 2.0),
+                                        ],
+                                        Stroke::new(2.5, t.accent),
+                                    );
+                                } else if resp.hovered() {
+                                    ui.painter().rect_filled(rect, 0.0, t.bg_hover);
+                                }
+                                ui.painter().text(
+                                    rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    name,
+                                    if active { cell_font_id(11.5, true, false) } else { FontId::proportional(11.5) },
+                                    if active { t.accent } else { t.text_secondary },
+                                );
+                                if resp.double_clicked() {
+                                    self.commit_edit(Some(ctx), 0, 0);
+                                    self.renaming_sheet = Some(idx);
+                                    self.rename_buf = name.clone();
+                                } else if resp.clicked() {
+                                    self.commit_edit(Some(ctx), 0, 0);
+                                    self.model.select_sheet(idx);
+                                }
+                            }
+                            let (plus_r, plus_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                            if plus_resp.hovered() {
+                                ui.painter().rect_filled(plus_r, 3.0, t.bg_hover);
+                            }
+                            icons::draw(ui.painter(), Icon::Plus, plus_r.shrink(4.0), t.icon_primary);
+                            if plus_resp.on_hover_text("Add Sheet").clicked() {
+                                let _ = self.run_command(ctx, "home.sheet_add", "");
+                            }
+                        },
+                    );
+
+                    // Vertical dot splitter `⋮` between tabs and horizontal scrollbar
+                    let (spl_r, spl_resp) = ui.allocate_exact_size(Vec2::new(10.0, 24.0), Sense::click_and_drag());
+                    if spl_resp.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if spl_resp.dragged() {
+                        let d = spl_resp.drag_delta().x;
+                        self.tab_strip_ratio = (self.tab_strip_ratio + d / total_w).clamp(0.20, 0.72);
+                    }
+                    for dy in [-4.0f32, 0.0, 4.0] {
+                        ui.painter().circle_filled(Pos2::new(spl_r.center().x, spl_r.center().y + dy), 1.1, t.icon_muted);
+                    }
+
+                    // Draggable horizontal scrollbar sharing the bottom bar
+                    let z = self.zoom.clamp(0.5, 2.0);
+                    let grid_w = (self.last_grid_rect.width() - if self.show_headers { ROW_HEADER_W } else { 0.0 }).max(100.0);
+                    let max_scroll_c = self.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(20).max(24);
+                    let content_w = (self.cols.offset_of(max_scroll_c) as f32 + 200.0).max(grid_w / z + 1.0);
+                    let max_sx = (content_w - grid_w / z).max(1.0);
+                    let h_frac = ((grid_w / z) / content_w).clamp(0.14, 1.0);
+                    let (htrack, hresp) = ui.allocate_exact_size(Vec2::new(hbar_w, 22.0), Sense::click_and_drag());
+                    let track_bar = Rect::from_center_size(htrack.center(), Vec2::new((htrack.width() - 4.0).max(20.0), 8.0));
+                    ui.painter().rect_filled(track_bar, 4.0, t.bg_hover);
+                    let thumb_w = (track_bar.width() * h_frac).max(28.0);
+                    let h_pos = (self.scroll_x / max_sx).clamp(0.0, 1.0);
+                    let thumb_x = track_bar.left() + (track_bar.width() - thumb_w).max(0.0) * h_pos;
+                    let thumb_r = Rect::from_min_size(Pos2::new(thumb_x, track_bar.top()), Vec2::new(thumb_w, track_bar.height()));
+                    if hresp.clicked() || hresp.dragged() {
+                        if let Some(p) = hresp.interact_pointer_pos() {
+                            if hresp.drag_started() && thumb_r.expand(3.0).contains(p) {
+                                self.scrolling_h = Some((p.x, self.scroll_x));
+                            } else if let Some((sx, orig)) = self.scrolling_h {
+                                let travel = (track_bar.width() - thumb_w).max(1.0);
+                                self.scroll_x = (orig + ((p.x - sx) / travel) * max_sx).clamp(0.0, max_sx);
+                            } else {
+                                let f = ((p.x - track_bar.left() - thumb_w * 0.5) / (track_bar.width() - thumb_w).max(1.0)).clamp(0.0, 1.0);
+                                self.scroll_x = f * max_sx;
+                            }
                         }
                     }
-                    let (plus_r, plus_resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
-                    if plus_resp.hovered() {
-                        ui.painter().rect_filled(plus_r, 3.0, t.bg_hover);
+                    if hresp.drag_stopped() {
+                        self.scrolling_h = None;
                     }
-                    icons::draw(ui.painter(), Icon::Plus, plus_r.shrink(4.0), t.icon_primary);
-                    if plus_resp.on_hover_text("Add Sheet").clicked() {
-                        let _ = self.run_command(ctx, "home.sheet_add", "");
-                    }
+                    ui.painter().rect_filled(
+                        thumb_r,
+                        4.0,
+                        if self.scrolling_h.is_some() || hresp.hovered() { t.accent } else { t.icon_muted },
+                    );
                 });
+
+                if self.sheet_list_open {
+                    let names = self.model.sheet_names.clone();
+                    let active_idx = self.model.sheet_idx;
+                    egui::Area::new(egui::Id::new("sheet_list_popup"))
+                        .order(egui::Order::Foreground)
+                        .fixed_pos(Pos2::new(list_btn_pos.x, list_btn_pos.y - (names.len() as f32 * 24.0 + 18.0)))
+                        .show(ctx, |ui| {
+                            Frame::new()
+                                .fill(t.bg_card)
+                                .stroke(Stroke::new(1.0, t.border))
+                                .corner_radius(6.0)
+                                .inner_margin(Margin::same(6))
+                                .show(ui, |ui| {
+                                    ui.set_min_width(140.0);
+                                    for (idx, name) in names.iter().enumerate() {
+                                        let lbl = if idx == active_idx { format!("• {name}") } else { format!("  {name}") };
+                                        if ui.selectable_label(idx == active_idx, lbl).clicked() {
+                                            self.commit_edit(Some(ctx), 0, 0);
+                                            self.model.select_sheet(idx);
+                                            self.sheet_list_open = false;
+                                        }
+                                    }
+                                });
+                        });
+                }
             });
 
         // 5. Optional X-Ray / PR-diff / Risk bottom drawer
@@ -2636,6 +2836,9 @@ mod tests {
             last_fill_rgb: [0xFF, 0xF3, 0xBF],
             last_fg_rgb: [0xB3, 0x26, 0x1E],
             renaming_sheet: None,
+            ribbon_scroll_x: 0.0,
+            sheet_list_open: false,
+            tab_strip_ratio: 0.42,
             rename_buf: String::new(),
             resizing_col: None,
             resizing_row: None,
