@@ -52,33 +52,69 @@ window.CG_VIEWS = (function () {
   }
 
   function renderChartSvg(ch, dark) {
-    const w = 440, h = 152, padL = 42, padR = 12, padT = 10, padB = 24;
+    const w = 440, h = 152, padL = 44, padR = 14, padT = 10, padB = 24;
     const pw = w - padL - padR, ph = h - padT - padB;
     const textCol = dark ? "#9BA3AF" : "#5F6872";
     const gridCol = dark ? "#32363E" : "#E5E7EB";
     const labels = ch.labels || [];
     const series = ch.series || [];
+    const pal = ["#0F7643", "#2563EB", "#D97706", "#7C3AED", "#DC2626", "#0D9488"];
     const allVals = series.flatMap((s) => s.values || []);
-    const rawMax = Math.max(10, ...allVals, 1);
+    const stackedMax = labels.reduce((mx, _, i) => Math.max(mx, series.reduce((acc, s) => acc + Math.max(0, (s.values && s.values[i]) || 0), 0)), 10);
+    const rawMax = ch.chartType === "stacked_bar" ? stackedMax : Math.max(10, ...allVals, 1);
     const maxV = Math.ceil(rawMax / 20) * 20;
 
-    if (ch.chartType === "pie") {
+    if (ch.chartType === "pie" || ch.chartType === "doughnut") {
       const vals = (series[0] && series[0].values) || [1];
       const total = Math.max(1e-6, vals.reduce((a, b) => a + Math.max(0, b), 0));
-      const pal = ["#0F7643", "#2563EB", "#D97706", "#7C3AED", "#DC2626", "#0D9488"];
       let ang = -Math.PI / 2;
-      const cx = w / 2, cy = h / 2, r = 56;
+      const cx = w / 2, cy = h / 2, r = 58, innerR = ch.chartType === "doughnut" ? 30 : 0;
       const slices = vals.map((v, i) => {
         const frac = Math.max(0, v) / total;
         const next = ang + frac * Math.PI * 2;
         const x1 = cx + r * Math.cos(ang), y1 = cy + r * Math.sin(ang);
         const x2 = cx + r * Math.cos(next), y2 = cy + r * Math.sin(next);
         const large = frac > 0.5 ? 1 : 0;
-        const path = `M ${cx} ${cy} L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`;
+        let path;
+        if (innerR > 0) {
+          const ix1 = cx + innerR * Math.cos(next), iy1 = cy + innerR * Math.sin(next);
+          const ix2 = cx + innerR * Math.cos(ang), iy2 = cy + innerR * Math.sin(ang);
+          path = `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} L ${ix1.toFixed(1)} ${iy1.toFixed(1)} A ${innerR} ${innerR} 0 ${large} 0 ${ix2.toFixed(1)} ${iy2.toFixed(1)} Z`;
+        } else {
+          path = `M ${cx} ${cy} L ${x1.toFixed(1)} ${y1.toFixed(1)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(1)} ${y2.toFixed(1)} Z`;
+        }
         ang = next;
         return `<path d="${path}" fill="${pal[i % pal.length]}" stroke="${dark ? "#26292E" : "#fff"}" stroke-width="1.5"><title>${esc(labels[i] || "")}: ${v}</title></path>`;
       }).join("");
-      return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(ch.title)}">${slices}</svg>`;
+      const centerTxt = ch.chartType === "doughnut"
+        ? `<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="11" font-weight="700" fill="${textCol}">${Math.round(total)}</text>`
+        : "";
+      return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(ch.title)}">${slices}${centerTxt}</svg>`;
+    }
+
+    if (ch.chartType === "hbar") {
+      const n = Math.max(1, labels.length);
+      const slotH = ph / n;
+      let grid = "";
+      for (let t = 0; t <= 4; t++) {
+        const val = (maxV * t) / 4;
+        const x = padL + 22 + ((pw - 22) * t) / 4;
+        grid += `<line x1="${x.toFixed(1)}" y1="${padT}" x2="${x.toFixed(1)}" y2="${h - padB}" stroke="${gridCol}" stroke-width="1"/>`;
+        grid += `<text x="${x.toFixed(1)}" y="${h - 7}" text-anchor="middle" font-size="9" fill="${textCol}">${Math.round(val)}</text>`;
+      }
+      const sc = Math.max(1, series.length);
+      const bh = Math.max(3, Math.min(14, (slotH * 0.68) / sc));
+      const groupH = bh * sc + (sc - 1) * 2;
+      let body = "";
+      series.forEach((s, si) => {
+        (s.values || []).forEach((v, i) => {
+          const y = padT + slotH * i + (slotH - groupH) / 2 + si * (bh + 2);
+          const bw = Math.max(2, (Math.max(0, v) / maxV) * (pw - 22));
+          body += `<rect x="${padL + 22}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="${s.color || pal[si % pal.length]}"><title>${esc(s.name)} (${esc(labels[i])}): ${v}</title></rect>`;
+        });
+      });
+      const yLabels = labels.map((l, i) => `<text x="${padL + 16}" y="${(padT + slotH * i + slotH / 2 + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="${textCol}">${esc(String(l).slice(0, 10))}</text>`).join("");
+      return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(ch.title)}">${grid}${body}${yLabels}</svg>`;
     }
 
     let grid = "";
@@ -86,26 +122,56 @@ window.CG_VIEWS = (function () {
       const val = (maxV * t) / 4;
       const y = padT + ph - (ph * t) / 4;
       grid += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="${gridCol}" stroke-width="1"/>`;
-      grid += `<text x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="9.5" fill="${textCol}">$${Math.round(val)}</text>`;
+      grid += `<text x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="9.5" fill="${textCol}">${Math.round(val)}</text>`;
     }
 
     let body = "";
     const n = Math.max(1, labels.length);
     const slotW = pw / n;
-    if (ch.chartType === "line") {
-      series.forEach((s) => {
-        const pts = (s.values || []).map((v, i) => {
-          const x = padL + slotW * i + slotW / 2;
-          const y = padT + ph - (Math.max(0, v) / maxV) * ph;
-          return `${x.toFixed(1)},${y.toFixed(1)}`;
-        }).join(" ");
-        body += `<polyline points="${pts}" fill="none" stroke="${s.color}" stroke-width="2.2" stroke-linejoin="round"/>`;
-        (s.values || []).forEach((v, i) => {
-          const x = padL + slotW * i + slotW / 2;
-          const y = padT + ph - (Math.max(0, v) / maxV) * ph;
-          body += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${s.color}"><title>${esc(s.name)} (${esc(labels[i])}): ${v}</title></circle>`;
+    if (ch.chartType === "line" || ch.chartType === "area") {
+      series.forEach((s, si) => {
+        const col = s.color || pal[si % pal.length];
+        const coords = (s.values || []).map((v, i) => [
+          padL + slotW * i + slotW / 2,
+          padT + ph - (Math.max(0, v) / maxV) * ph,
+          v,
+          i,
+        ]);
+        const pts = coords.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
+        if (ch.chartType === "area" && coords.length > 0) {
+          const base = padT + ph;
+          const areaPts = `${coords[0][0].toFixed(1)},${base} ${pts} ${coords[coords.length - 1][0].toFixed(1)},${base}`;
+          body += `<polygon points="${areaPts}" fill="${col}" opacity="0.22"/>`;
+        }
+        body += `<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round"/>`;
+        coords.forEach((p) => {
+          body += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.1" fill="${col}"><title>${esc(s.name)} (${esc(labels[p[3]])}): ${p[2]}</title></circle>`;
         });
       });
+    } else if (ch.chartType === "scatter") {
+      series.forEach((s, si) => {
+        const col = s.color || pal[si % pal.length];
+        (s.values || []).forEach((v, i) => {
+          const x = padL + (n > 1 ? (pw * i) / (n - 1) : pw / 2);
+          const y = padT + ph - (Math.max(0, v) / maxV) * ph;
+          body += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.5" fill="${col}" opacity="0.88"><title>${esc(s.name)} (${esc(labels[i])}): ${v}</title></circle>`;
+        });
+      });
+    } else if (ch.chartType === "stacked_bar") {
+      const bw = Math.min(28, slotW * 0.58);
+      for (let i = 0; i < n; i++) {
+        let acc = 0;
+        series.forEach((s, si) => {
+          const v = Math.max(0, (s.values && s.values[i]) || 0);
+          const bh = (v / maxV) * ph;
+          const x = padL + slotW * i + (slotW - bw) / 2;
+          const y = padT + ph - ((acc + v) / maxV) * ph;
+          acc += v;
+          if (bh > 0.5) {
+            body += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="${s.color || pal[si % pal.length]}"><title>${esc(s.name)} (${esc(labels[i])}): ${v}</title></rect>`;
+          }
+        });
+      }
     } else {
       const sc = Math.max(1, series.length);
       const bw = Math.min(20, (slotW * 0.62) / sc);
@@ -115,17 +181,19 @@ window.CG_VIEWS = (function () {
           const x = padL + slotW * i + (slotW - groupW) / 2 + si * (bw + 3);
           const bh = Math.max(2, (Math.max(0, v) / maxV) * ph);
           const y = padT + ph - bh;
-          body += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${s.color}"><title>${esc(s.name)} (${esc(labels[i])}): ${v}</title></rect>`;
+          body += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${s.color || pal[si % pal.length]}"><title>${esc(s.name)} (${esc(labels[i])}): ${v}</title></rect>`;
         });
       });
     }
 
     const xLabels = labels.map((l, i) => {
-      const x = padL + slotW * i + slotW / 2;
+      const x = ch.chartType === "scatter"
+        ? padL + (n > 1 ? (pw * i) / (n - 1) : pw / 2)
+        : padL + slotW * i + slotW / 2;
       return `<text x="${x.toFixed(1)}" y="${h - 7}" text-anchor="middle" font-size="9.5" fill="${textCol}">${esc(String(l).slice(0, 12))}</text>`;
     }).join("");
 
-    return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(ch.title)}">${grid}${body}${xLabels}</svg>`;
+    return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(ch.title)}">${grid}${body}${xLabels}</svg>`;
   }
 
   function renderOptionPanel(catIdx, s, t) {

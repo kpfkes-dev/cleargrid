@@ -473,15 +473,8 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
         styles_xml.push_str("</fills>");
         styles_xml.push_str(&format!("<borders count=\"{}\">", borders.len()));
         for b in &borders {
-            let side = "<left/><right/><top/><bottom/><diagonal/>";
-            let xml = match b.as_str() {
-                "all" => "<border><left style=\"thin\"/><right style=\"thin\"/><top style=\"thin\"/><bottom style=\"thin\"/><diagonal/></border>",
-                "bottom" => "<border><left/><right/><top/><bottom style=\"thin\"/><diagonal/></border>",
-                "top" => "<border><left/><right/><top style=\"thin\"/><bottom/><diagonal/></border>",
-                "top_bottom" => "<border><left/><right/><top style=\"thin\"/><bottom style=\"double\"/><diagonal/></border>",
-                _ => { let _ = side; "<border><left/><right/><top/><bottom/><diagonal/></border>" }
-            };
-            styles_xml.push_str(xml);
+            let xml = border_key_to_ooxml(b);
+            styles_xml.push_str(&xml);
         }
         styles_xml.push_str("</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
         styles_xml.push_str(&format!("<cellXfs count=\"{}\">", xfs.len()));
@@ -1424,22 +1417,20 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
             while let Some(p) = b_rest.find("<border") {
                 let Some(e) = b_rest[p..].find("</border>") else { break };
                 let body = &b_rest[p..p + e];
-                let hl = body.contains("<left style=");
-                let hr = body.contains("<right style=");
-                let ht = body.contains("<top style=");
-                let hb = body.contains("<bottom style=");
-                let bname = if hl && hr && ht && hb {
-                    "all"
-                } else if ht && hb {
-                    "top_bottom"
-                } else if hb {
-                    "bottom"
-                } else if ht {
-                    "top"
-                } else {
-                    "none"
+                let side_style = |tag: &str| -> &str {
+                    let needle = format!("<{} style=\"", tag);
+                    let Some(sp) = body.find(&needle) else { return "" };
+                    let rest = &body[sp + needle.len()..];
+                    let Some(se) = rest.find('"') else { return "" };
+                    &rest[..se]
                 };
-                borders_parsed.push(bname.to_owned());
+                let bname = border_ooxml_to_key(
+                    side_style("top"),
+                    side_style("right"),
+                    side_style("bottom"),
+                    side_style("left"),
+                );
+                borders_parsed.push(bname);
                 b_rest = &b_rest[p + e + 9..];
             }
         }
@@ -1512,4 +1503,91 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
         x_rest = &x_rest[next_off..];
     }
     out
+}
+
+fn border_key_to_ooxml(key: &str) -> String {
+    let side = |tag: &str, style: &str| {
+        if style.is_empty() {
+            format!("<{tag}/>")
+        } else {
+            format!("<{tag} style=\"{style}\"/>")
+        }
+    };
+    let (t, r, b, l) = match key {
+        "all" => ("thin", "thin", "thin", "thin"),
+        "thick_box" => ("medium", "medium", "medium", "medium"),
+        "top" => ("thin", "", "", ""),
+        "bottom" => ("", "", "thin", ""),
+        "left" => ("", "", "", "thin"),
+        "right" => ("", "", "", ""),
+        "top_bottom" => ("thin", "", "double", ""),
+        s if s.starts_with("e:") => {
+            let spec = &s[2..];
+            let mut tv = "";
+            let mut rv = "";
+            let mut bv = "";
+            let mut lv = "";
+            let bytes = spec.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b't' => tv = "thin",
+                    b'T' => tv = "medium",
+                    b'r' => rv = "thin",
+                    b'R' => rv = "medium",
+                    b'b' => {
+                        if i + 1 < bytes.len() && bytes[i + 1] == b'd' {
+                            bv = "double";
+                            i += 1;
+                        } else {
+                            bv = "thin";
+                        }
+                    }
+                    b'B' => bv = "medium",
+                    b'l' => lv = "thin",
+                    b'L' => lv = "medium",
+                    _ => {}
+                }
+                i += 1;
+            }
+            (tv, rv, bv, lv)
+        }
+        _ => ("", "", "", ""),
+    };
+    let r = if key == "right" { "thin" } else { r };
+    format!(
+        "<border>{}{}{}{}<diagonal/></border>",
+        side("left", l),
+        side("right", r),
+        side("top", t),
+        side("bottom", b),
+    )
+}
+
+fn border_ooxml_to_key(t: &str, r: &str, b: &str, l: &str) -> String {
+    let norm = |s: &str| match s {
+        "medium" | "thick" => 2u8,
+        "double" => 3u8,
+        "" | "none" => 0u8,
+        _ => 1u8,
+    };
+    let (tn, rn, bn, ln) = (norm(t), norm(r), norm(b), norm(l));
+    match (tn, rn, bn, ln) {
+        (0, 0, 0, 0) => "none".to_owned(),
+        (1, 1, 1, 1) => "all".to_owned(),
+        (2, 2, 2, 2) => "thick_box".to_owned(),
+        (1, 0, 0, 0) => "top".to_owned(),
+        (0, 0, 1, 0) => "bottom".to_owned(),
+        (0, 0, 0, 1) => "left".to_owned(),
+        (0, 1, 0, 0) => "right".to_owned(),
+        (1, 0, 3, 0) => "top_bottom".to_owned(),
+        _ => {
+            let mut out = String::from("e:");
+            match tn { 1 => out.push('t'), 2 => out.push('T'), _ => {} }
+            match rn { 1 => out.push('r'), 2 => out.push('R'), _ => {} }
+            match bn { 1 => out.push('b'), 2 => out.push('B'), 3 => out.push_str("bd"), _ => {} }
+            match ln { 1 => out.push('l'), 2 => out.push('L'), _ => {} }
+            if out.len() == 2 { "none".to_owned() } else { out }
+        }
+    }
 }

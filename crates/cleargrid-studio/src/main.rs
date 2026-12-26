@@ -334,4 +334,51 @@ mod tests {
         assert_eq!(b2.border, "all", "border should survive .xlsx round-trip");
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn outside_border_sets_all_four_outer_edges_and_round_trips() {
+        let mut st = StudioState::new_demo();
+        // Put non-empty values in B2:D4 via clear border first
+        st.dispatch("cell.select", json!({ "row": 1, "col": 1, "rowEnd": 3, "colEnd": 3 })).unwrap();
+        st.dispatch("home.border", json!({ "style": "none" })).unwrap();
+        st.dispatch("home.border", json!({ "style": "outside" })).unwrap();
+
+        let snap = st.snapshot();
+        let border_of = |addr: &str| {
+            snap.cells
+                .iter()
+                .find(|c| c.addr == addr)
+                .map(|c| c.border.clone())
+                .unwrap_or_else(|| "none".to_owned())
+        };
+        assert_eq!(border_of("B2"), "e:tl", "top-left corner needs top+left");
+        assert_eq!(border_of("C2"), "top", "top middle needs top");
+        assert_eq!(border_of("D2"), "e:tr", "top-right corner needs top+right");
+        assert_eq!(border_of("B3"), "left", "middle-left needs left");
+        assert_eq!(border_of("C3"), "none", "interior cell must stay borderless");
+        assert_eq!(border_of("D3"), "right", "middle-right needs right");
+        assert_eq!(border_of("B4"), "e:bl", "bottom-left corner needs bottom+left");
+        assert_eq!(border_of("C4"), "bottom", "bottom middle needs bottom");
+        assert_eq!(border_of("D4"), "e:rb", "bottom-right corner needs bottom+right");
+
+        let path = std::env::temp_dir()
+            .join("cleargrid_studio_outside_border_rt.xlsx")
+            .to_string_lossy()
+            .to_string();
+        st.save_path(&path).unwrap();
+        let mut st2 = StudioState::new_demo();
+        st2.open_path(&path).unwrap();
+        let snap2 = st2.snapshot();
+        let border2 = |addr: &str| {
+            snap2.cells
+                .iter()
+                .find(|c| c.addr == addr)
+                .map(|c| c.border.clone())
+                .unwrap_or_else(|| "none".to_owned())
+        };
+        assert_eq!(border2("B2"), "e:tl");
+        assert_eq!(border2("D4"), "e:rb");
+        assert_eq!(border2("C3"), "none");
+        let _ = std::fs::remove_file(&path);
+    }
 }
