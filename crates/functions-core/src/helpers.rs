@@ -133,7 +133,21 @@ pub fn flatten_values(args: &[CellValue]) -> Vec<CellValue> {
     out
 }
 
-/// ASCII case-insensitive wildcard match (`*`, `?`, `~` escape).
+fn chars_eq_ci(a: char, b: char) -> bool {
+    a == b || a.to_lowercase().eq(b.to_lowercase())
+}
+
+/// Unicode-aware case-insensitive text equality (lowercase fold).
+pub fn eq_text_ci(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
+}
+
+/// Unicode-aware case-insensitive text ordering.
+pub fn cmp_text_ci(a: &str, b: &str) -> std::cmp::Ordering {
+    a.to_lowercase().cmp(&b.to_lowercase())
+}
+
+/// Unicode-aware case-insensitive wildcard match (`*`, `?`, `~` escape), full-string match.
 pub fn wildcard_match(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.chars().collect();
     let t: Vec<char> = text.chars().collect();
@@ -162,15 +176,18 @@ pub fn wildcard_match(pattern: &str, text: &str) -> bool {
             } else {
                 pc
             };
-            if match_ch.eq_ignore_ascii_case(&t[ti]) {
+            if chars_eq_ci(match_ch, t[ti]) {
                 pi += 1;
                 ti += 1;
                 continue;
             }
         }
         if let Some(sp) = star_pi {
-            pi = sp + 1;
+            if star_ti >= t.len() {
+                return false;
+            }
             star_ti += 1;
+            pi = sp + 1;
             ti = star_ti;
         } else {
             return false;
@@ -180,6 +197,54 @@ pub fn wildcard_match(pattern: &str, text: &str) -> bool {
         pi += 1;
     }
     pi == p.len()
+}
+
+/// Unicode-aware case-insensitive wildcard match anchored at the start of `text`.
+/// Returns true when the pattern matches some prefix of `text`.
+pub fn wildcard_prefix_match(pattern: &[char], text: &[char]) -> bool {
+    let mut pi = 0usize;
+    let mut ti = 0usize;
+    let mut star_pi: Option<usize> = None;
+    let mut star_ti = 0usize;
+    loop {
+        if pi == pattern.len() {
+            return true;
+        }
+        let pc = pattern[pi];
+        if pc == '*' {
+            star_pi = Some(pi);
+            star_ti = ti;
+            pi += 1;
+            continue;
+        }
+        if ti < text.len() {
+            if pc == '?' {
+                pi += 1;
+                ti += 1;
+                continue;
+            }
+            let match_ch = if pc == '~' && pi + 1 < pattern.len() {
+                pi += 1;
+                pattern[pi]
+            } else {
+                pc
+            };
+            if chars_eq_ci(match_ch, text[ti]) {
+                pi += 1;
+                ti += 1;
+                continue;
+            }
+        }
+        if let Some(sp) = star_pi {
+            if star_ti < text.len() {
+                star_ti += 1;
+                ti = star_ti;
+                pi = sp + 1;
+                continue;
+            }
+        }
+        return false;
+    }
 }
 
 pub fn matches_criteria(val: &CellValue, criteria: &CellValue) -> bool {
@@ -224,10 +289,10 @@ pub fn matches_criteria(val: &CellValue, criteria: &CellValue) -> bool {
     match op {
         "eq_wild" | "=" => wildcard_match(rhs, &val_str),
         "<>" => !wildcard_match(rhs, &val_str),
-        ">" => val_str.to_ascii_lowercase() > rhs.to_ascii_lowercase(),
-        ">=" => val_str.to_ascii_lowercase() >= rhs.to_ascii_lowercase(),
-        "<" => val_str.to_ascii_lowercase() < rhs.to_ascii_lowercase(),
-        "<=" => val_str.to_ascii_lowercase() <= rhs.to_ascii_lowercase(),
+        ">" => cmp_text_ci(&val_str, rhs) == std::cmp::Ordering::Greater,
+        ">=" => cmp_text_ci(&val_str, rhs) != std::cmp::Ordering::Less,
+        "<" => cmp_text_ci(&val_str, rhs) == std::cmp::Ordering::Less,
+        "<=" => cmp_text_ci(&val_str, rhs) != std::cmp::Ordering::Greater,
         _ => false,
     }
 }

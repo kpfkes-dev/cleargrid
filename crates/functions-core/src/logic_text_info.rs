@@ -2,7 +2,7 @@
 
 use engine_core::{CellError, CellValue};
 
-use crate::helpers::{as_bool, as_number, as_text, first_error, flatten_values};
+use crate::helpers::{as_bool, as_number, as_text, first_error, flatten_values, wildcard_prefix_match};
 
 pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
     let res = match name {
@@ -114,6 +114,26 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
 
 fn fn_if(args: &[CellValue]) -> Result<CellValue, CellError> {
     if args.len() < 2 { return Err(CellError::Value); }
+    if matches!(args[0], CellValue::Array { .. }) {
+        let refs: Vec<&CellValue> = args.iter().collect();
+        let Some((rows, cols)) = calc_graph::broadcast_shape(&refs)? else {
+            return Err(CellError::Value);
+        };
+        let fallback = CellValue::Bool(false);
+        let false_branch = args.get(2).unwrap_or(&fallback);
+        let mut out = Vec::with_capacity(rows * cols);
+        for r in 0..rows {
+            for c in 0..cols {
+                let cond_v = calc_graph::broadcast_get(&args[0], r, c);
+                match as_bool(&cond_v) {
+                    Ok(true) => out.push(calc_graph::broadcast_get(&args[1], r, c)),
+                    Ok(false) => out.push(calc_graph::broadcast_get(false_branch, r, c)),
+                    Err(e) => out.push(CellValue::Error(e)),
+                }
+            }
+        }
+        return CellValue::array(rows, cols, out);
+    }
     let cond = as_bool(&args[0])?;
     if cond {
         Ok(args[1].clone())
@@ -134,25 +154,31 @@ fn fn_ifs(args: &[CellValue]) -> Result<CellValue, CellError> {
 }
 
 fn fn_and_or(args: &[CellValue], is_and: bool) -> Result<CellValue, CellError> {
-    if let Some(e) = first_error(args) { return Err(e); }
     let mut saw = false;
-    let mut acc = is_and;
+    // Short-circuit evaluation left-to-right: a decisive value ignores later
+    // arguments (including errors), while an error seen before a decisive
+    // value propagates.
     for v in flatten_values(args) {
         match v {
+            CellValue::Error(e) => return Err(e),
             CellValue::Bool(b) => {
                 saw = true;
-                acc = if is_and { acc && b } else { acc || b };
+                if b != is_and {
+                    return Ok(CellValue::Bool(b));
+                }
             }
             CellValue::Number(n) => {
                 saw = true;
                 let b = n != 0.0;
-                acc = if is_and { acc && b } else { acc || b };
+                if b != is_and {
+                    return Ok(CellValue::Bool(b));
+                }
             }
             _ => {}
         }
     }
     if !saw { return Err(CellError::Value); }
-    Ok(CellValue::Bool(acc))
+    Ok(CellValue::Bool(is_and))
 }
 
 fn fn_xor(args: &[CellValue]) -> Result<CellValue, CellError> {
@@ -283,15 +309,20 @@ fn fn_find_search(args: &[CellValue], case_sensitive: bool) -> Result<CellValue,
     };
     let h_chars: Vec<char> = haystack.chars().collect();
     if start_1 > h_chars.len() { return Err(CellError::Value); }
+    if !case_sensitive {
+        // SEARCH: case-insensitive wildcard search (`*`, `?`, `~` escape).
+        let p_chars: Vec<char> = needle.chars().collect();
+        for i in start_1..=h_chars.len() {
+            if wildcard_prefix_match(&p_chars, &h_chars[i..]) {
+                return Ok(CellValue::number((i + 1) as f64));
+            }
+        }
+        return Err(CellError::Value);
+    }
     let sub: String = h_chars[start_1..].iter().collect();
-    let (h, n) = if case_sensitive {
-        (sub, needle)
-    } else {
-        (sub.to_lowercase(), needle.to_lowercase())
-    };
-    match h.find(&n) {
+    match sub.find(&needle) {
         Some(byte_pos) => {
-            let char_pos = h[..byte_pos].chars().count();
+            let char_pos = sub[..byte_pos].chars().count();
             Ok(CellValue::number((start_1 + char_pos + 1) as f64))
         }
         None => Err(CellError::Value),
@@ -390,9 +421,62 @@ fn fn_textsplit(args: &[CellValue]) -> Result<CellValue, CellError> {
     if args.len() < 2 { return Err(CellError::Value); }
     let text = as_text(&args[0])?;
     let col_delim = as_text(&args[1])?;
-    let parts: Vec<CellValue> = text.split(&col_delim).map(|p| CellValue::Text(p.to_owned())).collect();
-    let cols = parts.len();
-    CellValue::array(1, cols, parts)
+    let row_delim = match args.get(2) {
+        Some(CellValue::Empty) | None => String::new(),
+        Some(v) => as_text(v)?,
+    };
+    let ignore_empty = match args.get(3) {
+        Some(CellValue::Empty) | None => false,
+        Some(v) => as_bool(v)?,
+    };
+    let pad_with = args
+        .get(5)
+        .cloned()
+        .unwrap_or(CellValue::Error(CellError::Na));
+
+    let split_rows: Vec<&str> = if row_delim.is_empty() {
+        vec![text.as_str()]
+    } else if ignore_empty {
+        text.split(&row_delim).filter(|s| !s.is_empty()).collect()
+    } else {
+        text.split(&row_delim).collect()
+    };
+    let rows = split_rows.len();
+    let mut grid: Vec<Vec<CellValue>> = Vec::with_capacity(rows);
+    let mut max_cols = 0usize;
+    for rp in split_rows {
+        let parts: Vec<&str> = if col_delim.is_empty() {
+            vec![rp]
+        } else if ignore_empty {
+            rp.split(&col_delim).filter(|s| !s.is_empty()).collect()
+        } else {
+            rp.split(&col_delim).collect()
+        };
+        let row_vals: Vec<CellValue> = parts
+            .into_iter()
+            .map(|p| CellValue::Text(p.to_owned()))
+            .collect();
+        max_cols = max_cols.max(row_vals.len());
+        grid.push(row_vals);
+    }
+    if rows == 0 || max_cols == 0 {
+        return Err(CellError::Calc);
+    }
+    if rows
+        .checked_mul(max_cols)
+        .map_or(true, |n| n > calc_graph::MAX_ARRAY_CELLS)
+    {
+        return Err(CellError::Num);
+    }
+    let mut out = Vec::with_capacity(rows * max_cols);
+    for row in grid {
+        let len = row.len();
+        out.extend(row);
+        for _ in len..max_cols {
+            out.push(pad_with.clone());
+        }
+    }
+    CellValue::array(rows, max_cols, out)
 }
 
 fn fn_char(args: &[CellValue]) -> Result<CellValue, CellError> {

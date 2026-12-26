@@ -5,7 +5,10 @@
 pub mod eval;
 pub mod graph;
 
-pub use eval::{eval_expr, eval_standalone_formula, EvalContext, FunctionHandler};
+pub use eval::{
+    broadcast_get, broadcast_shape, eval_expr, eval_standalone_formula, EvalContext,
+    FunctionHandler, MAX_ARRAY_CELLS,
+};
 pub use graph::{
     heatmap_to_json, CalcConfig, CalcEngine, CalcReport, CellKey, CellMetrics, VOLATILE_FUNCTIONS,
 };

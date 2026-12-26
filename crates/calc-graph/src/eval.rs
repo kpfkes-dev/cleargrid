@@ -5,6 +5,70 @@ use std::cmp::Ordering;
 use engine_core::{normalize_number, parse_a1_ref, CellCoord, CellError, CellValue};
 use formula_parser::{parse_formula, BinaryOp, Expr, SheetPrefix, UnaryOp};
 
+/// Maximum number of cells allowed in any computed array result.
+/// Prevents unbounded allocation / OOM from dynamic array operations.
+pub const MAX_ARRAY_CELLS: usize = 250_000;
+
+/// Computes the broadcast result shape for a set of operands.
+///
+/// Returns `Ok(None)` when every operand is scalar. Returns `Err(CellError::Na)`
+/// for incompatible array dimensions and `Err(CellError::Num)` when the result
+/// would exceed [`MAX_ARRAY_CELLS`].
+pub fn broadcast_shape(values: &[&CellValue]) -> Result<Option<(usize, usize)>, CellError> {
+    let mut rows = 1usize;
+    let mut cols = 1usize;
+    let mut any = false;
+    for v in values {
+        if let CellValue::Array {
+            rows: r,
+            cols: c,
+            values: vs,
+        } = v
+        {
+            if *r == 0 || *c == 0 || vs.len() != r.saturating_mul(*c) {
+                return Err(CellError::Calc);
+            }
+            any = true;
+            rows = rows.max(*r);
+            cols = cols.max(*c);
+        }
+    }
+    if !any {
+        return Ok(None);
+    }
+    for v in values {
+        if let CellValue::Array {
+            rows: r, cols: c, ..
+        } = v
+        {
+            if (*r != 1 && *r != rows) || (*c != 1 && *c != cols) {
+                return Err(CellError::Na);
+            }
+        }
+    }
+    if rows.checked_mul(cols).map_or(true, |n| n > MAX_ARRAY_CELLS) {
+        return Err(CellError::Num);
+    }
+    Ok(Some((rows, cols)))
+}
+
+/// Returns the scalar element at `(r, c)` after broadcasting `v` to the target shape.
+pub fn broadcast_get(v: &CellValue, r: usize, c: usize) -> CellValue {
+    match v {
+        CellValue::Array {
+            rows, cols, values,
+        } => {
+            let rr = if *rows == 1 { 0 } else { r };
+            let cc = if *cols == 1 { 0 } else { c };
+            values
+                .get(rr.saturating_mul(*cols).saturating_add(cc))
+                .cloned()
+                .unwrap_or(CellValue::Error(CellError::Num))
+        }
+        other => other.clone(),
+    }
+}
+
 /// Callback trait for resolving worksheet functions (implemented by `functions-core`).
 pub trait FunctionHandler {
     fn call(&self, name: &str, args: &[CellValue]) -> Option<CellValue>;
@@ -101,6 +165,14 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
         Expr::Array(rows) => {
             let r_count = rows.len();
             let c_count = rows.first().map_or(0, Vec::len);
+            if r_count == 0
+                || c_count == 0
+                || r_count
+                    .checked_mul(c_count)
+                    .map_or(true, |n| n > MAX_ARRAY_CELLS)
+            {
+                return CellValue::Error(CellError::Num);
+            }
             let mut flat = Vec::with_capacity(r_count * c_count);
             for row in rows {
                 if row.len() != c_count {
@@ -118,11 +190,6 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
                 return CellValue::Error(e);
             }
             match op {
-                UnaryOp::Plus => to_number(&v).map_or_else(CellValue::Error, CellValue::number),
-                UnaryOp::Neg => to_number(&v)
-                    .map_or_else(CellValue::Error, |n| CellValue::number(-n)),
-                UnaryOp::Percent => to_number(&v)
-                    .map_or_else(CellValue::Error, |n| CellValue::number(n / 100.0)),
                 UnaryOp::ImplicitIntersect => match v {
                     CellValue::Array { values, .. } => {
                         values.into_iter().next().unwrap_or(CellValue::Empty)
@@ -130,6 +197,7 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
                     other => other,
                 },
                 UnaryOp::Spill => v,
+                UnaryOp::Plus | UnaryOp::Neg | UnaryOp::Percent => apply_unary_array(*op, v),
             }
         }
         Expr::Binary { op, left, right } => {
@@ -194,7 +262,7 @@ pub fn eval_arg_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
             let c1 = l_cell.coord.col.max(r_cell.coord.col);
             let rows = (r1 - r0 + 1) as usize;
             let cols = (c1 - c0 + 1) as usize;
-            if rows.saturating_mul(cols) > 250_000 {
+            if rows.checked_mul(cols).map_or(true, |n| n > MAX_ARRAY_CELLS) {
                 return CellValue::Error(CellError::Num);
             }
             let mut values = Vec::with_capacity(rows * cols);
@@ -372,7 +440,75 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
     }
 }
 
+fn apply_unary_scalar(op: UnaryOp, v: &CellValue) -> CellValue {
+    match op {
+        UnaryOp::Plus => to_number(v).map_or_else(CellValue::Error, CellValue::number),
+        UnaryOp::Neg => to_number(v).map_or_else(CellValue::Error, |n| CellValue::number(-n)),
+        UnaryOp::Percent => {
+            to_number(v).map_or_else(CellValue::Error, |n| CellValue::number(n / 100.0))
+        }
+        UnaryOp::ImplicitIntersect => match v {
+            CellValue::Array { values, .. } => {
+                values.first().cloned().unwrap_or(CellValue::Empty)
+            }
+            other => other.clone(),
+        },
+        UnaryOp::Spill => v.clone(),
+    }
+}
+
+fn apply_unary_array(op: UnaryOp, v: CellValue) -> CellValue {
+    match v {
+        CellValue::Array {
+            rows,
+            cols,
+            values,
+        } => {
+            if rows.checked_mul(cols).map_or(true, |n| n > MAX_ARRAY_CELLS) {
+                return CellValue::Error(CellError::Num);
+            }
+            let out: Vec<CellValue> = values
+                .iter()
+                .map(|item| apply_unary_scalar(op, item))
+                .collect();
+            CellValue::array(rows, cols, out).unwrap_or(CellValue::Error(CellError::Value))
+        }
+        other => apply_unary_scalar(op, &other),
+    }
+}
+
 fn eval_binary(op: BinaryOp, left: &CellValue, right: &CellValue) -> CellValue {
+    if matches!(
+        op,
+        BinaryOp::Range | BinaryOp::Intersect | BinaryOp::Union
+    ) {
+        return CellValue::Error(CellError::Value);
+    }
+    let operands = [left, right];
+    match broadcast_shape(&operands) {
+        Err(e) => CellValue::Error(e),
+        Ok(None) => eval_binary_scalar(op, left, right),
+        Ok(Some((rows, cols))) => {
+            let mut out = Vec::with_capacity(rows * cols);
+            for r in 0..rows {
+                for c in 0..cols {
+                    let lv = broadcast_get(left, r, c);
+                    let rv = broadcast_get(right, r, c);
+                    out.push(eval_binary_scalar(op, &lv, &rv));
+                }
+            }
+            CellValue::array(rows, cols, out).unwrap_or(CellValue::Error(CellError::Value))
+        }
+    }
+}
+
+fn eval_binary_scalar(op: BinaryOp, left: &CellValue, right: &CellValue) -> CellValue {
+    if let CellValue::Error(e) = left {
+        return CellValue::Error(*e);
+    }
+    if let CellValue::Error(e) = right {
+        return CellValue::Error(*e);
+    }
     match op {
         BinaryOp::Concat => CellValue::Text(format!("{}{}", to_text(left), to_text(right))),
         BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Ge => {
@@ -469,7 +605,7 @@ fn compare_values(a: &CellValue, b: &CellValue) -> Ordering {
         (CellValue::Empty, CellValue::Empty) => Ordering::Equal,
         (CellValue::Empty, other) => match other {
             CellValue::Number(n) => 0.0_f64.total_cmp(n),
-            CellValue::Text(s) => cmp_ascii_ci("", s),
+            CellValue::Text(s) => cmp_unicode_ci("", s),
             CellValue::Bool(bv) => false.cmp(bv),
             _ => Ordering::Less,
         },
@@ -479,7 +615,7 @@ fn compare_values(a: &CellValue, b: &CellValue) -> Ordering {
             let ny = if *y == 0.0 { 0.0 } else { *y };
             nx.total_cmp(&ny)
         }
-        (CellValue::Text(x), CellValue::Text(y)) => cmp_ascii_ci(x, y),
+        (CellValue::Text(x), CellValue::Text(y)) => cmp_unicode_ci(x, y),
         (CellValue::Bool(x), CellValue::Bool(y)) => x.cmp(y),
         (CellValue::Number(_), CellValue::Text(_) | CellValue::Bool(_)) => Ordering::Less,
         (CellValue::Text(_), CellValue::Bool(_)) => Ordering::Less,
@@ -489,20 +625,9 @@ fn compare_values(a: &CellValue, b: &CellValue) -> Ordering {
     }
 }
 
-fn cmp_ascii_ci(a: &str, b: &str) -> Ordering {
-    let mut ia = a.bytes().map(|c| c.to_ascii_lowercase());
-    let mut ib = b.bytes().map(|c| c.to_ascii_lowercase());
-    loop {
-        match (ia.next(), ib.next()) {
-            (Some(x), Some(y)) => {
-                let ord = x.cmp(&y);
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (None, None) => return Ordering::Equal,
-        }
-    }
+/// Unicode-aware case-insensitive comparison (lowercase fold).
+fn cmp_unicode_ci(a: &str, b: &str) -> Ordering {
+    let fa = a.to_lowercase();
+    let fb = b.to_lowercase();
+    fa.cmp(&fb)
 }

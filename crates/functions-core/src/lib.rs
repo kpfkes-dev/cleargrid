@@ -24,6 +24,14 @@ pub struct CoreFunctions;
 impl FunctionHandler for CoreFunctions {
     fn call(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
         let upper = name.to_ascii_uppercase();
+        if upper == "CHOOSE" {
+            return extended_pack5::dispatch(&upper, args);
+        }
+        if is_scalar_lifted(&upper) && args.iter().any(|a| matches!(a, CellValue::Array { .. })) {
+            if let Some(v) = lift_scalar_call(&upper, args, *self) {
+                return Some(v);
+            }
+        }
         math_stats::dispatch(&upper, args)
             .or_else(|| logic_text_info::dispatch(&upper, args))
             .or_else(|| date_fin_eng::dispatch(&upper, args))
@@ -49,6 +57,89 @@ impl FunctionHandler for CoreFunctions {
         }
         None
     }
+}
+
+/// Scalar worksheet functions that automatically broadcast over array arguments.
+fn is_scalar_lifted(name: &str) -> bool {
+    matches!(
+        name,
+        "ABS"
+            | "SIGN"
+            | "INT"
+            | "TRUNC"
+            | "ROUND"
+            | "ROUNDUP"
+            | "ROUNDDOWN"
+            | "CEILING"
+            | "FLOOR"
+            | "MOD"
+            | "QUOTIENT"
+            | "POWER"
+            | "SQRT"
+            | "EXP"
+            | "LN"
+            | "LOG"
+            | "LOG10"
+            | "SIN"
+            | "COS"
+            | "TAN"
+            | "ASIN"
+            | "ACOS"
+            | "ATAN"
+            | "ATAN2"
+            | "DEGREES"
+            | "RADIANS"
+            | "FACT"
+            | "EVEN"
+            | "ODD"
+            | "NOT"
+            | "LEN"
+            | "LEFT"
+            | "RIGHT"
+            | "MID"
+            | "LOWER"
+            | "UPPER"
+            | "PROPER"
+            | "TRIM"
+            | "CLEAN"
+            | "EXACT"
+            | "VALUE"
+            | "REPT"
+            | "CHAR"
+            | "UNICHAR"
+            | "CODE"
+            | "UNICODE"
+            | "FIND"
+            | "SEARCH"
+            | "SUBSTITUTE"
+            | "REPLACE"
+            | "TEXTBEFORE"
+            | "TEXTAFTER"
+    )
+}
+
+/// Elementwise application of a scalar function with NumPy/Excel-style broadcasting.
+fn lift_scalar_call(name: &str, args: &[CellValue], handler: CoreFunctions) -> Option<CellValue> {
+    let refs: Vec<&CellValue> = args.iter().collect();
+    let (rows, cols) = match calc_graph::broadcast_shape(&refs) {
+        Ok(Some(shape)) => shape,
+        Ok(None) => return None,
+        Err(e) => return Some(CellValue::Error(e)),
+    };
+    let mut out = Vec::with_capacity(rows * cols);
+    for r in 0..rows {
+        for c in 0..cols {
+            let scalar_args: Vec<CellValue> = args
+                .iter()
+                .map(|a| calc_graph::broadcast_get(a, r, c))
+                .collect();
+            let res = handler
+                .call(name, &scalar_args)
+                .unwrap_or(CellValue::Error(CellError::Name));
+            out.push(res);
+        }
+    }
+    Some(CellValue::array(rows, cols, out).unwrap_or(CellValue::Error(CellError::Value)))
 }
 
 struct CoreEvalCtx {

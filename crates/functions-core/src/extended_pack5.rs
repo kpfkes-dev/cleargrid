@@ -12,6 +12,20 @@ use engine_core::{col_index_to_label, CellError, CellValue};
 use crate::helpers::{as_bool, as_number, as_text, collect_numbers, first_error, flatten_values};
 
 pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
+    // CHOOSE is lazy: errors in non-selected arguments must not propagate.
+    if name == "CHOOSE" {
+        if args.len() < 2 {
+            return Some(CellValue::Error(CellError::Value));
+        }
+        let idx = match as_number(&args[0]) {
+            Ok(v) => v.floor() as isize,
+            Err(e) => return Some(CellValue::Error(e)),
+        };
+        if idx < 1 || idx as usize >= args.len() {
+            return Some(CellValue::Error(CellError::Value));
+        }
+        return Some(args[idx as usize].clone());
+    }
     if let Some(e) = first_error(args) {
         return Some(CellValue::Error(e));
     }
@@ -153,12 +167,6 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         "COLUMN" => CellValue::number(1.0),
         "AREAS" => CellValue::number(1.0),
         "ADDRESS" => eval_address(args),
-        "CHOOSE" => {
-            if args.len() < 2 { return Some(CellValue::Error(CellError::Value)); }
-            let idx = match as_number(&args[0]) { Ok(v) => v.floor() as isize, Err(e) => return Some(CellValue::Error(e)) };
-            if idx < 1 || idx as usize >= args.len() { return Some(CellValue::Error(CellError::Value)); }
-            args[idx as usize].clone()
-        }
         "OFFSET" | "INDIRECT" => CellValue::Error(CellError::Ref),
         "LOOKUP" => eval_lookup(args),
         "PERCENTOF" => eval_percentof(args),

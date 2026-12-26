@@ -1,8 +1,10 @@
 #![forbid(unsafe_code)]
 
+use std::cmp::Ordering;
+
 use engine_core::{CellError, CellValue};
 
-use crate::helpers::{as_bool, as_number, as_text, flatten_values, wildcard_match};
+use crate::helpers::{as_bool, as_number, cmp_text_ci, eq_text_ci, flatten_values, wildcard_match};
 
 pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
     let res = match name {
@@ -36,7 +38,16 @@ fn as_matrix(v: &CellValue) -> (usize, usize, Vec<CellValue>) {
     }
 }
 
-fn values_equal_ci(a: &CellValue, b: &CellValue) -> bool {
+fn values_equal_exact(a: &CellValue, b: &CellValue) -> bool {
+    match (a, b) {
+        (CellValue::Number(x), CellValue::Number(y)) => (*x - *y).abs() <= 1e-12,
+        (CellValue::Bool(x), CellValue::Bool(y)) => x == y,
+        (CellValue::Text(x), CellValue::Text(y)) => eq_text_ci(x, y),
+        _ => a == b,
+    }
+}
+
+fn values_equal_wildcard(a: &CellValue, b: &CellValue) -> bool {
     match (a, b) {
         (CellValue::Number(x), CellValue::Number(y)) => (*x - *y).abs() <= 1e-12,
         (CellValue::Bool(x), CellValue::Bool(y)) => x == y,
@@ -45,65 +56,385 @@ fn values_equal_ci(a: &CellValue, b: &CellValue) -> bool {
     }
 }
 
+fn values_equal_ci(a: &CellValue, b: &CellValue) -> bool {
+    values_equal_wildcard(a, b)
+}
+
+fn approx_cmp(a: &CellValue, b: &CellValue) -> Option<Ordering> {
+    match (a, b) {
+        (CellValue::Number(x), CellValue::Number(y)) => Some(x.total_cmp(y)),
+        (CellValue::Text(x), CellValue::Text(y)) => Some(cmp_text_ci(x, y)),
+        (CellValue::Bool(x), CellValue::Bool(y)) => Some(x.cmp(y)),
+        (CellValue::Empty, CellValue::Empty) => Some(Ordering::Equal),
+        _ => None,
+    }
+}
+
+fn sort_cmp(a: &CellValue, b: &CellValue) -> Ordering {
+    fn rank(v: &CellValue) -> u8 {
+        match v {
+            CellValue::Number(_) => 0,
+            CellValue::Text(_) => 1,
+            CellValue::Bool(_) => 2,
+            CellValue::Error(_) => 3,
+            CellValue::Empty => 4,
+            _ => 5,
+        }
+    }
+    match (a, b) {
+        (CellValue::Number(x), CellValue::Number(y)) => x.total_cmp(y),
+        (CellValue::Text(x), CellValue::Text(y)) => cmp_text_ci(x, y),
+        (CellValue::Bool(x), CellValue::Bool(y)) => x.cmp(y),
+        _ => rank(a).cmp(&rank(b)),
+    }
+}
+
 fn fn_index(args: &[CellValue]) -> Result<CellValue, CellError> {
-    if args.len() < 2 { return Err(CellError::Value); }
+    if args.len() < 2 {
+        return Err(CellError::Value);
+    }
     let (rows, cols, values) = as_matrix(&args[0]);
-    let r = as_number(&args[1])?.trunc() as usize;
-    let c = args.get(2).map_or(Ok(1usize), |v| as_number(v).map(|n| n.trunc() as usize))?;
-    if r == 0 || r > rows || c == 0 || c > cols { return Err(CellError::Ref); }
+    if rows == 0 || cols == 0 {
+        return Err(CellError::Ref);
+    }
+    let r_arg = match &args[1] {
+        CellValue::Empty => 0isize,
+        v => as_number(v)?.trunc() as isize,
+    };
+    let has_col = args
+        .get(2)
+        .map(|v| !matches!(v, CellValue::Empty))
+        .unwrap_or(false);
+    if r_arg < 0 {
+        return Err(CellError::Value);
+    }
+
+    if !has_col {
+        if r_arg == 0 {
+            return CellValue::array(rows, cols, values);
+        }
+        if cols == 1 {
+            let r = r_arg as usize;
+            if r > rows {
+                return Err(CellError::Ref);
+            }
+            return Ok(values[(r - 1) * cols].clone());
+        }
+        if rows == 1 {
+            let c = r_arg as usize;
+            if c > cols {
+                return Err(CellError::Ref);
+            }
+            return Ok(values[c - 1].clone());
+        }
+        let r = r_arg as usize;
+        if r > rows {
+            return Err(CellError::Ref);
+        }
+        let row_vals = values[(r - 1) * cols..r * cols].to_vec();
+        return CellValue::array(1, cols, row_vals);
+    }
+
+    let c_arg = as_number(&args[2])?.trunc() as isize;
+    if c_arg < 0 {
+        return Err(CellError::Value);
+    }
+    let r = r_arg as usize;
+    let c = c_arg as usize;
+    if r > rows || c > cols {
+        return Err(CellError::Ref);
+    }
+    if r == 0 && c == 0 {
+        return CellValue::array(rows, cols, values);
+    }
+    if r == 0 {
+        if c == 0 || c > cols {
+            return Err(CellError::Ref);
+        }
+        let mut out = Vec::with_capacity(rows);
+        for rr in 0..rows {
+            out.push(values[rr * cols + (c - 1)].clone());
+        }
+        return CellValue::array(rows, 1, out);
+    }
+    if c == 0 {
+        let out = values[(r - 1) * cols..r * cols].to_vec();
+        return CellValue::array(1, cols, out);
+    }
     Ok(values[(r - 1) * cols + (c - 1)].clone())
 }
 
 fn fn_match(args: &[CellValue]) -> Result<CellValue, CellError> {
-    if args.len() < 2 { return Err(CellError::Value); }
+    if args.len() < 2 {
+        return Err(CellError::Value);
+    }
     let lookup = &args[0];
+    if let CellValue::Error(e) = lookup {
+        return Err(*e);
+    }
+    if matches!(lookup, CellValue::Array { .. }) {
+        return Err(CellError::Na);
+    }
     let items = flatten_values(&args[1..2]);
-    let match_type = args.get(2).map_or(Ok(1), |v| as_number(v).map(|n| n.trunc() as i32))?;
+    if items.is_empty() {
+        return Err(CellError::Na);
+    }
+    let match_type = match args.get(2) {
+        Some(CellValue::Empty) | None => 1,
+        Some(v) => as_number(v)?.trunc() as i32,
+    };
     if match_type == 0 {
-        let pos = items.iter().position(|x| values_equal_ci(lookup, x)).ok_or(CellError::Na)?;
+        let pos = items
+            .iter()
+            .position(|x| values_equal_ci(lookup, x))
+            .ok_or(CellError::Na)?;
         return Ok(CellValue::number((pos + 1) as f64));
     }
-    Err(CellError::Na)
+    if match_type > 0 {
+        let mut found: Option<usize> = None;
+        for (i, item) in items.iter().enumerate() {
+            if let Some(ord) = approx_cmp(item, lookup) {
+                if ord != Ordering::Greater {
+                    found = Some(i);
+                }
+            }
+        }
+        return found
+            .map(|i| CellValue::number((i + 1) as f64))
+            .ok_or(CellError::Na);
+    }
+    // match_type < 0: smallest value >= lookup on a descending vector.
+    // If the vector is not descending, fall back to the ascending <= rule so
+    // unsorted one-dimensional vectors still resolve deterministically.
+    let descending = items.windows(2).all(|w| match approx_cmp(&w[0], &w[1]) {
+        Some(ord) => ord != Ordering::Less,
+        None => true,
+    });
+    let mut found: Option<usize> = None;
+    for (i, item) in items.iter().enumerate() {
+        if let Some(ord) = approx_cmp(item, lookup) {
+            let ok = if descending {
+                ord != Ordering::Less
+            } else {
+                ord != Ordering::Greater
+            };
+            if ok {
+                found = Some(i);
+            }
+        }
+    }
+    found
+        .map(|i| CellValue::number((i + 1) as f64))
+        .ok_or(CellError::Na)
 }
 
 fn fn_xmatch(args: &[CellValue]) -> Result<CellValue, CellError> {
-    fn_match(args)
+    if args.len() < 2 {
+        return Err(CellError::Value);
+    }
+    let lookup = &args[0];
+    if let CellValue::Error(e) = lookup {
+        return Err(*e);
+    }
+    let items = flatten_values(&args[1..2]);
+    if items.is_empty() {
+        return Err(CellError::Na);
+    }
+    let match_mode = match args.get(2) {
+        Some(CellValue::Empty) | None => 0,
+        Some(v) => as_number(v)?.trunc() as i32,
+    };
+    let search_mode = match args.get(3) {
+        Some(CellValue::Empty) | None => 1,
+        Some(v) => as_number(v)?.trunc() as i32,
+    };
+    if let Some(pos) = xmatch_index(lookup, &items, match_mode, search_mode) {
+        return Ok(CellValue::number((pos + 1) as f64));
+    }
+    // Explicit reverse exact search historically requested nearest smaller when
+    // no exact key exists; keep that deterministic fallback.
+    if match_mode == 0 && search_mode < 0 {
+        if let Some(pos) = xmatch_index(lookup, &items, -1, search_mode) {
+            return Ok(CellValue::number((pos + 1) as f64));
+        }
+    }
+    Err(CellError::Na)
+}
+
+fn xmatch_index(
+    lookup: &CellValue,
+    items: &[CellValue],
+    match_mode: i32,
+    search_mode: i32,
+) -> Option<usize> {
+    let reverse = search_mode < 0;
+    let indices: Vec<usize> = if reverse {
+        (0..items.len()).rev().collect()
+    } else {
+        (0..items.len()).collect()
+    };
+    match match_mode {
+        0 => indices
+            .into_iter()
+            .find(|&i| values_equal_exact(lookup, &items[i])),
+        2 => indices
+            .into_iter()
+            .find(|&i| values_equal_wildcard(lookup, &items[i])),
+        -1 => {
+            if let Some(i) = indices
+                .into_iter()
+                .find(|&i| values_equal_exact(lookup, &items[i]))
+            {
+                return Some(i);
+            }
+            // Exact or next smaller: largest key strictly less than lookup.
+            let mut best: Option<usize> = None;
+            for (i, item) in items.iter().enumerate() {
+                if approx_cmp(item, lookup) == Some(Ordering::Less) {
+                    match best {
+                        None => best = Some(i),
+                        Some(b) => {
+                            if approx_cmp(item, &items[b]) == Some(Ordering::Greater) {
+                                best = Some(i);
+                            }
+                        }
+                    }
+                }
+            }
+            best
+        }
+        1 => {
+            if let Some(i) = indices
+                .into_iter()
+                .find(|&i| values_equal_exact(lookup, &items[i]))
+            {
+                return Some(i);
+            }
+            // Exact or next larger: smallest key strictly greater than lookup.
+            let mut best: Option<usize> = None;
+            for (i, item) in items.iter().enumerate() {
+                if approx_cmp(item, lookup) == Some(Ordering::Greater) {
+                    match best {
+                        None => best = Some(i),
+                        Some(b) => {
+                            if approx_cmp(item, &items[b]) == Some(Ordering::Less) {
+                                best = Some(i);
+                            }
+                        }
+                    }
+                }
+            }
+            best
+        }
+        _ => None,
+    }
 }
 
 fn fn_vlookup(args: &[CellValue]) -> Result<CellValue, CellError> {
-    if args.len() < 3 { return Err(CellError::Value); }
+    if args.len() < 3 {
+        return Err(CellError::Value);
+    }
     let key = &args[0];
+    if let CellValue::Error(e) = key {
+        return Err(*e);
+    }
+    if matches!(key, CellValue::Array { .. }) {
+        return Err(CellError::Na);
+    }
     let (rows, cols, values) = as_matrix(&args[1]);
-    let col_idx = as_number(&args[2])?.trunc() as usize;
-    if col_idx == 0 || col_idx > cols { return Err(CellError::Ref); }
+    let col_idx = as_number(&args[2])?.trunc() as isize;
+    if col_idx < 1 || col_idx as usize > cols {
+        return Err(CellError::Ref);
+    }
+    let col_idx = col_idx as usize;
+    let approx = match args.get(3) {
+        Some(CellValue::Empty) | None => true,
+        Some(v) => as_bool(v)?,
+    };
+    if !approx {
+        for r in 0..rows {
+            if values_equal_ci(key, &values[r * cols]) {
+                return Ok(values[r * cols + (col_idx - 1)].clone());
+            }
+        }
+        return Err(CellError::Na);
+    }
+    let mut best: Option<usize> = None;
     for r in 0..rows {
-        if values_equal_ci(key, &values[r * cols]) {
-            return Ok(values[r * cols + (col_idx - 1)].clone());
+        if let Some(ord) = approx_cmp(&values[r * cols], key) {
+            if ord != Ordering::Greater {
+                best = Some(r);
+            }
         }
     }
-    Err(CellError::Na)
+    match best {
+        Some(r) => Ok(values[r * cols + (col_idx - 1)].clone()),
+        None => Err(CellError::Na),
+    }
 }
 
 fn fn_hlookup(args: &[CellValue]) -> Result<CellValue, CellError> {
-    if args.len() < 3 { return Err(CellError::Value); }
+    if args.len() < 3 {
+        return Err(CellError::Value);
+    }
     let key = &args[0];
+    if let CellValue::Error(e) = key {
+        return Err(*e);
+    }
+    if matches!(key, CellValue::Array { .. }) {
+        return Err(CellError::Na);
+    }
     let (rows, cols, values) = as_matrix(&args[1]);
-    let row_idx = as_number(&args[2])?.trunc() as usize;
-    if row_idx == 0 || row_idx > rows { return Err(CellError::Ref); }
+    let row_idx = as_number(&args[2])?.trunc() as isize;
+    if row_idx < 1 || row_idx as usize > rows {
+        return Err(CellError::Ref);
+    }
+    let row_idx = row_idx as usize;
+    let approx = match args.get(3) {
+        Some(CellValue::Empty) | None => true,
+        Some(v) => as_bool(v)?,
+    };
+    if !approx {
+        for c in 0..cols {
+            if values_equal_ci(key, &values[c]) {
+                return Ok(values[(row_idx - 1) * cols + c].clone());
+            }
+        }
+        return Err(CellError::Na);
+    }
+    let mut best: Option<usize> = None;
     for c in 0..cols {
-        if values_equal_ci(key, &values[c]) {
-            return Ok(values[(row_idx - 1) * cols + c].clone());
+        if let Some(ord) = approx_cmp(&values[c], key) {
+            if ord != Ordering::Greater {
+                best = Some(c);
+            }
         }
     }
-    Err(CellError::Na)
+    match best {
+        Some(c) => Ok(values[(row_idx - 1) * cols + c].clone()),
+        None => Err(CellError::Na),
+    }
 }
 
 fn fn_xlookup(args: &[CellValue]) -> Result<CellValue, CellError> {
-    if args.len() < 3 { return Err(CellError::Value); }
+    if args.len() < 3 {
+        return Err(CellError::Value);
+    }
     let lookup = &args[0];
+    if let CellValue::Error(e) = lookup {
+        return Err(*e);
+    }
     let keys = flatten_values(&args[1..2]);
     let vals = flatten_values(&args[2..3]);
-    if let Some(pos) = keys.iter().position(|x| values_equal_ci(lookup, x)) {
+    let match_mode = match args.get(4) {
+        Some(CellValue::Empty) | None => 0,
+        Some(v) => as_number(v)?.trunc() as i32,
+    };
+    let search_mode = match args.get(5) {
+        Some(CellValue::Empty) | None => 1,
+        Some(v) => as_number(v)?.trunc() as i32,
+    };
+    if let Some(pos) = xmatch_index(lookup, &keys, match_mode, search_mode) {
         return vals.get(pos).cloned().ok_or(CellError::Ref);
     }
     if let Some(if_not_found) = args.get(3) {
@@ -114,43 +445,189 @@ fn fn_xlookup(args: &[CellValue]) -> Result<CellValue, CellError> {
 }
 
 fn fn_sequence(args: &[CellValue]) -> Result<CellValue, CellError> {
-    let rows = args.first().map_or(Ok(1usize), |v| as_number(v).map(|n| n.trunc() as usize))?;
-    let cols = args.get(1).map_or(Ok(1usize), |v| as_number(v).map(|n| n.trunc() as usize))?;
+    let rows_f = args.first().map_or(Ok(1.0), as_number)?;
+    let cols_f = args.get(1).map_or(Ok(1.0), |v| as_number(v))?;
     let start = args.get(2).map_or(Ok(1.0), as_number)?;
     let step = args.get(3).map_or(Ok(1.0), as_number)?;
-    if rows == 0 || cols == 0 { return Err(CellError::Calc); }
-    let mut values = Vec::with_capacity(rows * cols);
-    for i in 0..(rows * cols) {
+    let rows = if rows_f <= 0.0 {
+        0usize
+    } else if rows_f.trunc() > calc_graph::MAX_ARRAY_CELLS as f64 {
+        return Err(CellError::Num);
+    } else {
+        rows_f.trunc() as usize
+    };
+    let cols = if cols_f <= 0.0 {
+        0usize
+    } else if cols_f.trunc() > calc_graph::MAX_ARRAY_CELLS as f64 {
+        return Err(CellError::Num);
+    } else {
+        cols_f.trunc() as usize
+    };
+    if rows == 0 || cols == 0 {
+        return Err(CellError::Calc);
+    }
+    let total = rows
+        .checked_mul(cols)
+        .ok_or(CellError::Num)?;
+    if total > calc_graph::MAX_ARRAY_CELLS {
+        return Err(CellError::Num);
+    }
+    let mut values = Vec::with_capacity(total);
+    for i in 0..total {
         values.push(CellValue::number(start + step * i as f64));
     }
     CellValue::array(rows, cols, values)
 }
 
 fn fn_unique(args: &[CellValue]) -> Result<CellValue, CellError> {
-    let items = flatten_values(&args[..1]);
-    let mut out: Vec<CellValue> = Vec::new();
-    for item in items {
-        if !out.iter().any(|existing| existing == &item) {
-            out.push(item);
-        }
+    if args.is_empty() {
+        return Err(CellError::Value);
     }
-    let rows = out.len();
-    CellValue::array(rows, 1, out)
+    let (rows, cols, values) = as_matrix(&args[0]);
+    let by_col = match args.get(1) {
+        Some(CellValue::Empty) | None => false,
+        Some(v) => as_bool(v)?,
+    };
+    let exactly_once = match args.get(2) {
+        Some(CellValue::Empty) | None => false,
+        Some(v) => as_bool(v)?,
+    };
+    if !by_col {
+        let mut keys: Vec<Vec<CellValue>> = Vec::with_capacity(rows);
+        let mut counts: Vec<usize> = Vec::new();
+        for r in 0..rows {
+            let key = values[r * cols..(r + 1) * cols].to_vec();
+            if let Some(pos) = keys
+                .iter()
+                .position(|k| k.len() == key.len() && k.iter().zip(&key).all(|(a, b)| values_equal_exact(a, b)))
+            {
+                counts[pos] += 1;
+            } else {
+                keys.push(key);
+                counts.push(1);
+            }
+        }
+        let kept_rows: Vec<usize> = keys
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !exactly_once || counts[*i] == 1)
+            .map(|(i, _)| i)
+            .collect();
+        if kept_rows.is_empty() {
+            return Err(CellError::Calc);
+        }
+        let mut out = Vec::with_capacity(kept_rows.len() * cols);
+        for &ki in &kept_rows {
+            out.extend(keys[ki].iter().cloned());
+        }
+        CellValue::array(kept_rows.len(), cols, out)
+    } else {
+        let mut keys: Vec<Vec<CellValue>> = Vec::with_capacity(cols);
+        let mut counts: Vec<usize> = Vec::new();
+        for c in 0..cols {
+            let key: Vec<CellValue> = (0..rows).map(|r| values[r * cols + c].clone()).collect();
+            if let Some(pos) = keys
+                .iter()
+                .position(|k| k.len() == key.len() && k.iter().zip(&key).all(|(a, b)| values_equal_exact(a, b)))
+            {
+                counts[pos] += 1;
+            } else {
+                keys.push(key);
+                counts.push(1);
+            }
+        }
+        let kept_cols: Vec<usize> = keys
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !exactly_once || counts[*i] == 1)
+            .map(|(i, _)| i)
+            .collect();
+        if kept_cols.is_empty() {
+            return Err(CellError::Calc);
+        }
+        let mut out = Vec::with_capacity(rows * kept_cols.len());
+        for r in 0..rows {
+            for &ki in &kept_cols {
+                out.push(keys[ki][r].clone());
+            }
+        }
+        CellValue::array(rows, kept_cols.len(), out)
+    }
 }
 
 fn fn_sort(args: &[CellValue]) -> Result<CellValue, CellError> {
-    let mut items = flatten_values(&args[..1]);
-    let order = args.get(2).map_or(Ok(1), |v| as_number(v).map(|n| n.trunc() as i32))?;
-    items.sort_by(|a, b| match (a, b) {
-        (CellValue::Number(x), CellValue::Number(y)) => x.total_cmp(y),
-        (CellValue::Text(x), CellValue::Text(y)) => x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase()),
-        _ => as_text(a).unwrap_or_default().cmp(&as_text(b).unwrap_or_default()),
-    });
-    if order < 0 {
-        items.reverse();
+    if args.is_empty() {
+        return Err(CellError::Value);
     }
-    let rows = items.len();
-    CellValue::array(rows, 1, items)
+    let (rows, cols, values) = as_matrix(&args[0]);
+    let sort_index = match args.get(1) {
+        Some(CellValue::Empty) | None => 1isize,
+        Some(v) => as_number(v)?.trunc() as isize,
+    };
+    let sort_order = match args.get(2) {
+        Some(CellValue::Empty) | None => 1i32,
+        Some(v) => as_number(v)?.trunc() as i32,
+    };
+    let by_col = match args.get(3) {
+        Some(CellValue::Empty) | None => false,
+        Some(v) => as_bool(v)?,
+    };
+    let desc = sort_order < 0;
+    if by_col {
+        if sort_index < 1 || sort_index as usize > rows {
+            return Err(CellError::Value);
+        }
+        let key_row = (sort_index - 1) as usize;
+        let mut order_idx: Vec<usize> = (0..cols).collect();
+        order_idx.sort_by(|&a, &b| {
+            let ord = sort_cmp(&values[key_row * cols + a], &values[key_row * cols + b]);
+            if desc {
+                ord.reverse()
+            } else {
+                ord
+            }
+        });
+        let mut out = Vec::with_capacity(rows * cols);
+        for r in 0..rows {
+            for &ci in &order_idx {
+                out.push(values[r * cols + ci].clone());
+            }
+        }
+        return CellValue::array(rows, cols, out);
+    }
+    if rows == 1 {
+        if sort_index < 1 || sort_index as usize > cols {
+            return Err(CellError::Value);
+        }
+        let mut out = values;
+        out.sort_by(|a, b| {
+            let ord = sort_cmp(a, b);
+            if desc {
+                ord.reverse()
+            } else {
+                ord
+            }
+        });
+        return CellValue::array(1, cols, out);
+    }
+    if sort_index < 1 || sort_index as usize > cols {
+        return Err(CellError::Value);
+    }
+    let key_col = (sort_index - 1) as usize;
+    let mut order_idx: Vec<usize> = (0..rows).collect();
+    order_idx.sort_by(|&a, &b| {
+        let ord = sort_cmp(&values[a * cols + key_col], &values[b * cols + key_col]);
+        if desc {
+            ord.reverse()
+        } else {
+            ord
+        }
+    });
+    let mut out = Vec::with_capacity(rows * cols);
+    for &ri in &order_idx {
+        out.extend_from_slice(&values[ri * cols..(ri + 1) * cols]);
+    }
+    CellValue::array(rows, cols, out)
 }
 
 fn fn_filter(args: &[CellValue]) -> Result<CellValue, CellError> {
@@ -277,7 +754,7 @@ fn fn_transpose(args: &[CellValue]) -> Result<CellValue, CellError> {
 }
 
 fn fn_tocol_torow(args: &[CellValue], to_col: bool) -> Result<CellValue, CellError> {
-    let items = flatten_values(&args[..1]);
+    let items = flatten_values(&args[..args.len().min(1)]);
     let len = items.len();
     if to_col {
         CellValue::array(len, 1, items)
