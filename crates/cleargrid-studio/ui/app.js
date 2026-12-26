@@ -858,19 +858,26 @@
     state.lastREnd = rEnd;
     state.virtualMeta = { numRows, numCols, rowH, overscanRows, scale };
 
-    let colgroup = `<col style="width:38px">`;
+    let totalTableW = s.settings.showHeadings ? 38 : 0;
+    let colgroup = s.settings.showHeadings ? `<col style="width:38px">` : "";
+    const colWArr = [];
     for (let c = 0; c < numCols; c++) {
-      const w = Math.round((s.colWidths[c] || 96) * scale);
-      colgroup += `<col style="width:${w}px">`;
+      const w = Math.round((s.colWidths[c] || 92) * scale);
+      colWArr.push(w);
+      totalTableW += w;
+      colgroup += `<col style="width:${w}px;min-width:${w}px">`;
     }
 
     let thead = "";
     if (s.settings.showHeadings) {
       thead = `<tr><th class="grid-corner"></th>`;
+      let leftAcc = 38;
       for (let c = 0; c < numCols; c++) {
+        const w = colWArr[c];
         const isAct = c >= s.selC0 && c <= s.selC1;
-        const freezeStyle = c < s.freezeCols ? `style="position:sticky;left:${38 + c * 96}px;z-index:26"` : "";
+        const freezeStyle = c < s.freezeCols ? `style="position:sticky;left:${leftAcc}px;z-index:26;width:${w}px;min-width:${w}px"` : `style="width:${w}px;min-width:${w}px"`;
         thead += `<th class="col-hdr ${isAct ? "active" : ""}" data-col-hdr="${c}" ${freezeStyle}>${colLetters(c)}<span class="col-resize" data-resize-col="${c}" title="${esc(t("resize_col_tip"))}"></span></th>`;
+        leftAcc += w;
       }
       thead += `</tr>`;
     }
@@ -906,7 +913,7 @@
     const drawActive = state.tab === "Draw" && (s.drawTool === "pen" || s.drawTool === "highlighter");
 
     return `<div class="grid-container" id="grid-scroll">
-      <table class="grid-table ${s.settings.showGridlines ? "" : "no-gridlines"}"><colgroup>${colgroup}</colgroup><thead>${thead}</thead><tbody id="grid-tbody">${tbody}</tbody></table>
+      <table class="grid-table ${s.settings.showGridlines ? "" : "no-gridlines"}" style="width:${totalTableW}px;min-width:${totalTableW}px"><colgroup>${colgroup}</colgroup><thead>${thead}</thead><tbody id="grid-tbody">${tbody}</tbody></table>
       <svg class="trace-overlay" id="trace-overlay"></svg>
       ${charts}
       <svg class="draw-overlay ${drawActive ? "active" : ""}" id="draw-overlay">${strokes}</svg>

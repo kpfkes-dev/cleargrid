@@ -9,3 +9,4 @@ __pycache__/
 *.pyc
 spec/diffs/*.tmp
 tests/fixtures/generated/
+*.zip

@@ -3,7 +3,13 @@
 </p>
 
 <p align="center">
-  Native, clean-room spreadsheet engine and dual-frontend desktop suite built in Rust (<code>#![forbid(unsafe_code)]</code>).
+  <strong>Early Alpha / MVP</strong> — Native, clean-room spreadsheet engine and dual-frontend desktop suite built in Rust (<code>#![forbid(unsafe_code)]</code>).
+</p>
+
+<p align="center">
+  <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green.svg" alt="License"></a>
+  <img src="https://img.shields.io/badge/unsafe-forbid-blue.svg" alt="Forbid Unsafe">
+  <img src="https://img.shields.io/badge/status-Early%20Alpha%20%2F%20MVP-orange.svg" alt="Status">
 </p>
 
 ---
@@ -31,60 +37,49 @@
   +-----------------------------+                   +-----------------------------+
 ```
 
-- **Zero unsafe code:** workspace-wide `#![forbid(unsafe_code)]`.
-- **Dual UI:** `cleargrid-studio` (Tauri v2 offline desktop UI matched to the 16-screen Stitch design system) + `cleargrid-desktop` (pure `egui`/`eframe` native fallback).
-- **Offline bundle:** all CSS, inline SVG multi-tone icons, and app assets are compiled directly into `cleargrid-studio` with zero external CDN dependencies.
+- **Zero `unsafe` code:** workspace-wide `#![forbid(unsafe_code)]`.
+- **Dual UI:** `cleargrid-studio` (Tauri v2 offline desktop UI) + `cleargrid-desktop` (pure `egui`/`eframe` native fallback).
+- **Offline bundle:** all CSS, inline SVG icons, and app assets are compiled directly into `cleargrid-studio` with zero external CDN requests.
 
 ---
 
-## What Works (Verified)
+## What Works Today (MVP)
 
 - **Formula engine (`functions-core` + `calc-graph`):** 505 built-in worksheet functions, dynamic arrays & spill, `LET`/`LAMBDA`, `GROUPBY`/`PIVOTBY`, 9 exact Excel error codes, 1900/1904 date systems.
-- **Ribbon & Backstage:** `File` Backstage (`Home`, `Info`, `New` with inline SVG mini-grid previews, `Open`, `Save As`, `Export .xlsx/.cgrid/.csv/.tsv`, `Print`, `Options` with 12 categories & 9 locales including Arabic `RTL`), plus all 10 tabs (`Home`, `Insert`, `Draw`, `Page Layout`, `Formulas`, `Data`, `Review`, `View`, `Automate`, `Help`).
-- **Grid interactions:** direct typing, `F2` inline editor, formula bar, Name Box, Undo/Redo, Copy/Cut/Paste with relative formula ref shifting (`$A$1` preserved), Paste Special, AutoFit column width, AutoFilter popover, Freeze Panes, Sort A→Z/Z→A, Remove Duplicates, Text to Columns, Goal Seek, Subtotal, Checkboxes, Sparklines, Hyperlinks, Symbols, freehand SVG Ink.
-- **Visual analytics:** proportional **Data Bars**, 3-tier **Icon Sets**, floating draggable **Bar / Line / Pie charts**, **PivotTable Fields** pane building live `Pivot Summary` sheets.
-- **AI & auditing:** **Agent PR-Diff Review** drawer (`Accept` / `Reject` per cell or batch), **X-Ray Formula Debugger** (step-by-step trace, precedents/dependents highlighting, **Recalc Heatmap**), and **Workbook Risk Audit** badge.
-- **Command integrity:** `109 / 109` UI controls wired via Tauri IPC — see [docs/ui_command_matrix.md](docs/ui_command_matrix.md). Unknown commands fail strictly with an error (zero `queued:*` fallbacks).
-- **File I/O:** `.xlsx` round-trip preserves formulas, values, cell-level `numFmt`, font (`name`/`size`/`bold`/`italic`/`color`), fill color, alignment (`horizontal`/`vertical`/`wrapText`), comments, conditional formatting rules, AutoFilter, freeze panes, column widths, and charts (verified in live `EXCEL.EXE` v16.0 with `CorruptLoad=0`). Native `.cgrid`, `.csv`, and `.tsv` import/export.
+- **Ribbon & Backstage:** `File` Backstage (`Home`, `Info`, `New`, `Open`, `Save As`, `Export .xlsx/.cgrid/.csv/.tsv`, `Print`, `Options` with 12 distinct settings panels & 9 locales including Arabic `RTL`), plus all 10 tabs (`Home`, `Insert`, `Draw`, `Page Layout`, `Formulas`, `Data`, `Review`, `View`, `Automate`, `Help`).
+- **Grid & Editing:** `1000+ × 50+` virtualized row windowing with horizontal scrollbar (fixed column widths), direct typing, `F2` inline editor, `F4` ref-mode cycling (`A1 → $A$1 → A$1 → $A1`), formula autocomplete + argument tooltip, paired color reference highlights, Undo/Redo (multi-cell Delete = 1 step), Copy/Cut/Paste with relative reference shifting, marching ants, drag-to-resize columns (10px hit target) + double-click AutoFit, fill-handle series drag, AutoFilter, `SUBTOTAL(9/109)` respecting hidden/filtered rows, Freeze Panes, Sort, Remove Duplicates, Goal Seek.
+- **4-Edge Borders:** Visual dropdown popover with 10 modes (`All`, `Outside`, `Thick Box`, `Inside`, `Top`, `Bottom`, `Left`, `Right`, `Top + Dbl Bot`, `None`) rendered with `border-collapse: separate` and full ECMA-376 `.xlsx` round-trip.
+- **Interactive Charts:** Floating draggable & corner-resizable SVG charts with live type switcher (**8 types:** `Column`, `Stacked`, `Bar (H)`, `Line`, `Area`, `Pie`, `Doughnut`, `Scatter`) and double-click inline title editing.
+- **Visual analytics & auditing:** Data Bars, Icon Sets, live PivotTable Fields pane, **Agent PR-Diff Review** drawer, **X-Ray Formula Debugger** (step-by-step trace, Trace Precedents/Dependents SVG arrows, Recalc Heatmap), and Workbook Risk Audit badge.
+- **File I/O:** `.xlsx` round-trip preserves formulas, values, `numFmt`, font (`name`/`size`/`bold`/`italic`/`underline`/`strikethrough`/`color`), fill color, 4-edge borders, alignment, comments, conditional formatting, AutoFilter, freeze panes, column widths, and charts. Native `.cgrid`, `.csv`, and `.tsv` import/export.
 
 ---
 
-## Screenshots
+## Screenshots (Live `PrintWindow` Captures)
 
 | Workbook (Light) | Workbook (Dark) |
 |---|---|
 | ![Workbook Light](docs/screenshots/workbook_light.png) | ![Workbook Dark](docs/screenshots/workbook_dark.png) |
 
-| File Backstage | Options (12 Categories & 9 Locales) |
+| 4-Edge Outside Borders (`B11:D14`) | Trace Precedents SVG Arrows |
 |---|---|
-| ![File Backstage](docs/screenshots/file_backstage.png) | ![Backstage Options](docs/screenshots/backstage_options.png) |
+| ![Outside Borders](docs/screenshots/outside_border.png) | ![Trace Precedents](docs/screenshots/s2_trace_precedents.png) |
 
-| Insert Tab & Chart | Formulas & Insert Function (`fx`) |
+| Backstage Options (12 Panels) | Russian UI (`ru`) |
 |---|---|
-| ![Insert Chart](docs/screenshots/ribbon_insert_chart.png) | ![Formulas fx](docs/screenshots/ribbon_formulas_fx.png) |
+| ![Backstage Options](docs/screenshots/backstage_options.png) | ![Russian UI](docs/screenshots/workbook_ru.png) |
 
-| Data & PivotTable Fields | Review & Comments |
+| Arabic RTL (`ar`) | Insert Chart |
 |---|---|
-| ![Data Pivot](docs/screenshots/ribbon_data_pivot.png) | ![Review Comments](docs/screenshots/ribbon_review_comments.png) |
-
-| Format Cells Modal (6 Tabs) | Context Menu & Mini-Toolbar |
-|---|---|
-| ![Format Cells](docs/screenshots/format_cells_modal.png) | ![Context Menu](docs/screenshots/context_menu_mini_toolbar.png) |
-
-| Agent PR-Diff Review Drawer | X-Ray Formula Debugger & Risk Audit |
-|---|---|
-| ![Agent PR Diff](docs/screenshots/agent_pr_diff.png) | ![X-Ray Risk Audit](docs/screenshots/xray_risk_audit.png) |
+| ![Arabic RTL](docs/screenshots/options_ar_rtl.png) | ![Insert Chart](docs/screenshots/s2_barchart_no_filter.png) |
 
 ---
 
 ## Build & Test
 
 ```powershell
-# Run workspace test suite (locked)
+# Run full workspace test suite (locked)
 cargo test --workspace --locked
-
-# Run ClearGrid Studio backend unit & command-wiring tests
-cargo test -p cleargrid-studio
 
 # Build ClearGrid Studio (Tauri v2, offline release)
 cargo build --release -p cleargrid-studio --offline
@@ -99,21 +94,35 @@ cargo build --release -p cleargrid-desktop --offline
 
 | Metric | `cleargrid-studio` (Tauri v2 + WebView2) | `cleargrid-desktop` (`egui` / `glow`) |
 |---|---|---|
-| Release binary size | `6.83 MB` (`ClearGrid-Studio.exe`) | `6.45 MB` (`ClearGrid-W2.exe`) |
-| Host process RAM | `~27 MB` WS / `~6 MB` Private | `87.30 MB` WS / `87.91 MB` Private |
-| **Total RAM incl. WebView2 (7 procs)** | **`432.31 MB` WS / `279.47 MB` Private** | **`87.30 MB` WS / `87.91 MB` Private** |
-| Grid rendering | Virtualized row window (+5 overscan) | Native immediate-mode (`99.8 FPS`) |
+| Release binary size | `6.84 MB` (`ClearGrid-Studio.exe`) | `6.45 MB` (`ClearGrid-W2.exe`) |
+| Host process RAM | `27.36 MB` WS | `87.30 MB` WS / `87.91 MB` Private |
+| **Total RAM incl. WebView2 (7 procs)** | **`392.48 MB` WS / `255.79 MB` Private** | **`87.30 MB` WS / `87.91 MB` Private** |
+| Scroll FPS (`1000×50`, jump-scroll) | `19.1 FPS` (`52.25 ms/frame`) | `99.8 FPS` (native immediate-mode) |
 | Black-box `EXCEL.EXE` COM parity | `29/29 MATCH` (`scripts/parity_harness/run_parity.py`) | Core engine shared |
+
+---
+
+## Known Limitations (Early Alpha)
+
+- **Large-sheet scroll speed in `cleargrid-studio`:** row virtualization caps rendered DOM rows (~50 rows), but aggressive jump-scrolling on `1000×50` still rebuilds all 50 columns as HTML `<td>` elements (`19.1 FPS`). Column virtualization or a `<canvas>` grid renderer is needed to reach 60+ FPS.
+- **Total WebView2 footprint:** the host binary is `27.36 MB` WS, while the full 7-process WebView2 tree uses **`392.48 MB` WS / `255.79 MB` Private**. Use `cleargrid-desktop` (`egui`) when minimal RAM (`87 MB`) is preferred.
+- **Partial localizations (6 locales):** `en`, `ru`, and `uk` are complete; `de`, `fr`, `es`, `ar`, `ja`, and `zh` still contain English fallback strings in nested modals/KPIs.
+- **Ribbon depth:** `Draw`, `Page Layout`, and `Automate` tabs contain MVP subsets compared to mature desktop suites.
+- **Offline sandbox:** `WEBSERVICE` / `IMPORT*` remain intentionally disabled offline.
+
+## Good First Issues
+
+Want to help? Great places to start:
+- **Translations:** Finish missing strings for `de`, `fr`, `es`, `ar` (RTL), `ja`, and `zh` in `crates/cleargrid-studio/ui/i18n.js` and `locales/*.json` (use the Translation issue template).
+- **Edge-case tests:** Add regression tests for ECMA-376 formulas, borders, or `.xlsx` round-trip quirks.
+- **Grid performance:** Add horizontal column virtualization to `buildGridRowsHtml()` in `crates/cleargrid-studio/ui/app.js`.
 
 ## Clean-Room Boundary
 
-- 100% original branding, vector icons (`docs/assets/` and `crates/cleargrid-studio/ui/icons.js`), and clean-room implementation.
+- 100% original branding, vector icons (`docs/assets/`, `crates/cleargrid-studio/ui/icons.js`), and clean-room implementation.
 - Zero copied proprietary source code, trademarks, or third-party office suite screenshots/assets.
-- See [.agents/rules/clean-room-boundary.md](.agents/rules/clean-room-boundary.md).
+- See [.agents/rules/clean-room-boundary.md](.agents/rules/clean-room-boundary.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Honest Limitations
+## License
 
-- **`cleargrid-studio` grid virtualization:** current HTML `<table>` renders 32×16 cells quickly; loading 50,000 unvirtualized `<td>` nodes (1000×50) drops scroll to `25.1 FPS` (`39.78 ms/frame`). Virtual scrolling or canvas grid rendering is required for large sheets in WebView2.
-- **Total WebView2 footprint:** `ClearGrid-Studio.exe` host is lightweight, but the full 7-process WebView2 tree uses **`432.31 MB` WS / `279.47 MB` Private**. Use `cleargrid-desktop` (`egui`) when low RAM (`87 MB`) and native immediate-mode rendering matter most.
-- **Border/font XML styles:** `xlsx-io::SheetModel` round-trips `numFmt`, font (`name`/`size`/`bold`/`italic`/`underline`/`strikethrough`/`color`), fill color, borders (`all`/`top`/`bottom`/`top_bottom`), and alignment (`horizontal`/`vertical`/`wrapText`), plus comments, conditional formatting, AutoFilter, freeze panes, col widths, and charts.
-- `WEBSERVICE` / `IMPORT*` remain intentionally sandboxed offline.
+Dual-licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.

@@ -307,7 +307,7 @@ html.dark .risk-pill { color: #FCD34D; border-color: rgba(245, 158, 11, 0.35); }
   font-size: 11px; font-weight: 600; text-align: center; position: sticky; padding: 0 2px;
 }
 .col-hdr.active { background: var(--header-active-bg); color: var(--header-active-text); border-bottom: 2px solid var(--accent); }
-.col-resize { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 25; }
+.col-resize { position: absolute; top: 0; right: -5px; width: 10px; height: 100%; cursor: col-resize; z-index: 25; }
 .col-resize:hover { background: var(--accent); }
 
 .row-hdr {
