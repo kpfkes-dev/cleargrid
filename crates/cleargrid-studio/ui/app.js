@@ -52,6 +52,14 @@
     xrayTab: "trace",
     modal: null, // "format" | "fn" | "palette" | "find" | "comment" | "link" | "symbol" | "condfmt" | "names" | "goalseek" | "textcols" | "help" | "paste_special"
     editing: null, // { row, col, text }
+    pendingCommit: null, // promise for an in-flight edit commit
+    optimisticActive: null, // local { row, col } selection until cell.select IPC resolves
+    optimisticSeq: 0,
+    formulaCell: null, // { row, col } target captured when formula bar gains focus
+    fxOriginal: null,
+    formulaPending: null, // deferred formula-bar commit on blur
+    formulaBlurTimer: null,
+    fnAcSeq: 0, // invalidates stale async autocomplete lookups
     tabAnchorCol: null,
     draggingSel: null, // { r0, c0, r1, c1 }
     copyRange: null, // { sheet, r0, c0, r1, c1 }
@@ -149,24 +157,54 @@
   }
 
   let fnAcTimer = null;
+  function currentFnAc(inputEl) {
+    const ac = state.fnAc;
+    if (!ac || !inputEl) return null;
+    if (ac.inputId !== inputEl.id) return null;
+    if (ac.value != null && ac.value !== inputEl.value) {
+      state.fnAcSeq += 1;
+      state.fnAc = null;
+      renderFnAc();
+      return null;
+    }
+    return ac;
+  }
+
+  function cancelFnAc() {
+    state.fnAcSeq += 1;
+    clearTimeout(fnAcTimer);
+    state.fnAc = null;
+    renderFnAc();
+  }
+
   function updateFnAutocomplete(inputEl, text) {
     clearTimeout(fnAcTimer);
+    const seq = (state.fnAcSeq += 1);
     if (!inputEl || !text || !text.startsWith("=")) {
-      if (state.fnAc) { state.fnAc = null; renderFnAc(); }
+      state.fnAc = null;
+      renderFnAc();
       return;
     }
     const pos = inputEl.selectionStart != null ? inputEl.selectionStart : text.length;
     const before = text.slice(0, pos);
     const rect = inputEl.getBoundingClientRect();
+    // Drop any dropdown that belongs to an older input value.
+    if (state.fnAc && (state.fnAc.inputId !== inputEl.id || (state.fnAc.value != null && state.fnAc.value !== text))) {
+      state.fnAc = null;
+      renderFnAc();
+    }
+    const stillCurrent = () => inputEl.isConnected && inputEl.value === text &&
+      state.fnAcSeq === seq && document.activeElement === inputEl;
 
     // Case 1: inside an open function call like =SUM( -> show signature tooltip
     const openMatch = before.match(/([A-Za-z][A-Za-z0-9_.]*)\([^()]*$/);
     if (openMatch) {
       const fnName = openMatch[1].toUpperCase();
       invoke("search_functions", { query: fnName, category: "All", limit: 6 }).then((res) => {
+        if (!stillCurrent()) return;
         const hit = (res || []).find((f) => f.name.toUpperCase() === fnName) || (res && res[0]);
         if (hit) {
-          state.fnAc = { items: [], idx: 0, sig: hit.signature, desc: hit.description, x: rect.left, y: rect.bottom + 4, inputId: inputEl.id };
+          state.fnAc = { items: [], idx: 0, value: text, sig: hit.signature, desc: hit.description, x: rect.left, y: rect.bottom + 4, inputId: inputEl.id };
           renderFnAc();
         }
       }).catch(() => {});
@@ -181,10 +219,12 @@
     }
     const pref = prefMatch[1].toUpperCase();
     fnAcTimer = setTimeout(() => {
+      if (!stillCurrent()) return;
       invoke("search_functions", { query: pref, category: "All", limit: 8 }).then((res) => {
+        if (!stillCurrent()) return;
         const items = (res || []).filter((f) => f.name.toUpperCase().startsWith(pref)).slice(0, 8);
         if (items.length) {
-          state.fnAc = { items, idx: 0, prefix: pref, sig: items[0].signature, desc: items[0].description, x: rect.left, y: rect.bottom + 4, inputId: inputEl.id };
+          state.fnAc = { items, idx: 0, value: text, prefix: pref, sig: items[0].signature, desc: items[0].description, x: rect.left, y: rect.bottom + 4, inputId: inputEl.id };
         } else {
           state.fnAc = null;
         }
@@ -228,6 +268,11 @@
     const inp = document.getElementById(ac.inputId);
     if (!inp) return;
     const val = inp.value;
+    if (ac.value != null && ac.value !== val) {
+      state.fnAc = null;
+      renderFnAc();
+      return;
+    }
     const pos = inp.selectionStart != null ? inp.selectionStart : val.length;
     const before = val.slice(0, pos);
     const after = val.slice(pos);
@@ -236,6 +281,7 @@
     inp.focus();
     inp.setSelectionRange(nextBefore.length, nextBefore.length);
     if (state.editing) state.editing.text = inp.value;
+    state.fnAcSeq += 1;
     state.fnAc = null;
     renderFnAc();
     updateFnAutocomplete(inp, inp.value);
@@ -352,10 +398,100 @@
     state.sheetListOpen = false;
   }
 
-  async function runCmd(cmd, payload, opts) {
+  // Optimistically move the active cell so a keystroke arriving before the
+  // async cell.select IPC resolves still edits the cell the user clicked.
+  function optimisticActive(row, col) {
+    const s = state.snap;
+    if (!s) return;
+    state.optimisticActive = { row, col };
+    state.optimisticSeq += 1;
+    s.activeRow = row;
+    s.activeCol = col;
+    s.selR0 = row;
+    s.selR1 = row;
+    s.selC0 = col;
+    s.selC1 = col;
+  }
+
+  function applyOptimisticSnapshot(opt) {
+    const s = state.snap;
+    if (!s || !opt) return;
+    s.activeRow = opt.row;
+    s.activeCol = opt.col;
+    s.selR0 = opt.row;
+    s.selR1 = opt.row;
+    s.selC0 = opt.col;
+    s.selC1 = opt.col;
+    const oc = (s.cells || []).find((c) => c.row === opt.row && c.col === opt.col);
+    s.activeFormula = oc ? oc.raw : "";
+  }
+
+  function trackPendingCommit(p) {
+    state.pendingCommit = p;
+    const done = () => { if (state.pendingCommit === p) state.pendingCommit = null; };
+    p.then(done, done);
+    return p;
+  }
+
+  // Commit the inline editor value (optionally navigating afterwards).
+  // Clears state.editing immediately so blur handlers cannot double-commit.
+  function commitInlineEdit(nav, renderNow) {
+    const edit = state.editing;
+    if (!edit) return Promise.resolve();
+    const ed = document.getElementById("inline-editor");
+    const value = ed ? ed.value : String(edit.text == null ? "" : edit.text);
+    state.editing = null;
+    cancelFnAc();
+    if (nav) optimisticActive(nav.row, nav.col);
+    if (renderNow) render();
+    const p = (async () => {
+      await runCmd("cell.set", { row: edit.row, col: edit.col, value });
+      if (nav) await runCmd("cell.select", { row: nav.row, col: nav.col }, { silent: true });
+    })();
+    return trackPendingCommit(p);
+  }
+
+  function cancelInlineEdit() {
+    if (!state.editing) return;
+    state.editing = null;
+    state.tabAnchorCol = null;
+    cancelFnAc();
+    render();
+  }
+
+  let cmdQueue = Promise.resolve();
+  function runCmd(cmd, payload, opts) {
+    const callToken = state.optimisticSeq;
+    const exec = () => executeCmd(cmd, payload, opts, callToken);
+    const p = cmdQueue.then(exec, exec);
+    cmdQueue = p.then(() => {}, () => {});
+    return p;
+  }
+
+  async function executeCmd(cmd, payload, opts, callToken) {
     try {
       const res = await invoke("dispatch_command", { cmd, payload: payload || {} });
       state.snap = res.snapshot;
+      if (state.optimisticActive) {
+        const opt = state.optimisticActive;
+        const authoritative = cmd === "sheet.select" || cmd.startsWith("file.") ||
+          cmd === "home.undo" || cmd === "home.redo" ||
+          cmd === "review.pr_accept_cell" || cmd === "review.pr_reject_cell" ||
+          cmd === "formulas.insert_fn";
+        if (cmd === "cell.select") {
+          if (callToken === state.optimisticSeq) {
+            state.optimisticActive = null;
+          } else {
+            // Older selection response: keep the newer local selection.
+            applyOptimisticSnapshot(opt);
+          }
+        } else if (authoritative) {
+          state.optimisticActive = null;
+        } else {
+          // Non-navigation command (cell.set etc.): keep local selection.
+          applyOptimisticSnapshot(opt);
+        }
+      }
       if (cmd.startsWith("file.new_") || cmd === "file.open") {
         state.xray = null;
         if (state.drawer === "xray") state.drawer = null;
@@ -381,6 +517,7 @@
     } catch (err) {
       showToast(String(err));
       console.error("[ClearGrid]", cmd, err);
+      return undefined;
     }
   }
 
@@ -818,7 +955,7 @@
         if (cell && cell.comment) inner += `<span class="comment-tri" title="${esc(cell.comment)}"></span>`;
         if (cell && cell.inFilterRow) inner += `<button class="filter-arrow" data-filter-col="${c}" title="${esc(t("filter_col_tip"))}">▾</button>`;
         if (isAct && state.editing && state.editing.row === r && state.editing.col === c) {
-          inner += `<input id="inline-editor" class="inline-editor" value="${esc(state.editing.text)}">`;
+          inner += `<input id="inline-editor" class="inline-editor" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(state.editing.text)}">`;
         }
         if (isAct && !state.editing) inner += `<span class="fill-handle" data-fill-handle="1" title="${esc(t("fill_handle_tip"))}"></span>`;
         tbody += `<td class="${classes.join(" ")}" data-r="${r}" data-c="${c}" style="${style}">${inner}</td>`;
@@ -1246,7 +1383,7 @@
           </div>
           <div class="formula-hl-wrap ${state.formulaFocused && String(s.activeFormula || "").startsWith("=") ? "hl-active" : ""}" id="formula-hl-wrap">
             <div class="formula-hl-mirror" id="formula-hl-mirror">${highlightFormulaHtml(s.activeFormula || "")}</div>
-            <input class="formula-input" id="formula-input" value="${esc(s.activeFormula)}" placeholder="${esc(t("formula_placeholder"))}">
+            <input class="formula-input" id="formula-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(s.activeFormula)}" placeholder="${esc(t("formula_placeholder"))}">
           </div>
           ${state.drawer === "xray" ? `<span class="eval-badge">${s.activeEvalMs.toFixed(2)} ms</span>` : ""}
           ${s.prBranch && s.prBranch.conflicts > 0 && state.drawer === "pr" ? `<span class="pr-conflict-tag">${esc(t("pr_conflict_tag"))}</span>` : ""}
@@ -1286,9 +1423,47 @@
       ${renderFilterPopover()}
       ${state.sheetListOpen ? `<div class="color-pop" style="left:48px;bottom:52px">${s.sheets.map((sh) => `<button class="list-row-btn ${sh.name === s.activeSheet ? "active" : ""}" data-sheet="${esc(sh.name)}">${esc(sh.name)}</button>`).join("")}</div>` : ""}`;
 
+    const activeBefore = document.activeElement;
+    const focusSnap = activeBefore && (activeBefore.id === "inline-editor" || activeBefore.id === "formula-input")
+      ? {
+          id: activeBefore.id,
+          value: activeBefore.value,
+          start: activeBefore.selectionStart,
+          end: activeBefore.selectionEnd,
+          editing: state.editing,
+          formulaCell: state.formulaCell,
+          fxOriginal: state.fxOriginal,
+        }
+      : null;
     const app = document.getElementById("app");
     app.innerHTML = html;
     bindEvents();
+    // Re-renders triggered by async IPC (e.g. cell.select after dblclick) must
+    // not steal focus or the caret from an open inline editor / formula bar.
+    if (focusSnap) {
+      const el = document.getElementById(focusSnap.id);
+      if (el) {
+        if (focusSnap.id === "inline-editor") {
+          if (state.editing === focusSnap.editing && state.editing) {
+            if (el.value !== state.editing.text) el.value = state.editing.text;
+            el.focus();
+            const len = el.value.length;
+            const s = Math.min(focusSnap.start == null ? len : focusSnap.start, len);
+            const e = Math.min(focusSnap.end == null ? len : focusSnap.end, len);
+            el.setSelectionRange(s, e);
+          }
+        } else if (state.formulaFocused) {
+          el.value = focusSnap.value;
+          state.formulaCell = focusSnap.formulaCell;
+          state.fxOriginal = focusSnap.fxOriginal;
+          el.focus();
+          const len = el.value.length;
+          const s = Math.min(focusSnap.start == null ? len : focusSnap.start, len);
+          const e = Math.min(focusSnap.end == null ? len : focusSnap.end, len);
+          el.setSelectionRange(s, e);
+        }
+      }
+    }
   }
 
   function bindEvents() {
@@ -1403,48 +1578,146 @@
       const fWrap = q("formula-hl-wrap");
       const fMirror = q("formula-hl-mirror");
       const syncFormulaHl = () => {
-        const isFormula = fInp.value.startsWith("=");
+        const isFormula = String(fInp.value || "").startsWith("=");
         if (fWrap) fWrap.classList.toggle("hl-active", state.formulaFocused && isFormula);
         if (fMirror) fMirror.innerHTML = highlightFormulaHtml(fInp.value);
         updateRefHighlightsOnGrid(state.formulaFocused ? fInp.value : activeFormulaHighlightText());
       };
-      fInp.onfocus = () => { state.formulaFocused = true; syncFormulaHl(); };
-      fInp.onblur = () => {
-        setTimeout(() => {
-          state.formulaFocused = false;
-          state.fnAc = null;
-          renderFnAc();
+      const clearFormulaPending = (commit) => {
+        if (state.formulaBlurTimer) { clearTimeout(state.formulaBlurTimer); state.formulaBlurTimer = null; }
+        const pend = state.formulaPending;
+        state.formulaPending = null;
+        if (commit && pend && pend.value !== pend.original) {
+          trackPendingCommit((async () => {
+            await runCmd("cell.set", { row: pend.target.row, col: pend.target.col, value: pend.value });
+          })());
+        }
+        return pend;
+      };
+      const commitFormulaBar = (nav) => {
+        clearFormulaPending(false);
+        const target = state.formulaCell || { row: state.snap.activeRow, col: state.snap.activeCol };
+        const value = fInp.value;
+        state.formulaCell = null;
+        state.fxOriginal = null;
+        state.formulaFocused = false;
+        cancelFnAc();
+        if (nav) optimisticActive(nav.row, nav.col);
+        fInp.blur();
+        const p = (async () => {
+          await runCmd("cell.set", { row: target.row, col: target.col, value });
+          if (nav) await runCmd("cell.select", { row: nav.row, col: nav.col }, { silent: true });
+        })();
+        return trackPendingCommit(p);
+      };
+      const cancelFormulaBar = () => {
+        clearFormulaPending(false);
+        const restore = state.fxOriginal != null ? state.fxOriginal : state.snap.activeFormula;
+        state.formulaCell = null;
+        state.fxOriginal = null;
+        state.formulaFocused = false;
+        cancelFnAc();
+        fInp.value = restore;
+        syncFormulaHl();
+        fInp.blur();
+      };
+      fInp.onfocus = () => {
+        // Focus restored by render()/focusSnap: keep the in-progress edit.
+        if (state.formulaFocused && state.formulaCell) { syncFormulaHl(); return; }
+        clearFormulaPending(true);
+        if (state.editing) {
+          // Seamlessly continue an inline edit in the formula bar.
+          const edit = state.editing;
+          const edEl = document.getElementById("inline-editor");
+          const txt = edEl ? edEl.value : String(edit.text == null ? "" : edit.text);
+          state.editing = null;
+          cancelFnAc();
+          const origCell = state.snap.cells.find((x) => x.row === edit.row && x.col === edit.col);
+          state.formulaFocused = true;
+          state.formulaCell = { row: edit.row, col: edit.col };
+          state.fxOriginal = origCell ? origCell.raw : "";
+          if (edEl) edEl.remove();
+          fInp.value = txt;
           syncFormulaHl();
+          updateFnAutocomplete(fInp, txt);
+          updateRefHighlightsOnGrid(txt);
+          return;
+        }
+        state.formulaFocused = true;
+        state.formulaCell = { row: state.snap.activeRow, col: state.snap.activeCol };
+        state.fxOriginal = fInp.value;
+        syncFormulaHl();
+      };
+      fInp.onblur = () => {
+        const target = state.formulaCell;
+        const value = fInp.value;
+        const original = state.fxOriginal;
+        state.formulaFocused = false;
+        state.formulaCell = null;
+        state.fxOriginal = null;
+        if (!target) { syncFormulaHl(); return; }
+        // Clicking another cell/control commits the formula bar value to the
+        // cell that was active when editing started (never silently drops it).
+        clearTimeout(state.formulaBlurTimer);
+        const rec = { target, value, original };
+        state.formulaPending = rec;
+        state.formulaBlurTimer = setTimeout(() => {
+          if (state.formulaPending !== rec) return;
+          state.formulaPending = null;
+          state.formulaBlurTimer = null;
+          cancelFnAc();
+          if (rec.value !== rec.original) {
+            trackPendingCommit((async () => {
+              await runCmd("cell.set", { row: target.row, col: target.col, value: rec.value });
+            })());
+          }
         }, 120);
+        syncFormulaHl();
       };
       fInp.oninput = () => {
         syncFormulaHl();
         updateFnAutocomplete(fInp, fInp.value);
       };
       fInp.onkeydown = (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === "F4") {
           e.preventDefault();
           if (cycleRefAbsMode(fInp)) syncFormulaHl();
           return;
         }
-        if (state.fnAc && state.fnAc.items && state.fnAc.items.length) {
-          if (e.key === "ArrowDown") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx + 1) % state.fnAc.items.length; renderFnAc(); return; }
-          if (e.key === "ArrowUp") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx - 1 + state.fnAc.items.length) % state.fnAc.items.length; renderFnAc(); return; }
-          if (e.key === "Tab" || e.key === "Enter") { e.preventDefault(); applyFnAutocomplete(state.fnAc.items[state.fnAc.idx].name); return; }
-          if (e.key === "Escape") { e.preventDefault(); state.fnAc = null; renderFnAc(); return; }
+        const ac = currentFnAc(fInp);
+        if (ac && ac.items && ac.items.length) {
+          if (e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); ac.idx = (ac.idx + 1) % ac.items.length; renderFnAc(); return; }
+          if (e.key === "ArrowUp") { e.preventDefault(); e.stopPropagation(); ac.idx = (ac.idx - 1 + ac.items.length) % ac.items.length; renderFnAc(); return; }
+          if (e.key === "Tab" || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); applyFnAutocomplete(ac.items[ac.idx].name); return; }
+          if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelFnAc(); return; }
         }
-        if (e.key === "Enter") { e.preventDefault(); state.fnAc = null; renderFnAc(); state.formulaFocused = false; runCmd("cell.set", { row: state.snap.activeRow, col: state.snap.activeCol, value: fInp.value }); }
-        else if (e.key === "Escape") { state.fnAc = null; renderFnAc(); state.formulaFocused = false; fInp.value = state.snap.activeFormula; fInp.blur(); }
+        const target = state.formulaCell || { row: state.snap.activeRow, col: state.snap.activeCol };
+        if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          commitFormulaBar({ row: e.shiftKey ? Math.max(0, target.row - 1) : target.row + 1, col: target.col });
+        } else if (e.key === "Tab") {
+          e.preventDefault();
+          e.stopPropagation();
+          commitFormulaBar({ row: target.row, col: e.shiftKey ? Math.max(0, target.col - 1) : target.col + 1 });
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          cancelFormulaBar();
+        }
       };
+      if (q("fx-ok")) q("fx-ok").onclick = () => commitFormulaBar(null);
+      if (q("fx-cancel")) q("fx-cancel").onclick = () => cancelFormulaBar();
     }
-    if (q("fx-ok") && fInp) q("fx-ok").onclick = () => runCmd("cell.set", { row: state.snap.activeRow, col: state.snap.activeCol, value: fInp.value });
-    if (q("fx-cancel") && fInp) q("fx-cancel").onclick = () => { fInp.value = state.snap.activeFormula; };
     if (q("name-box")) q("name-box").onkeydown = (e) => {
       if (e.key === "Enter") {
+        e.preventDefault();
         const m = q("name-box").value.trim().match(/^([A-Za-z]+)(\d+)$/);
         if (m) {
           let c = 0;
           for (const ch of m[1].toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64);
+          optimisticActive(Number(m[2]) - 1, c - 1);
           runCmd("cell.select", { row: Number(m[2]) - 1, col: c - 1 }, { silent: true });
         }
       }
@@ -1456,14 +1729,18 @@
         const r = Number(td.dataset.r), c = Number(td.dataset.c);
         td.onmousedown = (e) => {
           if (e.button !== 0) return;
-          if (e.target.closest("[data-filter-col]") || e.target.closest("[data-cb-cell]") || e.target.closest("#inline-editor")) return;
+          if (e.target.closest("[data-filter-col]") || e.target.closest("[data-cb-cell]") || e.target.closest("#inline-editor") || e.target.closest("[data-fill-handle]")) return;
           state.ctxMenu = null; state.colorPop = null; state.filterPop = null; state.borderPop = null; state.sheetListOpen = false;
           if (e.shiftKey) {
             runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: r, colEnd: c }, { silent: true });
           } else {
-            state.editing = null;
+            // Clicking another cell while editing commits the current edit first.
+            if (state.editing && (state.editing.row !== r || state.editing.col !== c)) {
+              commitInlineEdit(null, false);
+            }
             state.tabAnchorCol = null;
             state.draggingSel = { r0: r, c0: c, r1: r, c1: c };
+            optimisticActive(r, c);
           }
         };
         td.onmouseenter = () => {
@@ -1483,22 +1760,34 @@
           });
         };
         td.onclick = (e) => {
-          if (e.target.closest("[data-filter-col]") || e.target.closest("[data-cb-cell]") || e.target.closest("#inline-editor")) return;
+          if (e.target.closest("[data-filter-col]") || e.target.closest("[data-cb-cell]") || e.target.closest("#inline-editor") || e.target.closest("[data-fill-handle]")) return;
           if (state.draggingSel && (state.draggingSel.r0 !== state.draggingSel.r1 || state.draggingSel.c0 !== state.draggingSel.c1)) return;
-          if (!e.shiftKey) {
-            state.editing = null;
-            runCmd("cell.select", { row: r, col: c }, { silent: true });
+          if (e.shiftKey || e.detail > 1) return; // second click of a double-click belongs to dblclick
+          if (!(state.editing && state.editing.row === r && state.editing.col === c)) {
+            if (state.editing) commitInlineEdit(null, false);
+            else state.editing = null;
           }
+          optimisticActive(r, c);
+          runCmd("cell.select", { row: r, col: c }, { silent: true });
         };
         td.ondblclick = () => {
+          if (state.editing) commitInlineEdit(null, false);
           const cell = state.snap.cells.find((x) => x.row === r && x.col === c);
+          optimisticActive(r, c);
+          state.tabAnchorCol = null;
           state.editing = { row: r, col: c, text: cell ? cell.raw : "" };
+          cancelFnAc();
           render();
           const ed = q("inline-editor");
-          if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); updateRefHighlightsOnGrid(ed.value); }
+          if (ed) {
+            ed.focus();
+            ed.setSelectionRange(ed.value.length, ed.value.length);
+            updateRefHighlightsOnGrid(ed.value);
+          }
         };
         td.oncontextmenu = (e) => {
           e.preventDefault();
+          optimisticActive(r, c);
           runCmd("cell.select", { row: r, col: c }, { silent: true }).then(() => {
             state.ctxMenu = { x: e.clientX, y: e.clientY };
             render();
@@ -1561,6 +1850,7 @@
         const d = state.draggingSel;
         state.draggingSel = null;
         if (d.r0 !== d.r1 || d.c0 !== d.c1) {
+          optimisticActive(d.r0, d.c0);
           runCmd("cell.select", { row: d.r0, col: d.c0, rowEnd: d.r1, colEnd: d.c1 }, { silent: true });
         }
       }
@@ -1573,54 +1863,51 @@
         updateFnAutocomplete(ed, ed.value);
         updateRefHighlightsOnGrid(ed.value);
       };
-      ed.onkeydown = async (e) => {
+      ed.onkeydown = (e) => {
         e.stopPropagation();
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === "F4") {
           e.preventDefault();
           cycleRefAbsMode(ed);
           return;
         }
-        if (state.fnAc && state.fnAc.items && state.fnAc.items.length) {
-          if (e.key === "ArrowDown") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx + 1) % state.fnAc.items.length; renderFnAc(); return; }
-          if (e.key === "ArrowUp") { e.preventDefault(); state.fnAc.idx = (state.fnAc.idx - 1 + state.fnAc.items.length) % state.fnAc.items.length; renderFnAc(); return; }
-          if (e.key === "Tab" || e.key === "Enter") { e.preventDefault(); applyFnAutocomplete(state.fnAc.items[state.fnAc.idx].name); return; }
-          if (e.key === "Escape") { e.preventDefault(); state.fnAc = null; renderFnAc(); return; }
+        const ac = currentFnAc(ed);
+        if (ac && ac.items && ac.items.length) {
+          if (e.key === "ArrowDown") { e.preventDefault(); ac.idx = (ac.idx + 1) % ac.items.length; renderFnAc(); return; }
+          if (e.key === "ArrowUp") { e.preventDefault(); ac.idx = (ac.idx - 1 + ac.items.length) % ac.items.length; renderFnAc(); return; }
+          if (e.key === "Tab" || e.key === "Enter") { e.preventDefault(); applyFnAutocomplete(ac.items[ac.idx].name); return; }
+          if (e.key === "Escape") { e.preventDefault(); cancelFnAc(); return; }
         }
+        const edit = state.editing;
+        if (!edit) return;
         if (e.key === "Enter") {
-          const { row, col } = state.editing;
-          const val = ed.value;
+          e.preventDefault();
+          const { row, col } = edit;
           const nextCol = e.shiftKey ? col : (state.tabAnchorCol != null ? state.tabAnchorCol : col);
           const nextRow = e.shiftKey ? Math.max(0, row - 1) : row + 1;
           state.tabAnchorCol = null;
-          state.editing = null;
-          state.fnAc = null; renderFnAc();
-          await runCmd("cell.set", { row, col, value: val });
-          await runCmd("cell.select", { row: nextRow, col: nextCol }, { silent: true });
+          commitInlineEdit({ row: nextRow, col: nextCol }, true);
         } else if (e.key === "Tab") {
           e.preventDefault();
-          const { row, col } = state.editing;
-          const val = ed.value;
+          const { row, col } = edit;
           if (state.tabAnchorCol == null) state.tabAnchorCol = col;
           const nextCol = e.shiftKey ? Math.max(0, col - 1) : col + 1;
-          state.editing = null;
-          state.fnAc = null; renderFnAc();
-          await runCmd("cell.set", { row, col, value: val });
-          await runCmd("cell.select", { row, col: nextCol }, { silent: true });
+          commitInlineEdit({ row, col: nextCol }, true);
         } else if (e.key === "Escape") {
-          state.editing = null;
-          state.fnAc = null; renderFnAc();
-          render();
+          e.preventDefault();
+          cancelInlineEdit();
         }
       };
       ed.onblur = () => {
+        const edit = state.editing;
+        if (!edit) return;
         setTimeout(() => {
-          state.fnAc = null; renderFnAc();
-          if (state.editing) {
-            const { row, col } = state.editing;
-            const val = ed.value;
-            state.editing = null;
-            runCmd("cell.set", { row, col, value: val });
-          }
+          if (state.editing !== edit) return;
+          if (!ed.isConnected || document.getElementById("inline-editor") !== ed) return;
+          const ae = document.activeElement;
+          if (ae && (ae.id === "inline-editor" || ae.id === "formula-input")) return;
+          commitInlineEdit(null, true);
+          cancelFnAc();
         }, 120);
       };
     }
@@ -1681,6 +1968,7 @@
         let c = 0;
         for (const ch of m[1].toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64);
         state.modal = null;
+        optimisticActive(Number(m[2]) - 1, c - 1);
         runCmd("cell.select", { sheet, row: Number(m[2]) - 1, col: c - 1 });
       }
     });
@@ -2054,8 +2342,10 @@
 
   // Global keyboard shortcuts
   window.addEventListener("keydown", async (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {
-      if (state.fnAc) { state.fnAc = null; renderFnAc(); return; }
+      if (state.editing) { cancelInlineEdit(); return; }
+      if (state.fnAc) { cancelFnAc(); return; }
       if (state.copyRange) { state.copyRange = null; drawTraceArrows(); return; }
       if (state.ctxMenu || state.colorPop || state.filterPop || state.sheetListOpen) { state.ctxMenu = null; state.colorPop = null; state.filterPop = null; state.sheetListOpen = false; render(); return; }
       if (state.modal) { state.modal = null; render(); return; }
@@ -2100,7 +2390,9 @@
     if (e.key === "F2") {
       e.preventDefault();
       const ac = activeCell();
+      state.tabAnchorCol = null;
       state.editing = { row: state.snap.activeRow, col: state.snap.activeCol, text: ac ? ac.raw : "" };
+      cancelFnAc();
       render();
       const ed = document.getElementById("inline-editor");
       if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); updateRefHighlightsOnGrid(ed.value); }
@@ -2113,6 +2405,7 @@
       const nextRow = e.shiftKey ? Math.max(0, state.snap.activeRow - 1) : state.snap.activeRow + 1;
       const nextCol = e.shiftKey ? state.snap.activeCol : (state.tabAnchorCol != null ? state.tabAnchorCol : state.snap.activeCol);
       state.tabAnchorCol = null;
+      optimisticActive(nextRow, nextCol);
       runCmd("cell.select", { row: nextRow, col: nextCol }, { silent: true });
       return;
     }
@@ -2120,25 +2413,51 @@
       e.preventDefault();
       if (state.tabAnchorCol == null) state.tabAnchorCol = state.snap.activeCol;
       const nextCol = e.shiftKey ? Math.max(0, state.snap.activeCol - 1) : state.snap.activeCol + 1;
+      optimisticActive(state.snap.activeRow, nextCol);
       runCmd("cell.select", { row: state.snap.activeRow, col: nextCol }, { silent: true });
       return;
     }
-    if (e.key === "Home") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: e.ctrlKey ? 0 : state.snap.activeRow, col: 0 }, { silent: true }); return; }
-    if (e.key === "End") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: state.snap.activeRow, col: 15 }, { silent: true }); return; }
+    if (e.key === "Home") { e.preventDefault(); state.tabAnchorCol = null; const r = e.ctrlKey ? 0 : state.snap.activeRow; optimisticActive(r, 0); runCmd("cell.select", { row: r, col: 0 }, { silent: true }); return; }
+    if (e.key === "End") { e.preventDefault(); state.tabAnchorCol = null; optimisticActive(state.snap.activeRow, 15); runCmd("cell.select", { row: state.snap.activeRow, col: 15 }, { silent: true }); return; }
     if (e.shiftKey && e.key === "ArrowDown") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: Math.min(31, state.snap.selR1 + 1), colEnd: state.snap.selC1 }, { silent: true }); return; }
     if (e.shiftKey && e.key === "ArrowUp") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: Math.max(0, state.snap.selR1 - 1), colEnd: state.snap.selC1 }, { silent: true }); return; }
     if (e.shiftKey && e.key === "ArrowRight") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: Math.min(15, state.snap.selC1 + 1) }, { silent: true }); return; }
     if (e.shiftKey && e.key === "ArrowLeft") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: Math.max(0, state.snap.selC1 - 1) }, { silent: true }); return; }
-    if (e.key === "ArrowDown") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: state.snap.activeRow + 1, col: state.snap.activeCol }, { silent: true }); return; }
-    if (e.key === "ArrowUp") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: Math.max(0, state.snap.activeRow - 1), col: state.snap.activeCol }, { silent: true }); return; }
-    if (e.key === "ArrowRight") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol + 1 }, { silent: true }); return; }
-    if (e.key === "ArrowLeft") { e.preventDefault(); state.tabAnchorCol = null; runCmd("cell.select", { row: state.snap.activeRow, col: Math.max(0, state.snap.activeCol - 1) }, { silent: true }); return; }
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === "ArrowDown") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow + 1, c = state.snap.activeCol; optimisticActive(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); state.tabAnchorCol = null; const r = Math.max(0, state.snap.activeRow - 1), c = state.snap.activeCol; optimisticActive(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+    if (e.key === "ArrowRight") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow, c = state.snap.activeCol + 1; optimisticActive(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+    if (e.key === "ArrowLeft") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow, c = Math.max(0, state.snap.activeCol - 1); optimisticActive(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+    const altGraph = !!(e.getModifierState && e.getModifierState("AltGraph"));
+    if (e.key.length === 1 && ((!e.ctrlKey && !e.metaKey && !e.altKey) || altGraph) && !e.metaKey) {
       e.preventDefault();
+      if (state.editing) {
+        // Focus was lost while editing: append the character to the same edit.
+        state.editing.text = String(state.editing.text == null ? "" : state.editing.text) + e.key;
+        if (state.snap) {
+          state.snap.activeRow = state.editing.row;
+          state.snap.activeCol = state.editing.col;
+        }
+        render();
+        const ed = document.getElementById("inline-editor");
+        if (ed) {
+          ed.focus();
+          ed.setSelectionRange(ed.value.length, ed.value.length);
+          updateFnAutocomplete(ed, ed.value);
+          updateRefHighlightsOnGrid(ed.value);
+        }
+        return;
+      }
+      state.tabAnchorCol = null;
       state.editing = { row: state.snap.activeRow, col: state.snap.activeCol, text: e.key };
+      cancelFnAc();
       render();
       const ed = document.getElementById("inline-editor");
-      if (ed) { ed.focus(); ed.setSelectionRange(ed.value.length, ed.value.length); updateFnAutocomplete(ed, ed.value); }
+      if (ed) {
+        ed.focus();
+        ed.setSelectionRange(ed.value.length, ed.value.length);
+        updateFnAutocomplete(ed, ed.value);
+        updateRefHighlightsOnGrid(ed.value);
+      }
     }
   });
 
