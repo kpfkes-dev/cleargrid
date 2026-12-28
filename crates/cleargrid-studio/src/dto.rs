@@ -46,6 +46,30 @@ pub struct CellDto {
     pub has_risk: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spill_origin: Option<String>,
+    #[serde(default)]
+    pub underline_style: String,
+    #[serde(default)]
+    pub superscript: bool,
+    #[serde(default)]
+    pub subscript: bool,
+    #[serde(default)]
+    pub text_rotation: i16,
+    #[serde(default)]
+    pub shrink_to_fit: bool,
+    #[serde(default)]
+    pub reading_order: String,
+    #[serde(default)]
+    pub pattern_type: String,
+    #[serde(default)]
+    pub pattern_color: String,
+    #[serde(default = "default_true")]
+    pub locked: bool,
+    #[serde(default)]
+    pub hidden_formula: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,6 +105,15 @@ pub struct CondRuleDto {
     pub threshold: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FilterConditionDto {
+    pub op: String,
+    pub value: String,
+    #[serde(default)]
+    pub value2: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FilterColumnDto {
@@ -88,6 +121,33 @@ pub struct FilterColumnDto {
     pub label: String,
     pub unique_values: Vec<String>,
     pub hidden_values: Vec<String>,
+    #[serde(default)]
+    pub data_type: String,
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<FilterConditionDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DataValidationDto {
+    pub range: String,
+    pub kind: String,
+    #[serde(default)]
+    pub operator: String,
+    #[serde(default)]
+    pub formula1: String,
+    #[serde(default)]
+    pub formula2: String,
+    #[serde(default = "default_true")]
+    pub show_dropdown: bool,
+    #[serde(default)]
+    pub error_title: String,
+    #[serde(default)]
+    pub error_message: String,
+    #[serde(default)]
+    pub allow_blank: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -353,6 +413,8 @@ pub struct WorkbookSnapshotDto {
     pub freeze_cols: u32,
     pub filter_range: Option<String>,
     pub filter_columns: Vec<FilterColumnDto>,
+    #[serde(default)]
+    pub data_validations: Vec<DataValidationDto>,
     pub charts: Vec<ChartDto>,
     pub cond_rules: Vec<CondRuleDto>,
     pub comments: Vec<CommentDto>,

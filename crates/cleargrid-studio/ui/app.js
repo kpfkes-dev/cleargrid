@@ -66,15 +66,24 @@
   const SYMBOLS = ["±", "×", "÷", "≈", "≠", "≤", "≥", "∞", "√", "∑", "∏", "π", "Δ", "α", "β", "γ", "€", "£", "¥", "₴", "$", "¢", "©", "®", "™", "°", "→", "←", "↑", "↓", "✓", "★"];
   const FMT_PRESETS = {
     General: ["general"],
-    Number: ["0.00", "#,##0", "#,##0.00"],
-    Currency: ["$#,##0.00", "#,##0;[Red]-#,##0"],
-    Accounting: ["$#,##0.00", "$#,##0.00;($#,##0.00)"],
+    Number: ["0.00", "#,##0", "#,##0.00", "0", "#,##0;[Red]-#,##0"],
+    Currency: ["$#,##0.00", "$#,##0", "$#,##0.00;[Red]($#,##0.00)"],
+    Accounting: ["_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_);_(@_)", "$#,##0.00;($#,##0.00)"],
+    Date: ["d-mmm-yy", "m/d/yyyy", "dddd, mmmm d, yyyy"],
+    Time: ["hh:mm", "h:mm AM/PM", "hh:mm:ss"],
     Percentage: ["0%", "0.00%", "+0.0%;-0.0%;0.0%"],
-    Date: ["d-mmm-yy"],
-    Time: ["hh:mm"],
-    Scientific: ["0.00E+00"],
+    Fraction: ["# ?/?", "# ??/??"],
+    Scientific: ["0.00E+00", "0.0E+00"],
+    Text: ["@"],
+    Special: ["00000", "000-00-0000", "(###) ###-####"],
     Custom: ["#,##0;[Red]-#,##0", "0.00", "#,##0.00", "$#,##0.00;($#,##0.00)", "0.0%"],
   };
+  const PATTERN_STYLES = [
+    ["none", "pat_none"], ["solid", "pat_solid"], ["gray75", "pat_gray75"],
+    ["gray50", "pat_gray50"], ["gray25", "pat_gray25"], ["stripe_h", "pat_stripe_h"],
+    ["stripe_v", "pat_stripe_v"], ["stripe_dd", "pat_stripe_dd"], ["stripe_du", "pat_stripe_du"],
+    ["grid", "pat_grid"], ["trellis", "pat_trellis"],
+  ];
 
   const state = {
     snap: null,
@@ -103,8 +112,17 @@
     formulaFocused: false,
     fnAc: null, // { items, idx, sig, x, y }
     ctxMenu: null, // { x, y }
+    ctxPasteSub: false,
+    pastePop: null, // { x, y }
+    dvPop: null, // { row, col, x, y, items }
+    dvError: null, // { row, col, addr, attempted, previous, rule, message }
+    dvHelpOpen: false,
     colorPop: null, // { kind: "bg"|"fg"|"border", x, y }
     filterPop: null, // { col, x, y }
+    fltSearch: "",
+    fltDraftHidden: null, // Set of hidden values for open filter popover
+    fltSubmenu: false,
+    fltCondDraft: null, // { op, value, value2 }
     borderPop: null, // { x, y }
     borderSubmenu: null, // "color" | "style" | null
     borderLineStyle: "thin",
@@ -118,6 +136,8 @@
     numFmtPop: null, // { x, y }
     freezePop: null, // { x, y }
     mergePop: null, // { x, y }
+    psDraft: { mode: "all", operation: "none", skipBlanks: false, transpose: false },
+    fmtDraft: null,
     palHexOpen: false,
     palHexValue: "#0F7643",
     sheetListOpen: false,
@@ -447,7 +467,13 @@
 
   function closePopups() {
     state.filterPop = null;
+    state.fltSubmenu = false;
+    state.fltCondDraft = null;
+    state.fltDraftHidden = null;
     state.ctxMenu = null;
+    state.ctxPasteSub = false;
+    state.pastePop = null;
+    state.dvPop = null;
     state.colorPop = null;
     state.borderPop = null;
     state.borderSubmenu = null;
@@ -456,6 +482,195 @@
     state.mergePop = null;
     state.palHexOpen = false;
     state.sheetListOpen = false;
+  }
+
+  function parseRangeJs(rng) {
+    const clean = String(rng || "").trim();
+    if (!clean) return null;
+    const body = clean.includes("!") ? clean.slice(clean.lastIndexOf("!") + 1) : clean;
+    return parseRefToken(body);
+  }
+
+  function findDvRule(snap, r, c) {
+    if (!snap || !snap.dataValidations || !snap.dataValidations.length) return null;
+    for (const dv of snap.dataValidations) {
+      const b = parseRangeJs(dv.range);
+      if (b && r >= b.r0 && r <= b.r1 && c >= b.c0 && c <= b.c1) return dv;
+    }
+    return null;
+  }
+
+  function resolveDvItems(snap, dv) {
+    if (!dv || dv.kind !== "list") return [];
+    const raw = String(dv.formula1 || "").trim().replace(/^"|"$/g, "");
+    if (!raw) return [];
+    const b = parseRangeJs(raw);
+    if (b && snap && snap.cells) {
+      const out = [];
+      for (let r = b.r0; r <= b.r1; r++) {
+        for (let c = b.c0; c <= b.c1; c++) {
+          const cell = snap.cells.find((x) => x.row === r && x.col === c);
+          if (cell && cell.display) out.push(cell.display);
+        }
+      }
+      if (out.length) return out;
+    }
+    return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+
+  function initFmtDraft() {
+    const s = state.snap;
+    const ac = activeCell() || {};
+    const full = parseBorderFull(ac.border || "none");
+    const fontStyle = ac.bold && ac.italic ? "bold_italic" : ac.bold ? "bold" : ac.italic ? "italic" : "regular";
+    const numFmt = ac.numFmt || "general";
+    const numCatMap = {
+      general: "General", number0: "Number", number2: "Number", comma: "Number", integer: "Number",
+      currency: "Currency", accounting: "Accounting", date: "Date", short_date: "Date", long_date: "Date",
+      time: "Time", percent: "Percentage", percent1: "Percentage", percent2: "Percentage",
+      fraction: "Fraction", scientific: "Scientific", text: "Text", custom: "Custom",
+    };
+    const cat = numCatMap[numFmt] || "General";
+    state.fmtCat = cat;
+    state.fmtCustom = ac.customFmt || (FMT_PRESETS[cat] && FMT_PRESETS[cat][0]) || "general";
+    state.fmtDraft = {
+      numCat: cat,
+      numFmt: numFmt,
+      customFmt: state.fmtCustom,
+      hAlign: ac.hAlign || "auto",
+      vAlign: ac.vAlign || "middle",
+      indent: Number(ac.indent || 0),
+      wrap: !!ac.wrap,
+      shrinkToFit: !!ac.shrinkToFit,
+      mergeCells: isCellInMerge(s, s.activeRow, s.activeCol),
+      readingOrder: ac.readingOrder || "context",
+      textRotation: Number(ac.textRotation || 0),
+      fontFamily: ac.fontFamily || "Inter",
+      fontStyle,
+      fontSize: Number(ac.fontSize || 11),
+      underlineStyle: ac.underlineStyle || (ac.underline ? "single" : "none"),
+      fgColor: ac.fgColor || "",
+      strikethrough: !!ac.strikethrough,
+      superscript: !!ac.superscript,
+      subscript: !!ac.subscript,
+      bgColor: ac.bgColor || "",
+      patternType: ac.patternType || "none",
+      patternColor: ac.patternColor || "#94A3B8",
+      locked: ac.locked !== false,
+      hiddenFormula: !!ac.hiddenFormula,
+      borderDirty: false,
+      borderEdges: {
+        t: full.t ? { ...full.t } : null,
+        mh: null,
+        b: full.b ? { ...full.b } : null,
+        l: full.l ? { ...full.l } : null,
+        mv: null,
+        r: full.r ? { ...full.r } : null,
+        dd: full.dd ? { ...full.dd } : null,
+        du: full.du ? { ...full.du } : null,
+      },
+    };
+  }
+
+  function openFormatCellsModal(tabName) {
+    state.ctxMenu = null;
+    state.borderPop = null;
+    state.borderSubmenu = null;
+    state.numFmtPop = null;
+    state.pastePop = null;
+    initFmtDraft();
+    state.fmtTab = tabName || "Number";
+    state.modal = "format";
+    render();
+  }
+
+  function buildPatternDefSvg(id, type, fg, bg) {
+    const c = safeCssColor(fg) || "#64748B";
+    const b = safeCssColor(bg) || "transparent";
+    if (!type || type === "none") return "";
+    if (type === "solid") return `<rect width="100%" height="100%" fill="${esc(c)}"/>`;
+    let patBody = "";
+    if (type === "gray75") patBody = `<rect width="4" height="4" fill="${esc(c)}"/><rect x="0" y="0" width="1.5" height="1.5" fill="${esc(b === "transparent" ? "#fff" : b)}"/>`;
+    else if (type === "gray50") patBody = `<rect width="2" height="2" fill="${esc(c)}"/><rect x="2" y="2" width="2" height="2" fill="${esc(c)}"/>`;
+    else if (type === "gray25") patBody = `<rect width="1.5" height="1.5" fill="${esc(c)}"/>`;
+    else if (type === "stripe_h") patBody = `<line x1="0" y1="2" x2="6" y2="2" stroke="${esc(c)}" stroke-width="1.5"/>`;
+    else if (type === "stripe_v") patBody = `<line x1="2" y1="0" x2="2" y2="6" stroke="${esc(c)}" stroke-width="1.5"/>`;
+    else if (type === "stripe_dd") patBody = `<path d="M0 0L6 6M-3 3L3 9M3 -3L9 3" stroke="${esc(c)}" stroke-width="1.3"/>`;
+    else if (type === "stripe_du") patBody = `<path d="M0 6L6 0M-3 3L3 -3M3 9L9 3" stroke="${esc(c)}" stroke-width="1.3"/>`;
+    else if (type === "grid") patBody = `<path d="M0 0H6M0 0V6" stroke="${esc(c)}" stroke-width="1"/>`;
+    else if (type === "trellis") patBody = `<path d="M0 0L6 6M0 6L6 0" stroke="${esc(c)}" stroke-width="1"/>`;
+    const sz = type.startsWith("gray") ? 4 : 6;
+    return `<defs><pattern id="${id}" width="${sz}" height="${sz}" patternUnits="userSpaceOnUse">${patBody}</pattern></defs><rect width="100%" height="100%" fill="url(#${id})"/>`;
+  }
+
+  function buildOrientationDialSvg(deg) {
+    const rad = (-deg * Math.PI) / 180;
+    const cx = 30, cy = 78, r = 44;
+    const tx = cx + r * Math.cos(rad);
+    const ty = cy + r * Math.sin(rad);
+    let ticks = "";
+    for (let a = -90; a <= 90; a += 15) {
+      const ar = (-a * Math.PI) / 180;
+      const isMajor = a % 45 === 0;
+      const rIn = isMajor ? r - 7 : r - 4;
+      const rOut = r + 2;
+      const x1 = cx + rIn * Math.cos(ar), y1 = cy + rIn * Math.sin(ar);
+      const x2 = cx + rOut * Math.cos(ar), y2 = cy + rOut * Math.sin(ar);
+      const active = Math.abs(a - deg) < 3;
+      if (isMajor) {
+        const dx = cx + (r + 10) * Math.cos(ar), dy = cy + (r + 10) * Math.sin(ar);
+        ticks += `<rect x="${(dx - 3).toFixed(1)}" y="${(dy - 3).toFixed(1)}" width="6" height="6" transform="rotate(45 ${dx.toFixed(1)} ${dy.toFixed(1)})" fill="${active ? "var(--coral)" : "var(--text-muted)"}" data-dial-deg="${a}"/>`;
+      } else {
+        ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${active ? "var(--accent)" : "var(--text-muted)"}" stroke-width="${active ? 2 : 1.2}"/>`;
+      }
+    }
+    return `<svg class="fmt-dial-svg" id="fmt-dial-svg" viewBox="0 0 124 156">
+      <path d="M ${cx} ${cy - r} A ${r} ${r} 0 0 1 ${cx} ${cy + r}" fill="none" stroke="var(--ribbon-border)" stroke-width="1.5"/>
+      <line x1="${cx}" y1="${cy - r}" x2="${cx}" y2="${cy + r}" stroke="var(--grid-line)" stroke-width="1"/>
+      ${ticks}
+      <line x1="${cx}" y1="${cy}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--accent)"/>
+      <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="4.5" fill="var(--accent)" stroke="#fff" stroke-width="1.2"/>
+      <text x="${cx + 10}" y="${cy + 3}" font-size="9.5" font-weight="700" fill="var(--text)" transform="rotate(${-deg} ${cx} ${cy})">Text</text>
+      <text x="${cx}" y="${cy - r - 19}" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">90°</text>
+      <text x="${cx + r + 24}" y="${cy + 3}" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">0°</text>
+      <text x="${cx}" y="${cy + r + 26}" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">-90°</text>
+    </svg>`;
+  }
+
+  function buildBorderPreviewSvg(edges) {
+    const draw = (edge, x1, y1, x2, y2, isDiag) => {
+      if (!edge || !edge.style || edge.style === "none") {
+        return isDiag ? "" : `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--grid-line)" stroke-width="1" stroke-dasharray="2,2"/>`;
+      }
+      const col = safeCssColor(edge.color) || "var(--text)";
+      const ls = LINE_STYLES.find((x) => x.id === edge.style);
+      if (ls && ls.dbl) {
+        const horiz = Math.abs(y1 - y2) < 1;
+        if (horiz) {
+          return `<line x1="${x1}" y1="${y1 - 2}" x2="${x2}" y2="${y2 - 2}" stroke="${esc(col)}" stroke-width="1.1"/><line x1="${x1}" y1="${y1 + 2}" x2="${x2}" y2="${y2 + 2}" stroke="${esc(col)}" stroke-width="1.1"/>`;
+        }
+        return `<line x1="${x1 - 2}" y1="${y1}" x2="${x2 - 2}" y2="${y2}" stroke="${esc(col)}" stroke-width="1.1"/><line x1="${x1 + 2}" y1="${y1}" x2="${x2 + 2}" y2="${y2}" stroke="${esc(col)}" stroke-width="1.1"/>`;
+      }
+      const sw = ls ? ls.width : 1.5;
+      const dash = ls && ls.dash ? ` stroke-dasharray="${ls.dash}"` : "";
+      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${esc(col)}" stroke-width="${sw}"${dash}/>`;
+    };
+    return `<svg class="fmt-border-svg" viewBox="0 0 136 112">
+      <rect x="6" y="6" width="124" height="100" fill="var(--grid-bg)" rx="1"/>
+      <text x="37" y="34" text-anchor="middle" font-size="10" fill="var(--text-muted)">Text</text>
+      <text x="99" y="34" text-anchor="middle" font-size="10" fill="var(--text-muted)">Text</text>
+      <text x="37" y="84" text-anchor="middle" font-size="10" fill="var(--text-muted)">Text</text>
+      <text x="99" y="84" text-anchor="middle" font-size="10" fill="var(--text-muted)">Text</text>
+      ${draw(edges.t, 6, 6, 130, 6, false)}
+      ${draw(edges.mh, 6, 56, 130, 56, false)}
+      ${draw(edges.b, 6, 106, 130, 106, false)}
+      ${draw(edges.l, 6, 6, 6, 106, false)}
+      ${draw(edges.mv, 68, 6, 68, 106, false)}
+      ${draw(edges.r, 130, 6, 130, 106, false)}
+      ${draw(edges.dd, 6, 6, 130, 106, true)}
+      ${draw(edges.du, 6, 106, 130, 6, true)}
+    </svg>`;
   }
 
   function isCellInMerge(snap, r, c) {
@@ -800,8 +1015,23 @@
         closePopups();
       }
       applyThemeAndLocale();
+      if (res.data && res.data.validationError) {
+        state.dvError = res.data.validationError;
+        state.dvHelpOpen = false;
+        state.modal = "dv_error";
+        state.editing = null;
+        render();
+        return res;
+      }
       if (opts && opts.silent !== true && res.message) showToast(localizedStatus(res.message));
       if (cmd === "home.copy" || cmd === "home.cut") {
+        state.copyRange = {
+          sheet: state.snap.activeSheet,
+          r0: state.snap.selR0,
+          c0: state.snap.selC0,
+          r1: state.snap.selR1,
+          c1: state.snap.selC1,
+        };
         const tsv = res.data && typeof res.data.tsv === "string" ? res.data.tsv : "";
         if (tsv) {
           state.lastCopyTsv = normalizeTsv(tsv);
@@ -970,6 +1200,7 @@
         <div class="rib-group"><div class="rib-group-body">
           <button class="rib-big" data-cmd="data.text_to_columns" data-open-modal="textcols">${ic("table")}<span>${brText(t("text_to_cols"))}</span></button>
           <button class="rib-big" data-cmd="data.dedupe">${ic("deleteRow")}<span>${brText(t("remove_dups"))}</span></button>
+          <button class="rib-big" data-open-modal="dv_config">${ic("validation")}<span>${brText(t("dv_btn"))}</span></button>
           <button class="rib-big" data-open-modal="goalseek">${ic("goalSeek")}<span>${brText(t("goal_seek"))}</span></button>
           <button class="rib-big" data-cmd="data.subtotal">${ic("sum")}<span>${brText(t("subtotal"))}</span></button>
         </div><div class="rib-group-foot">${esc(t("grp_data_tools"))}</div></div>
@@ -1051,7 +1282,10 @@
     // Default: Home (classic 7-group order matching Stitch screen)
     return `
       <div class="rib-group"><div class="rib-group-body">
-        <button class="rib-big" data-cmd="home.paste">${ic("paste")}<span>${esc(t("paste"))}</span></button>
+        <div class="paste-split-big">
+          <button class="ps-main" data-cmd="home.paste">${ic("paste")}<span>${esc(t("paste"))}</span></button>
+          <button class="ps-caret" data-open-paste="1" aria-label="${esc(t("paste_special"))}">▾</button>
+        </div>
         <div class="rib-col">
           <button class="rib-sm" data-cmd="home.cut">${ic("cut")} ${esc(t("cut"))}</button>
           <button class="rib-sm" data-cmd="home.copy">${ic("copy")} ${esc(t("copy"))}</button>
@@ -1662,21 +1896,34 @@
       if (cell && cell.comment) inner += `<span class="comment-tri" title="${esc(cell.comment)}"></span>`;
       if (borderEdgesHtml) inner += borderEdgesHtml;
       if (ownSpec && (ownSpec.dd || ownSpec.du)) inner += diagBorderSvgHtml(ownSpec);
-      if (cell && cell.inFilterRow) inner += `<button class="filter-arrow" data-filter-col="${c}" title="${esc(t("filter_col_tip"))}">▾</button>`;
+      if (cell && cell.inFilterRow) {
+        const fcDef = (s.filterColumns || []).find((f) => f.col === c);
+        const fAct = !!(fcDef && fcDef.active);
+        inner += `<button class="filter-arrow ${fAct ? "active" : ""}" data-filter-col="${c}" title="${esc(t("filter_col_tip"))}">${fAct ? ic("filterFunnel") : "▾"}</button>`;
+      }
+      if (isAct && !state.editing) {
+        const dvRule = findDvRule(s, r, c);
+        if (dvRule && dvRule.kind === "list" && dvRule.showDropdown !== false) {
+          inner += `<button class="dv-arrow" data-dv-open="${r}:${c}" title="${esc(t("dv_btn"))}">▾</button>`;
+        }
+      }
       if (isAct && state.editing && state.editing.row === r && state.editing.col === c) {
         inner += `<input id="inline-editor" class="inline-editor" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(state.editing.text)}">`;
       }
       if (isAct && !state.editing) inner += `<span class="fill-handle" data-fill-handle="1" title="${esc(t("fill_handle_tip"))}"></span>`;
       return `<td class="${classes.join(" ")}" data-r="${r}" data-c="${c}"${extraAttrs} style="${style}">${inner}</td>`;
     };
+    const anyFilterActive = (s.filterColumns || []).some((fc) => fc.active);
+    const fltRangeB = anyFilterActive && s.filterRange ? parseRangeJs(s.filterRange) : null;
     for (let r = rStart; r <= rEnd; r++) {
       if (hiddenRows.has(r)) continue;
       const rh = rowMetrics ? rowMetrics.heightOf(r) : Math.round((s.rowHeights[r] || 20) * scale);
       const isRowAct = r >= s.selR0 && r <= s.selR1;
+      const isRowFiltered = fltRangeB && r > fltRangeB.r0 && r <= fltRangeB.r1;
       tbody += `<tr style="height:${rh}px">`;
       if (s.settings.showHeadings) {
         const freezeRowStyle = s.freezeRows > 0 && r === s.freezeRows - 1 ? ` style="border-bottom:2px solid var(--freeze-line,#666666) !important"` : "";
-        tbody += `<th class="row-hdr ${isRowAct ? "active" : ""}" data-row-hdr="${r}"${freezeRowStyle}>${r + 1}</th>`;
+        tbody += `<th class="row-hdr ${isRowAct ? "active" : ""} ${isRowFiltered ? "filter-row-active" : ""}" data-row-hdr="${r}"${freezeRowStyle}>${r + 1}</th>`;
       }
       let fLeft = s.settings.showHeadings ? 38 : 0;
       for (let c = 0; c < freezeCols; c++) {
@@ -1804,57 +2051,135 @@
     const s = state.snap;
     const ac = activeCell() || {};
     if (state.modal === "format") {
+      if (!state.fmtDraft) initFmtDraft();
+      const d = state.fmtDraft;
       const tabs = [["Number", t("mod_fmt_number")], ["Alignment", t("mod_fmt_align")], ["Font", t("mod_fmt_font")], ["Border", t("mod_fmt_border")], ["Fill", t("mod_fmt_fill")], ["Protection", t("mod_fmt_prot")]];
       const cats = Object.keys(FMT_PRESETS);
-      const presets = FMT_PRESETS[state.fmtCat] || ["general"];
-      return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card">
-        <div class="modal-head"><span>${ic("format")} ${esc(t("mod_fmt_title"))} <span class="badge-pill gray" style="margin-left:6px">${esc(s.activeAddr)}</span></span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+      const presets = FMT_PRESETS[d.numCat] || ["general"];
+      const { hasNum, num, raw } = activeNumericValue();
+      const liveSample = formatLiveSample(hasNum ? num : NaN, raw, d.customFmt || d.numFmt || "general");
+      const fontSampleDeco = [d.underlineStyle && d.underlineStyle !== "none" ? "underline" : "", d.strikethrough ? "line-through" : ""].filter(Boolean).join(" ") || "none";
+      const fontSampleStyle = `font-family:'${esc(safeCssFontFamily(d.fontFamily) || "Inter")}',var(--font-ui);font-size:${Math.min(28, d.fontSize || 11)}px;font-weight:${d.fontStyle === "bold" || d.fontStyle === "bold_italic" ? 700 : 400};font-style:${d.fontStyle === "italic" || d.fontStyle === "bold_italic" ? "italic" : "normal"};text-decoration:${fontSampleDeco};color:${esc(safeCssColor(d.fgColor) || "var(--text)")};${d.superscript ? "vertical-align:super;font-size:0.75em;" : ""}${d.subscript ? "vertical-align:sub;font-size:0.75em;" : ""}`;
+      const fillPreviewBg = safeCssColor(d.bgColor) || "var(--grid-bg)";
+      const fmtCatLabel = (c) => {
+        const keyMap = { General: "fmt_general", Number: "fmt_number", Currency: "fmt_currency", Accounting: "fmt_accounting", Date: "fmt_date", Time: "fmt_time", Percentage: "fmt_percent", Fraction: "fmt_fraction", Scientific: "fmt_scientific", Text: "fmt_text", Special: "fmt_special", Custom: "fmt_custom" };
+        return t(keyMap[c] || "fmt_general");
+      };
+      const edgeActive = (k) => !!(d.borderEdges && d.borderEdges[k]);
+      return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card fmt-modal-card">
+        <div class="modal-head"><span>${ic("format")} ${esc(t("mod_fmt_title"))} <span class="badge-pill gray" style="margin-left:6px">${esc(s.selRange || s.activeAddr)}</span></span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
         <div class="modal-body">
           <div class="modal-tabs">${tabs.map(([id, lbl]) => `<button class="modal-tab ${state.fmtTab === id ? "active" : ""}" data-fmt-tab="${id}">${esc(lbl)}</button>`).join("")}</div>
           ${state.fmtTab === "Number" ? `
             <div style="display:grid;grid-template-columns:150px 1fr;gap:14px">
-              <div style="border:1px solid var(--ribbon-border);border-radius:6px;padding:4px">${cats.map((c) => {
-                const fmtKey = c === "Percentage" ? "fmt_percent" : `fmt_${c.toLowerCase()}`;
-                return `<button class="list-row-btn ${state.fmtCat === c ? "active" : ""}" data-fmt-cat="${c}">${esc(t(fmtKey))}</button>`;
-              }).join("")}</div>
+              <div style="border:1px solid var(--ribbon-border);border-radius:6px;padding:4px;max-height:260px;overflow:auto">${cats.map((c) => `<button class="list-row-btn ${d.numCat === c ? "active" : ""}" data-fmt-cat="${c}">${esc(fmtCatLabel(c))}</button>`).join("")}</div>
               <div>
-                <div class="sample-box"><div><div style="font-size:10px;color:var(--text-muted)">${esc(t("mod_sample_prev"))}</div><div class="sample-pos">${esc(s.activeDisplay || "$230.00")}</div></div><div style="text-align:right"><div style="font-size:10px;color:var(--text-muted)">${esc(t("mod_neg_val"))}</div><div class="sample-neg">-230</div></div></div>
-                <label style="font-size:11px;font-weight:600">${esc(t("mod_type"))}<input class="field-input" id="fmt-custom" value="${esc(state.fmtCustom)}" style="margin-top:4px;font-family:var(--font-mono)"></label>
+                <div class="sample-box"><div><div style="font-size:10px;color:var(--text-muted)">${esc(t("mod_sample_prev"))}</div><div class="sample-pos">${esc(liveSample)}</div></div><div style="text-align:right"><div style="font-size:10px;color:var(--text-muted)">${esc(t("mod_neg_val"))}</div><div class="sample-neg">-230</div></div></div>
+                <label style="font-size:11px;font-weight:600">${esc(t("mod_type"))}<input class="field-input" id="fmt-custom" value="${esc(d.customFmt)}" style="margin-top:4px;font-family:var(--font-mono)"></label>
                 <div style="border:1px solid var(--ribbon-border);border-radius:6px;margin-top:8px;padding:4px;max-height:130px;overflow:auto">
-                  ${presets.map((p) => `<button class="list-row-btn ${state.fmtCustom === p ? "active" : ""}" data-fmt-preset="${esc(p)}" style="font-family:var(--font-mono)">${esc(p)}</button>`).join("")}
+                  ${presets.map((p) => `<button class="list-row-btn ${d.customFmt === p ? "active" : ""}" data-fmt-preset="${esc(p)}" style="font-family:var(--font-mono)">${esc(p)}</button>`).join("")}
+                </div>
+              </div>
+            </div>` : state.fmtTab === "Alignment" ? `
+            <div style="display:grid;grid-template-columns:1fr 176px;gap:14px;align-items:start">
+              <div style="display:flex;flex-direction:column;gap:10px">
+                <div style="display:grid;grid-template-columns:1fr 82px;gap:8px">
+                  <label style="font-size:11px;font-weight:600">${esc(t("mod_halign"))}<select class="field-input" id="fmt-halign" style="margin-top:3px">${[["auto", "al_general"], ["left", "al_left"], ["center", "al_center"], ["right", "al_right"], ["fill", "al_fill"], ["justify", "al_justify"], ["distributed", "al_distributed"]].map(([v, lk]) => `<option value="${v}" ${d.hAlign === v ? "selected" : ""}>${esc(t(lk))}</option>`).join("")}</select></label>
+                  <label style="font-size:11px;font-weight:600">${esc(t("fmt_indent"))}<input class="field-input" type="number" min="0" max="15" id="fmt-indent" value="${d.indent}" style="margin-top:3px"></label>
+                </div>
+                <label style="font-size:11px;font-weight:600">${esc(t("mod_valign"))}<select class="field-input" id="fmt-valign" style="margin-top:3px">${[["top", "al_top"], ["middle", "al_center"], ["bottom", "al_bottom"], ["justify", "al_justify"], ["distributed", "al_distributed"]].map(([v, lk]) => `<option value="${v}" ${d.vAlign === v ? "selected" : ""}>${esc(t(lk))}</option>`).join("")}</select></label>
+                <div style="display:flex;flex-direction:column;gap:5px;padding-top:2px">
+                  <label class="ps-radio-lbl"><input type="checkbox" id="fmt-wrap" ${d.wrap ? "checked" : ""}> ${esc(t("wrap_text"))}</label>
+                  <label class="ps-radio-lbl"><input type="checkbox" id="fmt-shrink" ${d.shrinkToFit ? "checked" : ""}> ${esc(t("fmt_shrink"))}</label>
+                  <label class="ps-radio-lbl"><input type="checkbox" id="fmt-merge" ${d.mergeCells ? "checked" : ""}> ${esc(t("fmt_merge_cells"))}</label>
+                </div>
+                <label style="font-size:11px;font-weight:600">${esc(t("fmt_text_dir"))}<select class="field-input" id="fmt-dir" style="margin-top:3px">${[["context", "dir_context"], ["ltr", "dir_ltr"], ["rtl", "dir_rtl"]].map(([v, lk]) => `<option value="${v}" ${d.readingOrder === v ? "selected" : ""}>${esc(t(lk))}</option>`).join("")}</select></label>
+              </div>
+              <div class="fmt-dial-wrap">
+                <div style="font-size:11px;font-weight:700">${esc(t("fmt_orientation"))}</div>
+                ${buildOrientationDialSvg(d.textRotation)}
+                <div style="display:flex;align-items:center;gap:6px">
+                  <input class="field-input" type="number" min="-90" max="90" id="fmt-rot-deg" value="${d.textRotation}" style="width:64px;text-align:center">
+                  <span style="font-size:11px;color:var(--text-muted)">${esc(t("fmt_degrees"))}</span>
                 </div>
               </div>
             </div>` : state.fmtTab === "Font" ? `
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-              <label>${esc(t("mod_font_fam"))}<select class="field-input" id="fmt-font-fam">${["Inter", "Segoe UI", "Calibri", "Arial", "Consolas"].map((f) => `<option ${ac.fontFamily === f ? "selected" : ""}>${f}</option>`).join("")}</select></label>
-              <label>${esc(t("opt_font_size"))}<input class="field-input" type="number" id="fmt-font-sz" value="${ac.fontSize || 11}"></label>
-              <label><input type="checkbox" id="fmt-bold" ${ac.bold ? "checked" : ""}> ${esc(t("mod_bold"))}</label>
-              <label><input type="checkbox" id="fmt-italic" ${ac.italic ? "checked" : ""}> ${esc(t("mod_italic"))}</label>
-              <label><input type="checkbox" id="fmt-under" ${ac.underline ? "checked" : ""}> ${esc(t("mod_under"))}</label>
-              <label><input type="checkbox" id="fmt-strike" ${ac.strikethrough ? "checked" : ""}> ${esc(t("mod_strike"))}</label>
-            </div>
-            <div style="margin-top:10px">
-              <div style="font-size:11px;font-weight:600;margin-bottom:4px">${esc(t("fg_tip"))}</div>
-              ${renderColorPaletteHtml({ kind: "fg", inline: true, selectedColor: ac.fgColor || "" })}
-            </div>` : state.fmtTab === "Alignment" ? `
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-              <label>${esc(t("mod_halign"))}<select class="field-input" id="fmt-halign">${["auto", "left", "center", "right"].map((a) => `<option ${ac.hAlign === a ? "selected" : ""}>${a}</option>`).join("")}</select></label>
-              <label>${esc(t("mod_valign"))}<select class="field-input" id="fmt-valign">${["top", "middle", "bottom"].map((a) => `<option ${ac.vAlign === a ? "selected" : ""}>${a}</option>`).join("")}</select></label>
-              <label><input type="checkbox" id="fmt-wrap" ${ac.wrap ? "checked" : ""}> ${esc(t("wrap_text"))}</label>
-            </div>` : state.fmtTab === "Border" ? `
-            <div style="display:grid;grid-template-columns:1fr 220px;gap:14px">
+            <div style="display:grid;grid-template-columns:1.2fr 1fr 78px;gap:10px">
               <div>
-                <div class="chip-row">${[["all", t("border_all")], ["outside", t("border_outside")], ["thick_box", t("border_thick_box")], ["inside", t("border_inside")], ["inside_h", t("border_inside_h")], ["inside_v", t("border_inside_v")], ["top", t("border_top")], ["bottom", t("border_bottom")], ["double_bottom", t("border_double_bottom")], ["thick_bottom", t("border_thick_bottom")], ["left", t("border_left")], ["right", t("border_right")], ["top_thin_bottom_thin", t("border_top_thin_bottom")], ["top_thick_bottom", t("border_top_thick_bottom")], ["top_bottom", t("border_top_double_bottom")], ["diag_down", t("border_diag_down")], ["diag_up", t("border_diag_up")], ["none", t("border_none")]].map(([b, lbl]) => `<button class="chip ${(ac.border || "none") === b ? "active" : ""}" data-border-preset="${b}" data-border-no-close="1">${esc(lbl)}</button>`).join("")}</div>
-                <div style="margin-top:8px;font-size:11px;font-weight:600">${esc(t("border_line_style"))}</div>
-                <div style="max-height:150px;overflow:auto;border:1px solid var(--ribbon-border);border-radius:6px;padding:3px;margin-top:4px">${renderLineStyleListHtml(false)}</div>
+                <div style="font-size:11px;font-weight:600;margin-bottom:3px">${esc(t("mod_font_fam"))}</div>
+                <div class="fmt-font-list">${["Inter", "Segoe UI", "Calibri", "Arial", "Consolas", "Georgia", "Times New Roman", "Verdana"].map((f) => `<button class="fmt-opt-row ${d.fontFamily === f ? "active" : ""}" data-fmt-font="${f}" style="font-family:'${f}'">${f}</button>`).join("")}</div>
               </div>
               <div>
-                <div style="font-size:11px;font-weight:600;margin-bottom:4px">${esc(t("border_line_color"))}</div>
+                <div style="font-size:11px;font-weight:600;margin-bottom:3px">${esc(t("fmt_font_style"))}</div>
+                <div class="fmt-font-list">${[["regular", "fstyle_regular"], ["italic", "fstyle_italic"], ["bold", "fstyle_bold"], ["bold_italic", "fstyle_bold_italic"]].map(([v, lk]) => `<button class="fmt-opt-row ${d.fontStyle === v ? "active" : ""}" data-fmt-fstyle="${v}">${esc(t(lk))}</button>`).join("")}</div>
+              </div>
+              <div>
+                <div style="font-size:11px;font-weight:600;margin-bottom:3px">${esc(t("opt_font_size"))}</div>
+                <div class="fmt-font-list">${[8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 36].map((z) => `<button class="fmt-opt-row ${d.fontSize === z ? "active" : ""}" data-fmt-fsize="${z}">${z}</button>`).join("")}</div>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:10px">
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <label style="font-size:11px;font-weight:600">${esc(t("mod_under"))}<select class="field-input" id="fmt-under-style" style="margin-top:3px">${[["none", "ul_none"], ["single", "ul_single"], ["double", "ul_double"], ["single_accounting", "ul_single_acc"], ["double_accounting", "ul_double_acc"]].map(([v, lk]) => `<option value="${v}" ${d.underlineStyle === v ? "selected" : ""}>${esc(t(lk))}</option>`).join("")}</select></label>
+                <div style="font-size:11px;font-weight:600">${esc(t("fmt_effects"))}</div>
+                <label class="ps-radio-lbl"><input type="checkbox" id="fmt-strike" ${d.strikethrough ? "checked" : ""}> ${esc(t("mod_strike"))}</label>
+                <label class="ps-radio-lbl"><input type="checkbox" id="fmt-super" ${d.superscript ? "checked" : ""}> ${esc(t("fmt_superscript"))}</label>
+                <label class="ps-radio-lbl"><input type="checkbox" id="fmt-sub" ${d.subscript ? "checked" : ""}> ${esc(t("fmt_subscript"))}</label>
+                <div class="fmt-sample-box" style="margin-top:4px;margin-bottom:0"><span style="${fontSampleStyle}">${esc(s.activeDisplay || "AaBbCcYyZz")}</span></div>
+              </div>
+              <div>
+                <div style="font-size:11px;font-weight:600;margin-bottom:4px">${esc(t("fg_tip"))}</div>
+                ${renderColorPaletteHtml({ kind: "fg", inline: true, selectedColor: d.fgColor })}
+              </div>
+            </div>` : state.fmtTab === "Border" ? `
+            <div class="fmt-border-layout">
+              <div>
+                <div style="font-size:11px;font-weight:600;margin-bottom:4px">${esc(t("border_line_style"))}</div>
+                <div style="max-height:175px;overflow:auto;border:1px solid var(--ribbon-border);border-radius:6px;padding:3px;background:var(--grid-bg)">${renderLineStyleListHtml(false)}</div>
+                <div style="font-size:11px;font-weight:600;margin:8px 0 4px 0">${esc(t("border_line_color"))}</div>
                 ${renderColorPaletteHtml({ kind: "border", inline: true, selectedColor: state.borderLineColor })}
               </div>
+              <div>
+                <div style="font-size:11px;font-weight:600;margin-bottom:4px">${esc(t("fmt_presets"))}</div>
+                <div class="fmt-border-presets">
+                  <button class="fmt-border-preset-btn" data-fmt-bpreset="none">${esc(t("border_none"))}</button>
+                  <button class="fmt-border-preset-btn" data-fmt-bpreset="outline">${esc(t("fmt_outline"))}</button>
+                  <button class="fmt-border-preset-btn" data-fmt-bpreset="inside">${esc(t("fmt_inside"))}</button>
+                </div>
+                <div style="font-size:11px;font-weight:600;margin-bottom:4px">${esc(t("fmt_border_preview"))}</div>
+                <div class="fmt-border-stage">
+                  ${buildBorderPreviewSvg(d.borderEdges)}
+                  <button class="fmt-edge-btn ${edgeActive("t") ? "active" : ""}" style="left:6px;top:24px" data-fmt-edge="t" title="${esc(t("border_top"))}">▔</button>
+                  <button class="fmt-edge-btn ${edgeActive("mh") ? "active" : ""}" style="left:6px;top:76px" data-fmt-edge="mh" title="${esc(t("border_inside_h"))}">―</button>
+                  <button class="fmt-edge-btn ${edgeActive("b") ? "active" : ""}" style="left:6px;top:128px" data-fmt-edge="b" title="${esc(t("border_bottom"))}">▁</button>
+                  <button class="fmt-edge-btn ${edgeActive("l") ? "active" : ""}" style="left:36px;top:148px" data-fmt-edge="l" title="${esc(t("border_left"))}">▏</button>
+                  <button class="fmt-edge-btn ${edgeActive("mv") ? "active" : ""}" style="left:92px;top:148px" data-fmt-edge="mv" title="${esc(t("border_inside_v"))}">│</button>
+                  <button class="fmt-edge-btn ${edgeActive("r") ? "active" : ""}" style="left:148px;top:148px" data-fmt-edge="r" title="${esc(t("border_right"))}">▕</button>
+                  <button class="fmt-edge-btn ${edgeActive("dd") ? "active" : ""}" style="right:6px;top:128px" data-fmt-edge="dd" title="${esc(t("border_diag_down"))}">╲</button>
+                  <button class="fmt-edge-btn ${edgeActive("du") ? "active" : ""}" style="right:6px;top:24px" data-fmt-edge="du" title="${esc(t("border_diag_up"))}">╱</button>
+                </div>
+                <div style="font-size:10px;color:var(--text-muted);text-align:center;margin-top:6px">${esc(t("fmt_border_hint"))}</div>
+              </div>
             </div>` : state.fmtTab === "Fill" ? `
-            ${renderColorPaletteHtml({ kind: "bg", inline: true, selectedColor: ac.bgColor || "" })}` : `
-            <div><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" ${s.protected ? "checked" : ""} data-toggle-cmd="review.protect_toggle"> ${esc(t("mod_protect_lbl", { s: s.activeSheet }))}</label></div>`}
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+              <div>
+                <div style="font-size:11px;font-weight:600;margin-bottom:4px">${esc(t("fmt_bg_color"))}</div>
+                ${renderColorPaletteHtml({ kind: "bg", inline: true, selectedColor: d.bgColor })}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <label style="font-size:11px;font-weight:600">${esc(t("fmt_pattern_style"))}<select class="field-input" id="fmt-pattern-type" style="margin-top:3px">${PATTERN_STYLES.map(([v, lk]) => `<option value="${v}" ${d.patternType === v ? "selected" : ""}>${esc(t(lk))}</option>`).join("")}</select></label>
+                <label style="font-size:11px;font-weight:600">${esc(t("fmt_pattern_color"))}<div style="display:flex;align-items:center;gap:8px;margin-top:3px"><input type="color" id="fmt-pattern-color" value="${esc(/^#[0-9a-fA-F]{6}$/.test(d.patternColor) ? d.patternColor : "#94A3B8")}" style="width:42px;height:26px;border:1px solid var(--input-border);border-radius:4px;padding:1px;background:var(--grid-bg)"><span style="font-family:var(--font-mono);font-size:11px">${esc(d.patternColor || "#94A3B8")}</span></div></label>
+                <div style="font-size:11px;font-weight:600">${esc(t("mod_sample_prev"))}</div>
+                <div class="fmt-fill-preview" style="background:${esc(fillPreviewBg)}"><svg class="fmt-pattern-swatch" id="fmt-pattern-svg">${buildPatternDefSvg("fmtPatPreview", d.patternType, d.patternColor, d.bgColor)}</svg></div>
+              </div>
+            </div>` : `
+            <div style="display:flex;flex-direction:column;gap:10px;padding:6px 0">
+              <label class="ps-radio-lbl"><input type="checkbox" id="fmt-locked" ${d.locked ? "checked" : ""}> <span><b>${esc(t("fmt_locked"))}</b></span></label>
+              <label class="ps-radio-lbl"><input type="checkbox" id="fmt-hidden-fn" ${d.hiddenFormula ? "checked" : ""}> <span><b>${esc(t("fmt_hidden_fn"))}</b></span></label>
+              <div style="font-size:11px;color:var(--text-muted);background:var(--header-bg);padding:8px 10px;border-radius:6px;border:1px solid var(--ribbon-border)">${esc(t("fmt_prot_note"))}</div>
+              <div class="ctx-sep"></div>
+              <label class="ps-radio-lbl"><input type="checkbox" ${s.protected ? "checked" : ""} data-toggle-cmd="review.protect_toggle"> ${esc(t("mod_protect_lbl", { s: s.activeSheet }))}</label>
+            </div>`}
         </div>
         <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button><button class="btn-primary" id="btn-apply-fmt">${esc(t("opt_ok"))}</button></div>
       </div></div>`;
@@ -1981,14 +2306,73 @@
     }
 
     if (state.modal === "paste_special") {
-      return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:360px">
-        <div class="modal-head"><span>${esc(t("mod_ps_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
-        <div class="modal-body" style="display:flex;flex-direction:column;gap:6px">
-          <button class="list-row-btn" data-cmd="home.paste" data-close-modal="1">${esc(t("ps_all"))}</button>
-          <button class="list-row-btn" data-cmd="home.paste_values" data-close-modal="1">${esc(t("ps_val"))}</button>
-          <button class="list-row-btn" data-cmd="home.paste_formulas" data-close-modal="1">${esc(t("ps_form"))}</button>
-          <button class="list-row-btn" data-cmd="home.paste_format" data-close-modal="1">${esc(t("ps_fmt"))}</button>
-          <button class="list-row-btn" data-cmd="home.paste_transpose" data-close-modal="1">${esc(t("ps_trans"))}</button>
+      const ps = state.psDraft || { mode: "all", operation: "none", skipBlanks: false, transpose: false };
+      return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:430px">
+        <div class="modal-head"><span>${ic("paste")} ${esc(t("mod_ps_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:10px">
+          <div class="ps-classic-grid">
+            <fieldset class="ps-fieldset"><legend>${esc(t("ps_grp_paste"))}</legend>
+              ${[["all", "ps_all"], ["formulas", "ps_form"], ["values", "ps_val"], ["format", "ps_fmt"], ["formulas_numfmt", "ps_form_num"], ["values_numfmt", "ps_val_num"], ["no_borders", "ps_no_borders"], ["keep_col_widths", "ps_col_widths"], ["link", "ps_link"]].map(([v, lk]) => `<label class="ps-radio-lbl"><input type="radio" name="ps-mode" value="${v}" ${ps.mode === v ? "checked" : ""}> ${esc(t(lk))}</label>`).join("")}
+            </fieldset>
+            <fieldset class="ps-fieldset"><legend>${esc(t("ps_grp_op"))}</legend>
+              ${[["none", "ps_op_none"], ["add", "ps_op_add"], ["sub", "ps_op_sub"], ["mul", "ps_op_mul"], ["div", "ps_op_div"]].map(([v, lk]) => `<label class="ps-radio-lbl"><input type="radio" name="ps-op" value="${v}" ${ps.operation === v ? "checked" : ""}> ${esc(t(lk))}</label>`).join("")}
+            </fieldset>
+          </div>
+          <div style="display:flex;gap:18px;padding:0 4px">
+            <label class="ps-radio-lbl"><input type="checkbox" id="ps-skip-blanks" ${ps.skipBlanks ? "checked" : ""}> ${esc(t("ps_skip_blanks"))}</label>
+            <label class="ps-radio-lbl"><input type="checkbox" id="ps-transpose" ${ps.transpose ? "checked" : ""}> ${esc(t("ps_trans"))}</label>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button>
+          <button class="btn-primary" id="btn-apply-ps">${esc(t("opt_ok"))}</button>
+        </div>
+      </div></div>`;
+    }
+
+    if (state.modal === "dv_config") {
+      const existing = findDvRule(s, s.activeRow, s.activeCol);
+      const kind = existing ? existing.kind : "list";
+      const op = existing ? existing.operator : "between";
+      return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:440px">
+        <div class="modal-head"><span>${ic("validation")} ${esc(t("dv_title"))} <span class="badge-pill gray" style="margin-left:6px">${esc(s.selRange)}</span></span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+        <div class="modal-body" style="display:flex;flex-direction:column;gap:8px">
+          <label style="font-size:11px;font-weight:600">${esc(t("dv_allow"))}<select class="field-input" id="dv-kind" style="margin-top:3px">
+            ${[["list", "dv_k_list"], ["whole", "dv_k_whole"], ["decimal", "dv_k_decimal"], ["date", "dv_k_date"], ["text_length", "dv_k_len"]].map(([v, lk]) => `<option value="${v}" ${kind === v ? "selected" : ""}>${esc(t(lk))}</option>`).join("")}
+          </select></label>
+          <label style="font-size:11px;font-weight:600" id="dv-op-wrap">${esc(t("dv_data_op"))}<select class="field-input" id="dv-op" style="margin-top:3px">
+            ${[["between", "dv_op_between"], ["not_between", "dv_op_not_between"], ["equal", "flt_op_eq"], ["not_equal", "flt_op_neq"], ["greater_than", "flt_op_gt"], ["greater_or_equal", "flt_op_gte"], ["less_than", "flt_op_lt"], ["less_or_equal", "flt_op_lte"]].map(([v, lk]) => `<option value="${v}" ${op === v ? "selected" : ""}>${esc(t(lk))}</option>`).join("")}
+          </select></label>
+          <label style="font-size:11px;font-weight:600">${esc(t("dv_source_min"))}<input class="field-input" id="dv-f1" value="${esc(existing ? existing.formula1 : "Approved,Pending,Review")}" style="margin-top:3px"></label>
+          <label style="font-size:11px;font-weight:600">${esc(t("dv_max"))}<input class="field-input" id="dv-f2" value="${esc(existing ? existing.formula2 : "")}" style="margin-top:3px"></label>
+          <label class="ps-radio-lbl"><input type="checkbox" id="dv-dropdown" ${!existing || existing.showDropdown !== false ? "checked" : ""}> ${esc(t("dv_in_cell_dd"))}</label>
+          <label style="font-size:11px;font-weight:600">${esc(t("dv_err_msg"))}<input class="field-input" id="dv-err-msg" value="${esc(existing ? existing.errorMessage : "")}" placeholder="${esc(t("dv_err_ph"))}" style="margin-top:3px"></label>
+        </div>
+        <div class="modal-foot">
+          <button class="btn-danger-outline" data-cmd="data.validation_clear" data-close-modal="1">${esc(t("clear"))}</button>
+          <button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button>
+          <button class="btn-primary" id="btn-save-dv">${esc(t("opt_ok"))}</button>
+        </div>
+      </div></div>`;
+    }
+
+    if (state.modal === "dv_error" && state.dvError) {
+      const ev = state.dvError;
+      return `<div class="modal-backdrop"><div class="modal-card dv-err-card">
+        <div class="modal-head"><span>${esc((ev.rule && ev.rule.errorTitle) || t("dv_err_title"))}</span><button class="qat-btn" id="btn-dv-cancel-x">${ic("x")}</button></div>
+        <div class="modal-body">
+          <div class="dv-err-row">
+            <div class="dv-err-icon">×</div>
+            <div style="font-size:12px;line-height:1.45">
+              <div><b>${esc(ev.addr)}</b>: ${esc(ev.message)}</div>
+              ${state.dvHelpOpen ? `<div style="margin-top:8px;padding:7px 9px;border-radius:5px;background:var(--header-bg);border:1px solid var(--ribbon-border);font-size:11px;color:var(--text-muted)">${esc(t("dv_help_text"))} <code>${esc(ev.rule.kind)}</code> (${esc(ev.rule.formula1)}${ev.rule.formula2 ? ` .. ${esc(ev.rule.formula2)}` : ""})</div>` : ""}
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn-primary" id="btn-dv-retry">${esc(t("dv_retry"))}</button>
+          <button class="btn-secondary" id="btn-dv-cancel">${esc(t("opt_cancel"))}</button>
+          <button class="btn-secondary" id="btn-dv-help">${esc(t("dv_help"))}</button>
         </div>
       </div></div>`;
     }
@@ -2097,7 +2481,7 @@
         <button class="ctx-item" data-cmd="home.cut" data-close-ctx="1"><span>${esc(t("ctx_cut"))}</span><span class="k">Ctrl+X</span></button>
         <button class="ctx-item" data-cmd="home.copy" data-close-ctx="1"><span>${esc(t("ctx_copy"))}</span><span class="k">Ctrl+C</span></button>
         <button class="ctx-item" data-cmd="home.paste" data-close-ctx="1"><span>${esc(t("paste"))}</span><span class="k">Ctrl+V</span></button>
-        <button class="ctx-item" data-open-modal="paste_special" data-close-ctx="1"><span>${esc(t("ctx_paste_spec"))}</span><span class="k">›</span></button>
+        <button class="ctx-item ${state.ctxPasteSub ? "active" : ""}" id="btn-ctx-paste-sub"><span>${esc(t("ctx_paste_spec"))}</span><span class="k">▸</span></button>
         <div class="ctx-sep"></div>
         <button class="ctx-item" data-cmd="home.insert_row" data-close-ctx="1"><span>${esc(t("ctx_insert_row"))}</span></button>
         <button class="ctx-item" data-cmd="home.delete_row" data-close-ctx="1"><span>${esc(t("ctx_delete_row"))}</span></button>
@@ -2110,6 +2494,54 @@
         <button class="ctx-item" data-open-fmt="Number" data-close-ctx="1"><span>${esc(t("ctx_format_cells"))}</span><span class="k">Ctrl+1</span></button>
         <button class="ctx-item" data-open-xray="trace" data-close-ctx="1"><span>${esc(t("ctx_xray"))}</span><span class="k">F9</span></button>
       </div>
+      ${state.ctxPasteSub ? `<div class="paste-gallery-pop" style="left:${pos.left + 242 <= (window.innerWidth || 1280) ? pos.left + 242 : Math.max(8, pos.left - 246)}px;top:${Math.min(pos.top + 120, Math.max(8, (window.innerHeight || 800) - 290))}px">${renderPasteGalleryInnerHtml()}</div>` : ""}
+    </div>`;
+  }
+
+  function renderPasteGalleryInnerHtml() {
+    const tile = (cmd, ico, lbl) => `<button class="paste-tile" data-cmd="${cmd}" data-close-paste="1" data-close-ctx="1" title="${esc(lbl)}">${ico}</button>`;
+    return `
+      <div class="paste-group-lbl">${esc(t("ps_grp_paste"))}</div>
+      <div class="paste-gallery-grid">
+        ${tile("home.paste", ic("paste"), t("ps_all"))}
+        ${tile("home.paste_formulas", ic("pasteFormulas"), t("ps_form"))}
+        ${tile("home.paste_formulas_numfmt", ic("fx"), t("ps_form_num"))}
+        ${tile("home.paste_keep_source_fmt", ic("styles"), t("ps_keep_src"))}
+        ${tile("home.paste_no_borders", ic("pasteNoBorder"), t("ps_no_borders"))}
+        ${tile("home.paste_keep_col_widths", ic("pasteColW"), t("ps_col_widths"))}
+        ${tile("home.paste_transpose", ic("pasteTranspose"), t("ps_trans"))}
+      </div>
+      <div class="border-sep"></div>
+      <div class="paste-group-lbl">${esc(t("ps_grp_values"))}</div>
+      <div class="paste-gallery-grid">
+        ${tile("home.paste_values", ic("pasteValues"), t("ps_val"))}
+        ${tile("home.paste_values_numfmt", ic("sum"), t("ps_val_num"))}
+        ${tile("home.paste_values_source_fmt", ic("format"), t("ps_val_src"))}
+      </div>
+      <div class="border-sep"></div>
+      <div class="paste-group-lbl">${esc(t("ps_grp_other"))}</div>
+      <div class="paste-gallery-grid">
+        ${tile("home.paste_format", ic("brush"), t("ps_fmt"))}
+        ${tile("home.paste_link", ic("pasteLink"), t("ps_link"))}
+      </div>
+      <div class="border-sep"></div>
+      <button class="border-opt" data-open-modal="paste_special" data-close-paste="1" data-close-ctx="1"><span class="border-opt-left">${ic("paste")}<span>${esc(t("ctx_paste_spec"))}</span></span></button>`;
+  }
+
+  function renderPasteGalleryPopover() {
+    if (!state.pastePop) return "";
+    const pos = clampPopupPos(state.pastePop.x, state.pastePop.y, 244, 290);
+    return `<div class="paste-gallery-pop" style="left:${pos.left}px;top:${pos.top}px">${renderPasteGalleryInnerHtml()}</div>`;
+  }
+
+  function renderDvDropdown() {
+    if (!state.dvPop || !state.snap) return "";
+    const { row, col, x, y, items } = state.dvPop;
+    const ac = state.snap.cells.find((c) => c.row === row && c.col === col);
+    const curVal = ac ? ac.raw : "";
+    const pos = clampPopupPos(x, y, 160, Math.min(210, (items.length || 1) * 26 + 12));
+    return `<div class="dv-dropdown" style="left:${pos.left}px;top:${pos.top}px">
+      ${items.map((item) => `<button class="dv-opt ${curVal === item ? "active" : ""}" data-dv-pick="${esc(item)}" data-dv-r="${row}" data-dv-c="${col}">${esc(item)}</button>`).join("")}
     </div>`;
   }
 
@@ -2288,17 +2720,57 @@
     if (!state.filterPop || !state.snap) return "";
     const colDef = (state.snap.filterColumns || []).find((f) => f.col === state.filterPop.col);
     if (!colDef) return "";
-    const hidden = new Set(colDef.hiddenValues || []);
-    return `<div class="color-pop" style="width:210px;left:${Math.min(state.filterPop.x, window.innerWidth - 220)}px;top:${state.filterPop.y}px">
-      <div style="font-weight:700;margin-bottom:6px">${esc(t("flt_title"))} ${esc(colDef.label)}</div>
-      <div style="max-height:160px;overflow:auto;display:flex;flex-direction:column;gap:2px">
-        ${colDef.uniqueValues.map((v) => `<label class="field-check"><input type="checkbox" class="flt-chk" value="${esc(v)}" ${hidden.has(v) ? "" : "checked"}><span>${esc(v || t("flt_blanks"))}</span></label>`).join("")}
+    const isNum = colDef.dataType === "number";
+    const hiddenSet = state.fltDraftHidden || new Set(colDef.hiddenValues || []);
+    const qLower = String(state.fltSearch || "").trim().toLowerCase();
+    const visibleVals = (colDef.uniqueValues || []).filter((v) => !qLower || String(v || t("flt_blanks")).toLowerCase().includes(qLower));
+    const checkedCount = visibleVals.filter((v) => !hiddenSet.has(v)).length;
+    const allChecked = visibleVals.length > 0 && checkedCount === visibleVals.length;
+    const isIndet = checkedCount > 0 && checkedCount < visibleVals.length;
+    const pos = clampPopupPos(state.filterPop.x, state.filterPop.y, 254, 410);
+    const ops = isNum
+      ? [["eq", "flt_op_eq"], ["neq", "flt_op_neq"], ["gt", "flt_op_gt"], ["gte", "flt_op_gte"], ["lt", "flt_op_lt"], ["lte", "flt_op_lte"], ["between", "flt_op_between"], ["top10", "flt_op_top10"], ["above_avg", "flt_op_above_avg"], ["below_avg", "flt_op_below_avg"]]
+      : [["eq", "flt_op_eq"], ["neq", "flt_op_neq"], ["begins", "flt_op_begins"], ["ends", "flt_op_ends"], ["contains", "flt_op_contains"], ["not_contains", "flt_op_not_contains"]];
+    const condDraft = state.fltCondDraft;
+    const noValOp = condDraft && (condDraft.op === "top10" || condDraft.op === "above_avg" || condDraft.op === "below_avg");
+    let subHtml = "";
+    if (state.fltSubmenu) {
+      const subX = pos.left + 258 + 214 <= (window.innerWidth || 1280) ? pos.left + 258 : Math.max(8, pos.left - 218);
+      const subPos = clampPopupPos(subX, pos.top + 88, 214, ops.length * 25 + 14);
+      subHtml = `<div class="flt-submenu" style="left:${subPos.left}px;top:${subPos.top}px">
+        ${ops.map(([op, lk]) => `<button class="flt-action-btn ${colDef.condition && colDef.condition.op === op ? "active" : ""}" data-flt-op="${op}"><span>${esc(t(lk))}</span></button>`).join("")}
+      </div>`;
+    }
+    return `<div class="filter-pop" style="left:${pos.left}px;top:${pos.top}px">
+      <div style="display:flex;align-items:center;justify-content:space-between;padding:1px 4px 3px 4px">
+        <b style="font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(colDef.label)}</b>
+        <span class="flt-type-pill">${esc(t(isNum ? "flt_type_num" : "flt_type_text"))}</span>
       </div>
-      <div style="display:flex;gap:6px;margin-top:8px">
+      <button class="flt-action-btn" data-cmd="data.sort_asc" data-arg-col="${colDef.col}" id="btn-flt-sort-asc"><span class="flt-left"><span class="flt-ico">↑</span><span>${esc(t(isNum ? "flt_sort_num_asc" : "flt_sort_txt_asc"))}</span></span></button>
+      <button class="flt-action-btn" data-cmd="data.sort_desc" data-arg-col="${colDef.col}" id="btn-flt-sort-desc"><span class="flt-left"><span class="flt-ico">↓</span><span>${esc(t(isNum ? "flt_sort_num_desc" : "flt_sort_txt_desc"))}</span></span></button>
+      <div class="border-sep"></div>
+      <button class="flt-action-btn" id="btn-flt-clear-col" data-col="${colDef.col}" ${colDef.active ? "" : "disabled"}><span class="flt-left"><span class="flt-ico">${ic("filterFunnel")}</span><span>${esc(t("flt_clear_from", { col: colDef.label }))}</span></span></button>
+      <button class="flt-action-btn ${state.fltSubmenu ? "active" : ""}" id="btn-flt-sub-toggle"><span class="flt-left"><span class="flt-ico">≡</span><span>${esc(t(isNum ? "flt_num_filters" : "flt_text_filters"))}</span></span><span>▸</span></button>
+      ${condDraft ? `<div class="flt-cond-box">
+        <div style="font-size:10.5px;font-weight:700;color:var(--accent)">${esc(t(`flt_op_${condDraft.op}`))}</div>
+        ${noValOp ? "" : `<input class="field-input" id="flt-cond-v1" style="height:24px" value="${esc(condDraft.value || "")}" placeholder="${esc(t("flt_cond_val_ph"))}">`}
+        ${condDraft.op === "between" ? `<input class="field-input" id="flt-cond-v2" style="height:24px" value="${esc(condDraft.value2 || "")}" placeholder="${esc(t("flt_cond_val2_ph"))}">` : ""}
+        <div style="display:flex;gap:5px">
+          <button class="btn-secondary" style="flex:1;height:22px" id="btn-flt-cond-cancel">${esc(t("opt_cancel"))}</button>
+          <button class="btn-primary" style="flex:1;height:22px" id="btn-flt-cond-apply" data-col="${colDef.col}">${esc(t("flt_apply"))}</button>
+        </div>
+      </div>` : ""}
+      <div class="border-sep"></div>
+      <input class="flt-search" id="flt-search-inp" placeholder="${esc(t("flt_search_ph"))}" value="${esc(state.fltSearch || "")}">
+      <div class="flt-list">
+        <label class="field-check" style="font-weight:600"><input type="checkbox" id="flt-select-all" ${allChecked ? "checked" : ""} data-indet="${isIndet ? "1" : "0"}"><span>${esc(t("flt_select_all"))}</span></label>
+        ${visibleVals.map((v) => `<label class="field-check"><input type="checkbox" class="flt-chk" value="${esc(v)}" ${hiddenSet.has(v) ? "" : "checked"}><span>${esc(v || t("flt_blanks"))}</span></label>`).join("") || `<div style="padding:6px;font-size:11px;color:var(--text-muted)">${esc(t("flt_no_matches"))}</div>`}
+      </div>
+      <div style="display:flex;gap:6px;margin-top:6px">
         <button class="btn-secondary" style="flex:1;height:24px" id="btn-flt-cancel">${esc(t("opt_cancel"))}</button>
         <button class="btn-primary" style="flex:1;height:24px" id="btn-flt-apply" data-col="${colDef.col}">${esc(t("flt_apply"))}</button>
       </div>
-    </div>`;
+    </div>${subHtml}`;
   }
 
   function render() {
@@ -2381,6 +2853,8 @@
       ${renderNumFmtPopover()}
       ${renderFreezePopover()}
       ${renderMergePopover()}
+      ${renderPasteGalleryPopover()}
+      ${renderDvDropdown()}
       ${renderFilterPopover()}
       ${state.sheetListOpen ? `<div class="color-pop" style="left:48px;bottom:52px">${s.sheets.map((sh) => `<button class="list-row-btn ${sh.name === s.activeSheet ? "active" : ""}" data-sheet="${esc(sh.name)}">${esc(sh.name)}</button>`).join("")}</div>` : ""}`;
 
@@ -2539,7 +3013,50 @@
         render();
       };
     });
-    document.querySelectorAll("[data-open-fmt]").forEach((el) => { el.onclick = (e) => { e.stopPropagation(); state.ctxMenu = null; state.modal = "format"; state.fmtTab = el.dataset.openFmt; render(); }; });
+    document.querySelectorAll("[data-open-fmt]").forEach((el) => { el.onclick = (e) => { e.stopPropagation(); openFormatCellsModal(el.dataset.openFmt); }; });
+    document.querySelectorAll("[data-open-paste]").forEach((el) => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        const r = el.getBoundingClientRect();
+        const was = !!state.pastePop;
+        closePopups();
+        state.pastePop = was ? null : { x: r.left, y: r.bottom + 4 };
+        render();
+      };
+    });
+    document.querySelectorAll("[data-close-paste]").forEach((el) => {
+      el.addEventListener("click", () => { state.pastePop = null; state.ctxPasteSub = false; });
+    });
+    if (q("btn-ctx-paste-sub")) {
+      q("btn-ctx-paste-sub").onclick = (e) => {
+        e.stopPropagation();
+        state.ctxPasteSub = !state.ctxPasteSub;
+        render();
+      };
+    }
+    document.querySelectorAll("[data-dv-open]").forEach((el) => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        const [r, c] = el.dataset.dvOpen.split(":").map(Number);
+        const rule = findDvRule(state.snap, r, c);
+        if (!rule) return;
+        const items = resolveDvItems(state.snap, rule);
+        const rect = el.getBoundingClientRect();
+        const was = state.dvPop && state.dvPop.row === r && state.dvPop.col === c;
+        closePopups();
+        state.dvPop = was ? null : { row: r, col: c, x: rect.left - 104, y: rect.bottom + 2, items };
+        render();
+      };
+    });
+    document.querySelectorAll("[data-dv-pick]").forEach((el) => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        const r = Number(el.dataset.dvR), c = Number(el.dataset.dvC);
+        const val = el.dataset.dvPick;
+        state.dvPop = null;
+        runCmd("cell.set", { row: r, col: c, value: val });
+      };
+    });
     document.querySelectorAll("[data-open-fn-cat]").forEach((el) => { el.onclick = async () => { state.modal = "fn"; state.fnCat = el.dataset.openFnCat; state.fnQuery = ""; await loadFunctions(); }; });
     document.querySelectorAll("[data-close-modal]:not([data-cmd])").forEach((el) => {
       el.onclick = (e) => { if (e.target === el || el.tagName === "BUTTON") { state.modal = null; render(); } };
@@ -2662,6 +3179,23 @@
       };
     });
     const applyPickedColor = (kind, color, closePop) => {
+      if (state.modal === "format" && state.fmtDraft) {
+        if (kind === "border") {
+          state.borderLineColor = color || "#1E293B";
+          render();
+          return;
+        }
+        if (kind === "bg") {
+          state.fmtDraft.bgColor = color || "";
+          render();
+          return;
+        }
+        if (kind === "fg") {
+          state.fmtDraft.fgColor = color || "";
+          render();
+          return;
+        }
+      }
       if (kind === "border") {
         if (color) state.borderLineColor = color;
         else state.borderLineColor = "#1E293B";
@@ -2723,13 +3257,91 @@
       };
     });
 
-    // Filter popover
-    if (q("btn-flt-cancel")) q("btn-flt-cancel").onclick = () => { state.filterPop = null; render(); };
+    // Filter popover (Wave 2: type-aware, live search, indeterminate Select All, condition editor)
+    const fltSelAll = q("flt-select-all");
+    if (fltSelAll) {
+      fltSelAll.indeterminate = fltSelAll.dataset.indet === "1";
+      fltSelAll.onchange = () => {
+        if (!state.filterPop || !state.snap) return;
+        const colDef = (state.snap.filterColumns || []).find((f) => f.col === state.filterPop.col);
+        if (!colDef) return;
+        if (!state.fltDraftHidden) state.fltDraftHidden = new Set(colDef.hiddenValues || []);
+        const ql = String(state.fltSearch || "").trim().toLowerCase();
+        const vis = (colDef.uniqueValues || []).filter((v) => !ql || String(v || t("flt_blanks")).toLowerCase().includes(ql));
+        for (const v of vis) {
+          if (fltSelAll.checked) state.fltDraftHidden.delete(v);
+          else state.fltDraftHidden.add(v);
+        }
+        render();
+      };
+    }
+    const fltSearch = q("flt-search-inp");
+    if (fltSearch) {
+      fltSearch.oninput = (e) => {
+        state.fltSearch = e.target.value;
+        const curPos = e.target.selectionStart;
+        render();
+        const nextInp = q("flt-search-inp");
+        if (nextInp) { nextInp.focus(); try { nextInp.setSelectionRange(curPos, curPos); } catch (_) {} }
+      };
+    }
+    document.querySelectorAll(".flt-chk").forEach((ch) => {
+      ch.onchange = () => {
+        if (!state.filterPop || !state.snap) return;
+        const colDef = (state.snap.filterColumns || []).find((f) => f.col === state.filterPop.col);
+        if (!colDef) return;
+        if (!state.fltDraftHidden) state.fltDraftHidden = new Set(colDef.hiddenValues || []);
+        if (ch.checked) state.fltDraftHidden.delete(ch.value);
+        else state.fltDraftHidden.add(ch.value);
+        render();
+      };
+    });
+    if (q("btn-flt-sub-toggle")) q("btn-flt-sub-toggle").onclick = (e) => { e.stopPropagation(); state.fltSubmenu = !state.fltSubmenu; render(); };
+    document.querySelectorAll("[data-flt-op]").forEach((el) => {
+      el.onclick = (e) => {
+        e.stopPropagation();
+        const op = el.dataset.fltOp;
+        state.fltSubmenu = false;
+        if (op === "top10" || op === "above_avg" || op === "below_avg") {
+          const col = state.filterPop.col;
+          closePopups();
+          runCmd("data.filter_apply", { col, condition: { op, value: "", value2: "" } });
+          return;
+        }
+        const colDef = (state.snap.filterColumns || []).find((f) => f.col === state.filterPop.col);
+        const prev = colDef && colDef.condition && colDef.condition.op === op ? colDef.condition : null;
+        state.fltCondDraft = { op, value: prev ? prev.value : "", value2: prev ? prev.value2 : "" };
+        render();
+        const v1 = q("flt-cond-v1");
+        if (v1) v1.focus();
+      };
+    });
+    if (q("flt-cond-v1")) q("flt-cond-v1").oninput = (e) => { if (state.fltCondDraft) state.fltCondDraft.value = e.target.value; };
+    if (q("flt-cond-v2")) q("flt-cond-v2").oninput = (e) => { if (state.fltCondDraft) state.fltCondDraft.value2 = e.target.value; };
+    if (q("btn-flt-cond-cancel")) q("btn-flt-cond-cancel").onclick = () => { state.fltCondDraft = null; render(); };
+    if (q("btn-flt-cond-apply")) q("btn-flt-cond-apply").onclick = () => {
+      const col = Number(q("btn-flt-cond-apply").dataset.col);
+      const cond = {
+        op: state.fltCondDraft.op,
+        value: q("flt-cond-v1") ? q("flt-cond-v1").value : "",
+        value2: q("flt-cond-v2") ? q("flt-cond-v2").value : "",
+      };
+      closePopups();
+      runCmd("data.filter_apply", { col, condition: cond });
+    };
+    if (q("btn-flt-clear-col")) q("btn-flt-clear-col").onclick = () => {
+      const col = Number(q("btn-flt-clear-col").dataset.col);
+      closePopups();
+      runCmd("data.filter_clear", { col });
+    };
+    if (q("btn-flt-cancel")) q("btn-flt-cancel").onclick = () => { closePopups(); render(); };
     if (q("btn-flt-apply")) q("btn-flt-apply").onclick = () => {
       const col = Number(q("btn-flt-apply").dataset.col);
-      const hidden = [];
-      document.querySelectorAll(".flt-chk").forEach((ch) => { if (!ch.checked) hidden.push(ch.value); });
-      state.filterPop = null;
+      const colDef = (state.snap.filterColumns || []).find((f) => f.col === col);
+      const hidden = state.fltDraftHidden
+        ? Array.from(state.fltDraftHidden)
+        : (colDef ? (colDef.hiddenValues || []) : []);
+      closePopups();
       runCmd("data.filter_apply", { col, hidden });
     };
 
@@ -3014,8 +3626,12 @@
         if (fa) {
           e.stopPropagation();
           const rect = fa.getBoundingClientRect();
-          state.borderPop = null;
-          state.filterPop = { col: Number(fa.dataset.filterCol), x: rect.left, y: rect.bottom + 2 };
+          const col = Number(fa.dataset.filterCol);
+          const colDef = (state.snap.filterColumns || []).find((f) => f.col === col);
+          closePopups();
+          state.fltSearch = "";
+          state.fltDraftHidden = new Set((colDef && colDef.hiddenValues) || []);
+          state.filterPop = { col, x: rect.left, y: rect.bottom + 2 };
           render();
           return;
         }
@@ -3277,18 +3893,191 @@
       window.print();
     };
 
-    // Format Cells modal
-    document.querySelectorAll("[data-fmt-tab]").forEach((el) => el.onclick = () => { state.fmtTab = el.dataset.fmtTab; render(); });
-    document.querySelectorAll("[data-fmt-cat]").forEach((el) => el.onclick = () => { state.fmtCat = el.dataset.fmtCat; state.fmtCustom = FMT_PRESETS[state.fmtCat][0]; render(); });
-    document.querySelectorAll("[data-fmt-preset]").forEach((el) => el.onclick = () => { state.fmtCustom = el.dataset.fmtPreset; render(); });
+    // Format Cells modal (Wave 2: persistent 6-tab draft + dial + 8-edge border square)
+    document.querySelectorAll("[data-fmt-tab]").forEach((el) => el.onclick = () => { if (!state.fmtDraft) initFmtDraft(); state.fmtTab = el.dataset.fmtTab; render(); });
+    document.querySelectorAll("[data-fmt-cat]").forEach((el) => el.onclick = () => {
+      if (!state.fmtDraft) initFmtDraft();
+      state.fmtDraft.numCat = el.dataset.fmtCat;
+      state.fmtDraft.customFmt = (FMT_PRESETS[el.dataset.fmtCat] && FMT_PRESETS[el.dataset.fmtCat][0]) || "general";
+      state.fmtCat = state.fmtDraft.numCat;
+      state.fmtCustom = state.fmtDraft.customFmt;
+      render();
+    });
+    document.querySelectorAll("[data-fmt-preset]").forEach((el) => el.onclick = () => {
+      if (!state.fmtDraft) initFmtDraft();
+      state.fmtDraft.customFmt = el.dataset.fmtPreset;
+      state.fmtCustom = el.dataset.fmtPreset;
+      render();
+    });
+    if (q("fmt-custom")) q("fmt-custom").oninput = (e) => { if (state.fmtDraft) state.fmtDraft.customFmt = e.target.value; state.fmtCustom = e.target.value; };
+    if (q("fmt-halign")) q("fmt-halign").onchange = (e) => { if (state.fmtDraft) state.fmtDraft.hAlign = e.target.value; };
+    if (q("fmt-valign")) q("fmt-valign").onchange = (e) => { if (state.fmtDraft) state.fmtDraft.vAlign = e.target.value; };
+    if (q("fmt-indent")) q("fmt-indent").oninput = (e) => { if (state.fmtDraft) state.fmtDraft.indent = Math.max(0, Math.min(15, Number(e.target.value) || 0)); };
+    if (q("fmt-wrap")) q("fmt-wrap").onchange = (e) => { if (state.fmtDraft) state.fmtDraft.wrap = e.target.checked; };
+    if (q("fmt-shrink")) q("fmt-shrink").onchange = (e) => { if (state.fmtDraft) state.fmtDraft.shrinkToFit = e.target.checked; };
+    if (q("fmt-merge")) q("fmt-merge").onchange = (e) => { if (state.fmtDraft) state.fmtDraft.mergeCells = e.target.checked; };
+    if (q("fmt-dir")) q("fmt-dir").onchange = (e) => { if (state.fmtDraft) state.fmtDraft.readingOrder = e.target.value; };
+    if (q("fmt-rot-deg")) q("fmt-rot-deg").oninput = (e) => {
+      if (!state.fmtDraft) return;
+      state.fmtDraft.textRotation = Math.max(-90, Math.min(90, Math.round(Number(e.target.value) || 0)));
+      const dial = q("fmt-dial-svg");
+      if (dial) dial.outerHTML = buildOrientationDialSvg(state.fmtDraft.textRotation);
+      bindDial();
+    };
+    const bindDial = () => {
+      const dial = q("fmt-dial-svg");
+      if (!dial) return;
+      const updateFromPtr = (ev) => {
+        const rect = dial.getBoundingClientRect();
+        const cx = rect.left + (28 / 118) * rect.width;
+        const cy = rect.top + (74 / 148) * rect.height;
+        const dx = Math.max(0.001, ev.clientX - cx);
+        const dy = cy - ev.clientY;
+        const deg = Math.max(-90, Math.min(90, Math.round((Math.atan2(dy, dx) * 180) / Math.PI)));
+        state.fmtDraft.textRotation = deg;
+        if (q("fmt-rot-deg")) q("fmt-rot-deg").value = String(deg);
+        dial.outerHTML = buildOrientationDialSvg(deg);
+        bindDial();
+      };
+      dial.onmousedown = (e) => {
+        if (e.target && e.target.dataset && e.target.dataset.dialDeg != null) {
+          const deg = Number(e.target.dataset.dialDeg);
+          state.fmtDraft.textRotation = deg;
+          render();
+          return;
+        }
+        e.preventDefault();
+        updateFromPtr(e);
+        const mv = (ev) => updateFromPtr(ev);
+        const up = () => { window.removeEventListener("mousemove", mv); window.removeEventListener("mouseup", up); };
+        window.addEventListener("mousemove", mv);
+        window.addEventListener("mouseup", up);
+      };
+    };
+    bindDial();
+    document.querySelectorAll("[data-fmt-font]").forEach((el) => el.onclick = () => { if (state.fmtDraft) { state.fmtDraft.fontFamily = el.dataset.fmtFont; render(); } });
+    document.querySelectorAll("[data-fmt-fstyle]").forEach((el) => el.onclick = () => { if (state.fmtDraft) { state.fmtDraft.fontStyle = el.dataset.fmtFstyle; render(); } });
+    document.querySelectorAll("[data-fmt-fsize]").forEach((el) => el.onclick = () => { if (state.fmtDraft) { state.fmtDraft.fontSize = Number(el.dataset.fmtFsize); render(); } });
+    if (q("fmt-under-style")) q("fmt-under-style").onchange = (e) => { if (state.fmtDraft) { state.fmtDraft.underlineStyle = e.target.value; render(); } };
+    if (q("fmt-strike")) q("fmt-strike").onchange = (e) => { if (state.fmtDraft) { state.fmtDraft.strikethrough = e.target.checked; render(); } };
+    if (q("fmt-super")) q("fmt-super").onchange = (e) => { if (state.fmtDraft) { state.fmtDraft.superscript = e.target.checked; if (e.target.checked) state.fmtDraft.subscript = false; render(); } };
+    if (q("fmt-sub")) q("fmt-sub").onchange = (e) => { if (state.fmtDraft) { state.fmtDraft.subscript = e.target.checked; if (e.target.checked) state.fmtDraft.superscript = false; render(); } };
+    document.querySelectorAll("[data-fmt-bpreset]").forEach((el) => el.onclick = () => {
+      if (!state.fmtDraft) initFmtDraft();
+      const p = el.dataset.fmtBpreset;
+      const st = state.borderLineStyle && state.borderLineStyle !== "none" ? state.borderLineStyle : "thin";
+      const col = state.borderLineColor || "#1E293B";
+      const mk = () => ({ style: st, color: col });
+      state.fmtDraft.borderDirty = true;
+      if (p === "none") state.fmtDraft.borderEdges = { t: null, mh: null, b: null, l: null, mv: null, r: null, dd: null, du: null };
+      if (p === "outline") { state.fmtDraft.borderEdges.t = mk(); state.fmtDraft.borderEdges.b = mk(); state.fmtDraft.borderEdges.l = mk(); state.fmtDraft.borderEdges.r = mk(); }
+      if (p === "inside") { state.fmtDraft.borderEdges.mh = mk(); state.fmtDraft.borderEdges.mv = mk(); }
+      render();
+    });
+    document.querySelectorAll("[data-fmt-edge]").forEach((el) => el.onclick = () => {
+      if (!state.fmtDraft) initFmtDraft();
+      const k = el.dataset.fmtEdge;
+      const st = state.borderLineStyle;
+      const col = state.borderLineColor || "#1E293B";
+      state.fmtDraft.borderDirty = true;
+      if (st === "none") {
+        state.fmtDraft.borderEdges[k] = null;
+      } else {
+        const cur = state.fmtDraft.borderEdges[k];
+        if (cur && cur.style === st && (cur.color || "") === col) state.fmtDraft.borderEdges[k] = null;
+        else state.fmtDraft.borderEdges[k] = { style: st, color: col };
+      }
+      render();
+    });
+    if (q("fmt-pattern-type")) q("fmt-pattern-type").onchange = (e) => { if (state.fmtDraft) { state.fmtDraft.patternType = e.target.value; render(); } };
+    if (q("fmt-pattern-color")) q("fmt-pattern-color").oninput = (e) => { if (state.fmtDraft) { state.fmtDraft.patternColor = e.target.value.toUpperCase(); render(); } };
+    if (q("fmt-locked")) q("fmt-locked").onchange = (e) => { if (state.fmtDraft) state.fmtDraft.locked = e.target.checked; };
+    if (q("fmt-hidden-fn")) q("fmt-hidden-fn").onchange = (e) => { if (state.fmtDraft) state.fmtDraft.hiddenFormula = e.target.checked; };
     if (q("btn-apply-fmt")) q("btn-apply-fmt").onclick = () => {
-      const p = {};
-      if (state.fmtTab === "Number") { p.numFmt = "custom"; p.customFmt = q("fmt-custom") ? q("fmt-custom").value : state.fmtCustom; }
-      if (state.fmtTab === "Font") { p.fontFamily = q("fmt-font-fam").value; p.fontSize = Number(q("fmt-font-sz").value); p.bold = q("fmt-bold").checked; p.italic = q("fmt-italic").checked; p.underline = q("fmt-under").checked; p.strikethrough = q("fmt-strike").checked; }
-      if (state.fmtTab === "Alignment") { p.hAlign = q("fmt-halign").value; p.vAlign = q("fmt-valign").value; p.wrap = q("fmt-wrap").checked; }
+      const d = state.fmtDraft || {};
+      const bold = d.fontStyle === "bold" || d.fontStyle === "bold_italic";
+      const italic = d.fontStyle === "italic" || d.fontStyle === "bold_italic";
+      const numFmtMap = { General: "general", Text: "text", Percentage: "percent", Scientific: "scientific", Fraction: "fraction", Accounting: "accounting", Currency: "currency", Date: "date", Time: "time" };
+      const p = {
+        numFmt: d.customFmt === "general" ? "general" : (numFmtMap[d.numCat] && FMT_PRESETS[d.numCat] && FMT_PRESETS[d.numCat][0] === d.customFmt ? numFmtMap[d.numCat] : "custom"),
+        customFmt: d.customFmt || "general",
+        hAlign: d.hAlign,
+        vAlign: d.vAlign,
+        indent: Number(d.indent || 0),
+        wrap: !!d.wrap,
+        shrinkToFit: !!d.shrinkToFit,
+        mergeCells: !!d.mergeCells,
+        readingOrder: d.readingOrder || "context",
+        textRotation: Number(d.textRotation || 0),
+        fontFamily: d.fontFamily || "Inter",
+        fontSize: Number(d.fontSize || 11),
+        bold,
+        italic,
+        underlineStyle: d.underlineStyle || "none",
+        underline: !!d.underlineStyle && d.underlineStyle !== "none",
+        strikethrough: !!d.strikethrough,
+        superscript: !!d.superscript,
+        subscript: !!d.subscript,
+        fgColor: d.fgColor || "",
+        bgColor: d.bgColor || "",
+        patternType: d.patternType || "none",
+        patternColor: d.patternColor || "",
+        locked: d.locked !== false,
+        hiddenFormula: !!d.hiddenFormula,
+      };
+      if (d.borderDirty) p.borderEdges = d.borderEdges;
       state.modal = null;
+      state.fmtDraft = null;
       runCmd("home.apply_format", p);
     };
+
+    // Classic Paste Special dialog
+    document.querySelectorAll("input[name='ps-mode']").forEach((el) => el.onchange = () => { state.psDraft.mode = el.value; });
+    document.querySelectorAll("input[name='ps-op']").forEach((el) => el.onchange = () => { state.psDraft.operation = el.value; });
+    if (q("ps-skip-blanks")) q("ps-skip-blanks").onchange = (e) => { state.psDraft.skipBlanks = e.target.checked; };
+    if (q("ps-transpose")) q("ps-transpose").onchange = (e) => { state.psDraft.transpose = e.target.checked; };
+    if (q("btn-apply-ps")) q("btn-apply-ps").onclick = () => {
+      const ps = { ...state.psDraft };
+      state.modal = null;
+      state.copyRange = null;
+      runCmd("home.paste", ps);
+    };
+
+    // Data Validation config & error dialogs
+    if (q("btn-save-dv")) q("btn-save-dv").onclick = () => {
+      const p = {
+        kind: q("dv-kind").value,
+        operator: q("dv-op").value,
+        formula1: q("dv-f1").value,
+        formula2: q("dv-f2").value,
+        showDropdown: q("dv-dropdown").checked,
+        errorMessage: q("dv-err-msg").value,
+      };
+      state.modal = null;
+      runCmd("data.validation_set", p);
+    };
+    if (q("btn-dv-retry")) q("btn-dv-retry").onclick = () => {
+      const ev = state.dvError;
+      state.modal = null;
+      state.dvError = null;
+      if (ev) {
+        state.editing = { row: ev.row, col: ev.col, text: ev.attempted };
+        render();
+        const ed = q("inline-editor");
+        if (ed) { ed.focus(); ed.select(); }
+      } else {
+        render();
+      }
+    };
+    const cancelDvErr = () => {
+      state.modal = null;
+      state.dvError = null;
+      state.dvHelpOpen = false;
+      render();
+    };
+    if (q("btn-dv-cancel")) q("btn-dv-cancel").onclick = cancelDvErr;
+    if (q("btn-dv-cancel-x")) q("btn-dv-cancel-x").onclick = cancelDvErr;
+    if (q("btn-dv-help")) q("btn-dv-help").onclick = () => { state.dvHelpOpen = !state.dvHelpOpen; render(); };
 
     // Insert Function modal
     if (q("fn-search-inp")) q("fn-search-inp").oninput = (e) => { state.fnQuery = e.target.value; loadFunctions(); };
@@ -3616,7 +4405,7 @@
     }
 
     // Expose hook for automated E2E verification
-    window.__CG_APP__ = { state, runCmd, openXray, render };
+    window.__CG_APP__ = { state, runCmd, openXray, render, openFormatCellsModal };
     drawTraceArrows();
   }
 
@@ -3698,8 +4487,13 @@
   });
 
   document.addEventListener("click", (e) => {
-    if ((state.filterPop || state.ctxMenu || state.colorPop || state.borderPop || state.numFmtPop || state.freezePop || state.mergePop || state.sheetListOpen) &&
+    if ((state.filterPop || state.ctxMenu || state.colorPop || state.borderPop || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.sheetListOpen) &&
         !e.target.closest(".color-pop") &&
+        !e.target.closest(".filter-pop") &&
+        !e.target.closest(".flt-submenu") &&
+        !e.target.closest(".paste-gallery-pop") &&
+        !e.target.closest(".dv-dropdown") &&
+        !e.target.closest("[data-dv-open]") &&
         !e.target.closest(".border-pop") &&
         !e.target.closest(".border-submenu") &&
         !e.target.closest(".numfmt-pop") &&
@@ -3711,6 +4505,7 @@
         !e.target.closest("[data-open-numfmt]") &&
         !e.target.closest("[data-open-freeze]") &&
         !e.target.closest("[data-open-merge]") &&
+        !e.target.closest("[data-open-paste]") &&
         !e.target.closest("#btn-sheet-list")) {
       closePopups();
       render();
@@ -3723,7 +4518,7 @@
     if (e.key === "Escape") {
       if (state.editing) { cancelInlineEdit(); return; }
       if (state.fnAc) { cancelFnAc(); return; }
-      if (state.ctxMenu || state.colorPop || state.borderPop || state.borderSubmenu || state.numFmtPop || state.freezePop || state.mergePop || state.filterPop || state.sheetListOpen) { closePopups(); render(); return; }
+      if (state.ctxMenu || state.colorPop || state.borderPop || state.borderSubmenu || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.filterPop || state.sheetListOpen) { closePopups(); render(); return; }
       if (state.borderDrawMode) { state.borderDrawMode = null; state.borderDrawDrag = null; render(); return; }
       if (state.copyRange) { state.copyRange = null; drawTraceArrows(); return; }
       if (state.modal) { state.modal = null; render(); return; }
@@ -3734,7 +4529,7 @@
     if (state.backstage || state.modal) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); state.modal = "palette"; state.commands = await invoke("list_commands"); render(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); state.modal = "find"; render(); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key === "1") { e.preventDefault(); state.modal = "format"; render(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key === "1") { e.preventDefault(); openFormatCellsModal("Number"); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
       e.preventDefault();
       runCmd("cell.select", { row: 0, col: 0, rowEnd: 31, colEnd: 15 }, { silent: true });
