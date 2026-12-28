@@ -210,6 +210,20 @@ pub fn format_number_value(v: f64, fmt: &str, custom: &str) -> String {
                 format!("${}", format_thousands(v, 2))
             }
         }
+        "$#,##0" => {
+            if v < 0.0 {
+                format!("-${}", format_thousands(-v, 0))
+            } else {
+                format!("${}", format_thousands(v, 0))
+            }
+        }
+        "$#,##0;($#,##0)" => {
+            if v < 0.0 {
+                format!("(${})", format_thousands(-v, 0))
+            } else {
+                format!("${}", format_thousands(v, 0))
+            }
+        }
         "accounting" | "_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_);_(@_)" => {
             if v.abs() < 1e-12 {
                 "$ -".to_owned()
@@ -220,6 +234,7 @@ pub fn format_number_value(v: f64, fmt: &str, custom: &str) -> String {
             }
         }
         "percent" | "0%" => format!("{:.0}%", v * 100.0),
+        "0.0%" => format!("{:.1}%", v * 100.0),
         "percent1" | "+0.0%;-0.0%;0.0%" => {
             let p = v * 100.0;
             if p > 0.0001 {
