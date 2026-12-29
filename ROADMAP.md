@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 prototypes) | `181 passed, 0 failed, 1 ignored` (`83` test targets, `182` `#[test]` attrs) | `505` catalog functions | `710/710` i18n keys (`9/9` locales) | `50/50 MATCH, 0 DIFF` Excel COM parity | `100/100` dirty `.xlsx` open/save/Excel reopen (`92/100` formula parity, `0` panics)**
+Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 prototypes) | `191 passed, 0 failed, 1 ignored` (`85` test targets, `192` `#[test]` attrs) | `505` catalog functions | `710/710` i18n keys (`9/9` locales) | `50/50 MATCH, 0 DIFF` Excel COM parity | `100/100` dirty `.xlsx` open/save/Excel reopen (`98/100` formula parity, `68/90` display match, `0` panics)**
 
 ## Versioning Policy
 - Current workspace version: **`v0.3.0-alpha`** (`Cargo.toml` + `crates/cleargrid-studio/tauri.conf.json`).
@@ -11,11 +11,11 @@ Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 
 1. [ ] **Split Studio monoliths:** decompose `crates/cleargrid-studio/src/studio_state.rs` (`6,015` lines) and `crates/cleargrid-studio/ui/app.js` (`3,869` lines) into focused modules without changing behavior.
 2. [ ] **`<canvas>` grid renderer in Studio:** replace DOM `<table>` rendering to remove WebView2 layout reflow limits and reach locked 60+ FPS scrolling.
 3. [ ] **Real public `.xlsx` corpus:** expand verification beyond the 100 clean-room generated stress workbooks with redistributable real-world `.xlsx` files.
-4. [ ] **Core corpus parity gaps (closes remaining 8/100 diffs):**
-   - [ ] Structured table references (`Table[Column]`) in ListObject formulas (5 files).
-   - [ ] `INDIRECT` / `OFFSET` range and blank-reference semantics (2 files).
-   - [ ] `SUBTOTAL(109)` over hidden rows and preserving `hidden_rows` / `hidden_cols` / `merges` on Studio open and round-trip (2 files).
-5. [ ] **Display formatting parity (`66/90` strict):** apply date/time/duration number formats to formula results and handle locale-aware decimal/thousands display cleanly.
+4. [ ] **Core corpus parity gaps (closes remaining 2/100 diffs):**
+   - [x] Structured table references (`Table[Column]`) in ListObject formulas (`008`, `047`, `067`, `070`, `050`).
+   - [ ] `INDIRECT` / `OFFSET` range and blank-reference semantics (2 files: `015`, `016`).
+   - [x] `SUBTOTAL(109)` over hidden rows and preserving `hidden_rows` / `hidden_cols` / `merges` on Studio open and round-trip (`044`, `050`), plus `<autoFilter>` child XML preservation.
+5. [ ] **Display formatting parity (`68/90` strict):** apply date/time/duration number formats to formula results and handle locale-aware decimal/thousands display cleanly.
 
 ## Phase 0 - Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
@@ -39,6 +39,7 @@ Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 
 - [x] `cleargrid-desktop` - Experimental lightweight `egui`/`glow` desktop client sharing the core engine
 - [x] `parity-hardening` - Stress/fuzz suite, `50/50 MATCH, 0 DIFF` black-box `EXCEL.EXE` COM parity harness, `phase1-audit-hardening`
 - [x] **Corpus Wave 1 (`docs/xlsx_corpus_100_report.md`)** - `100/100` open without errors (`0` panics), `100/100` round-trip saved, `100/100` reopened in live `EXCEL.EXE` (`CorruptLoad=0`), `92/100` formula value parity (`fix/corpus-wave-1`, merged at `dfbadd2`)
+- [x] **Corpus Wave 2 (structured refs + hidden rows/cols/merges + `<autoFilter>` children)** - `98/100` formula value parity, `68/90` display match (`008`, `044`, `047`, `050`, `067`, `070` resolved; only `015` / `016` remain)
 - [x] **UI Parity Wave 1 (`feat/ui-parity-wave1`, merged at `3850216`)** - 19-item Borders menu (presets + draw/erase + color/style submenus + More Borders), `.b-edge` shared border edges, 4-tier color palette, live number format previews, selection mini-toolbar, freeze divider `#666666`
 
 ## Phase 2 - Formula Auditing & Safe Editing (Shipped in Core / Studio)

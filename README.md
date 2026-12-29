@@ -102,12 +102,12 @@ Five additional Phase 3 crates (`cleargrid-vba`, `cleargrid-etl`, `cleargrid-ola
 | Metric | Result | Source / Command |
 |---|---|---|
 | Workspace crates | `22` (`14` core, `3` binaries, `5` unwired Phase 3) | `Cargo.toml` |
-| Rust tests (`182` `#[test]` attrs) | `181 passed, 0 failed, 1 ignored` (`83` targets) | `cargo test --workspace --locked --offline` |
+| Rust tests (`192` `#[test]` attrs) | `191 passed, 0 failed, 1 ignored` (`85` targets) | `cargo test --workspace --locked --offline` |
 | Built-in function catalog | `505` unique functions | `crates/cleargrid-desktop/src/fn_catalog.rs` |
 | Studio i18n key parity | `9/9` locales, `710/710` keys (`missing=0, extra=0`) | `node scripts/check_i18n_parity.mjs` |
 | Black-box `EXCEL.EXE` COM parity | `50/50 MATCH, 0 DIFF` | `python scripts/parity_harness/run_parity.py` |
-| Dirty `.xlsx` stress corpus (`100` books) | `100/100` open/save/Excel reopen, `92/100` formula value parity, `0` panics | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
-| Strict display parity (corpus) | `66/90` display-comparable files | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
+| Dirty `.xlsx` stress corpus (`100` books) | `100/100` open/save/Excel reopen, `98/100` formula value parity, `0` panics | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
+| Strict display parity (corpus) | `68/90` display-comparable files | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
 
 The single ignored Rust test (`tests::roundtrip_xlsx_for_excel_com_check`) is invoked directly by `scripts/parity_harness/run_parity.py` with `CLEARGRID_RT_IN`/`OUT`.
 
@@ -157,11 +157,9 @@ The single ignored Rust test (`tests::roundtrip_xlsx_for_excel_com_check`) is in
 
 - **Two frontends, unequal maturity:** `cleargrid-studio` (Tauri v2) is the primary UI. `cleargrid-desktop` (`egui`/`glow`) is an experimental lightweight client sharing the same core engine.
 - **Unwired Phase 3 crates:** `cleargrid-vba`, `cleargrid-etl`, `cleargrid-olap`, `cleargrid-sync`, and `cleargrid-plugin-sdk` are standalone prototypes with unit tests only; do not treat them as shipped features.
-- **Remaining corpus formula diffs (`92/100`):** 8 synthetic workbooks still differ from Excel on values across 3 root causes:
-  - Structured table references `Table[Column]` (5 files)
-  - `INDIRECT` / `OFFSET` range and blank-reference edge cases (2 files)
-  - `SUBTOTAL(109)` over hidden rows, where Studio drops `hidden_rows`/`hidden_cols`/`merges` on open and round-trip (2 files; 1 overlaps with structured refs)
-- **Strict display parity (`66/90`):** Host Excel locale separators and date/time/duration number formats on formula results still differ from ClearGrid's en-US display output.
+- **Remaining corpus formula diffs (`98/100`):** 2 synthetic workbooks still differ from Excel on values:
+  - `INDIRECT` / `OFFSET` range and blank-reference edge cases (`015`, `016`)
+- **Strict display parity (`68/90`):** Host Excel locale separators and date/time/duration number formats on formula results still differ from ClearGrid's en-US display output.
 - **DOM grid ceiling in Studio:** 2D row/column virtualization helps, but aggressive jump-scrolling in WebView2 hits HTML `<table>` reflow limits. Locked 60+ FPS requires moving the grid to `<canvas>`.
 - **Monolith files in Studio:** `crates/cleargrid-studio/src/studio_state.rs` (`6,015` lines) and `crates/cleargrid-studio/ui/app.js` (`3,869` lines) still need splitting before larger refactors.
 - **Synthetic corpus only so far:** The 100-workbook corpus is clean-room generated. Testing against a real public `.xlsx` corpus is pending.
@@ -210,9 +208,7 @@ For historical reference, **pre-Wave 1 Windows 11 baseline measurements** record
 
 ## Good First Issues
 
-- **Structured table references (`Table[Column]`):** Closes 5 of the 8 remaining corpus diffs.
-- **`INDIRECT` / `OFFSET` edge cases:** Closes 2 corpus diffs.
-- **`SUBTOTAL(109)` and hidden rows/cols/merges:** Preserve metadata on Studio open/round-trip (closes 2 corpus diffs).
+- **`INDIRECT` / `OFFSET` edge cases:** Closes the 2 remaining corpus diffs (`015`, `016`).
 - **`<canvas>` grid renderer in Studio:** Replace the DOM `<table>` grid to clear the WebView2 reflow ceiling.
 - **Real public `.xlsx` corpus:** Add redistributable real-world `.xlsx` test files alongside the synthetic corpus.
 

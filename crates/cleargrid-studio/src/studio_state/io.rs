@@ -306,8 +306,16 @@ impl StudioState {
                 cells,
                 cell_styles,
                 merges: ex.merged.iter().map(|&(a, b, c, d)| range_a1(a, b, c, d)).collect(),
-                hidden_rows: ex.hidden_rows.iter().copied().collect(),
-                hidden_cols: ex.hidden_cols.iter().copied().collect(),
+                hidden_rows: ex
+                    .hidden_rows
+                    .iter()
+                    .filter_map(|&r| Row0::new(r).and_then(Row1::try_from).ok().map(Row1::get))
+                    .collect(),
+                hidden_cols: ex
+                    .hidden_cols
+                    .iter()
+                    .filter_map(|&c| Col0::new(c).and_then(Col1::try_from).ok().map(Col1::get))
+                    .collect(),
                 col_widths,
                 auto_filter: ex.filter_range.map(|(a, b, c, d)| range_a1(a, b, c, d)),
                 freeze_rows: ex.freeze_rows,
@@ -513,6 +521,34 @@ impl StudioState {
                 if let Ok(col1) = Col1::new(c1) {
                     let c0 = Col0::from(col1).get();
                     ex.col_widths.insert(c0, (w * 7.5).round().clamp(40.0, 480.0) as u32);
+                }
+            }
+            for &r1 in &sh.hidden_rows {
+                if let Ok(row1) = Row1::new(r1) {
+                    ex.hidden_rows.insert(Row0::from(row1).get());
+                }
+            }
+            for &c1 in &sh.hidden_cols {
+                if let Ok(col1) = Col1::new(c1) {
+                    ex.hidden_cols.insert(Col0::from(col1).get());
+                }
+            }
+            for m in &sh.merges {
+                if let Some((r0, c0, r1, c1)) = parse_range(m) {
+                    if let (Ok(sr), Ok(sc), Ok(er), Ok(ec)) = (
+                        Row0::new(r0).and_then(Row1::try_from),
+                        Col0::new(c0).and_then(Col1::try_from),
+                        Row0::new(r1).and_then(Row1::try_from),
+                        Col0::new(c1).and_then(Col1::try_from),
+                    ) {
+                        let range = CellRange1::new(sr, sc, er, ec);
+                        let (nr0, nr1) = range.row_bounds_0_inclusive();
+                        let (nc0, nc1) = range.col_bounds_0_inclusive();
+                        let bounds = (nr0.get(), nc0.get(), nr1.get(), nc1.get());
+                        if !ex.merged.contains(&bounds) {
+                            ex.merged.push(bounds);
+                        }
+                    }
                 }
             }
             ex.filter_range = sh.auto_filter.as_deref().and_then(parse_range);

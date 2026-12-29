@@ -1173,8 +1173,8 @@ fn parse_sheet_xml(
     }
 
     if let Some(af_pos) = xml.find("<autoFilter ") {
-        if let Some(end) = xml[af_pos..].find("/>") {
-            let tag = &xml[af_pos..af_pos + end + 2];
+        if let Some(end) = xml[af_pos..].find('>') {
+            let tag = &xml[af_pos..af_pos + end + 1];
             sheet.auto_filter = extract_attr(tag, "ref").map(|s| xml_unescape(&s));
         }
     }
@@ -1269,7 +1269,12 @@ fn parse_sheet_xml(
             "dataValidations" => sheet.data_validations_xml = Some(raw),
             "hyperlinks" => sheet.hyperlinks_xml = Some(raw),
             "tableParts" => sheet.table_parts_xml = Some(raw),
-            "sheetData" | "sheetViews" | "cols" | "autoFilter" | "mergeCells"
+            "autoFilter" => {
+                if !raw.trim_end().ends_with("/>") {
+                    sheet.extra_sheet_xml.push(raw);
+                }
+            }
+            "sheetData" | "sheetViews" | "cols" | "mergeCells"
             | "conditionalFormatting" | "drawing" | "legacyDrawing" => {}
             _ => sheet.extra_sheet_xml.push(raw),
         }
@@ -2727,11 +2732,18 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
             push_sheet(&mut pieces, worksheet_rank("sheetProtection"), raw.clone());
         }
         if let Some(af) = &s.auto_filter {
-            push_sheet(
-                &mut pieces,
-                worksheet_rank("autoFilter"),
-                format!("<autoFilter ref=\"{}\"/>", xml_escape(af)),
-            );
+            let has_raw_af = s.extra_sheet_xml.iter().any(|x| {
+                let open = x.trim_start().split('>').next().unwrap_or(x);
+                open.starts_with("<autoFilter")
+                    && extract_attr(open, "ref").as_deref() == Some(af.as_str())
+            });
+            if !has_raw_af {
+                push_sheet(
+                    &mut pieces,
+                    worksheet_rank("autoFilter"),
+                    format!("<autoFilter ref=\"{}\"/>", xml_escape(af)),
+                );
+            }
         }
         if !s.merges.is_empty() {
             let mut m = format!("<mergeCells count=\"{}\">", s.merges.len());
@@ -2770,6 +2782,17 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
         }
         for raw in &s.extra_sheet_xml {
             let local = tag_local_of_element(raw);
+            if local == "autoFilter" {
+                let open = raw.trim_start().split('>').next().unwrap_or(raw);
+                let matches_af = s
+                    .auto_filter
+                    .as_deref()
+                    .zip(extract_attr(open, "ref"))
+                    .is_some_and(|(af, r)| af == r);
+                if !matches_af {
+                    continue;
+                }
+            }
             let rank = worksheet_rank(&local);
             push_sheet(&mut pieces, rank, raw.clone());
         }
