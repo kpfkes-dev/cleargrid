@@ -5,38 +5,10 @@ use engine_core::{normalize_number, CellError, CellValue};
 use std::cell::Cell;
 
 thread_local! {
+    // Kept as a thread-local test/oracle override for NOW/TODAY/RAND* so standalone
+    // `CoreFunctions::call` and live evaluators share deterministic mode without
+    // threading a separate mode flag through every worksheet function signature.
     static DETERMINISTIC_OVERRIDE: Cell<Option<bool>> = const { Cell::new(None) };
-    static DATE_1904_SYSTEM: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Switches the active workbook date system for subsequent evaluations on this thread.
-pub fn set_date_system_1904(enabled: bool) {
-    DATE_1904_SYSTEM.with(|c| c.set(enabled));
-}
-
-/// Returns true when the 1904 date system is active for this thread.
-pub fn is_date_1904() -> bool {
-    DATE_1904_SYSTEM.with(|c| c.get())
-}
-
-/// RAII guard that switches the thread-local workbook date system on entry and
-/// restores the previous value on drop (including during panic unwinding).
-pub struct DateSystem1904Guard {
-    prev: bool,
-}
-
-impl Drop for DateSystem1904Guard {
-    fn drop(&mut self) {
-        set_date_system_1904(self.prev);
-    }
-}
-
-/// Enters a scope with the 1904 date system set to `enabled`, restoring the
-/// previous thread-local value when the returned guard is dropped.
-pub fn enter_date_system_1904(enabled: bool) -> DateSystem1904Guard {
-    let prev = is_date_1904();
-    set_date_system_1904(enabled);
-    DateSystem1904Guard { prev }
 }
 
 /// Returns true when deterministic clock/RNG mode is active (tests/oracle).
@@ -325,47 +297,5 @@ pub fn matches_criteria(val: &CellValue, criteria: &CellValue) -> bool {
         "<" => cmp_text_ci(&val_str, rhs) == std::cmp::Ordering::Less,
         "<=" => cmp_text_ci(&val_str, rhs) != std::cmp::Ordering::Greater,
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::panic::{catch_unwind, AssertUnwindSafe};
-
-    #[test]
-    fn date_system_1904_guard_restores_previous_on_scope_exit() {
-        set_date_system_1904(false);
-        {
-            let _guard = enter_date_system_1904(true);
-            assert!(is_date_1904());
-        }
-        assert!(!is_date_1904());
-
-        set_date_system_1904(true);
-        {
-            let _outer = enter_date_system_1904(false);
-            assert!(!is_date_1904());
-            {
-                let _inner = enter_date_system_1904(true);
-                assert!(is_date_1904());
-            }
-            assert!(!is_date_1904());
-        }
-        assert!(is_date_1904());
-        set_date_system_1904(false);
-    }
-
-    #[test]
-    fn date_system_1904_guard_restores_on_panic_unwind() {
-        set_date_system_1904(true);
-        let result = catch_unwind(AssertUnwindSafe(|| {
-            let _guard = enter_date_system_1904(false);
-            assert!(!is_date_1904());
-            panic!("simulated evaluation panic");
-        }));
-        assert!(result.is_err());
-        assert!(is_date_1904());
-        set_date_system_1904(false);
     }
 }

@@ -75,6 +75,17 @@ pub fn broadcast_get(v: &CellValue, r: usize, c: usize) -> CellValue {
 pub trait FunctionHandler {
     fn call(&self, name: &str, args: &[CellValue]) -> Option<CellValue>;
 
+    /// Like [`FunctionHandler::call`], passing whether the active workbook uses
+    /// the 1904 date system (`date1904="1"`).
+    fn call_with_date_system(
+        &self,
+        name: &str,
+        args: &[CellValue],
+        _date_1904: bool,
+    ) -> Option<CellValue> {
+        self.call(name, args)
+    }
+
     /// Optional hook allowing handlers to evaluate special-form / higher-order
     /// formulas (`LET`, `LAMBDA`, `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`,
     /// `MAKEARRAY`, `GROUPBY`, `PIVOTBY`) against a live sheet-aware evaluator.
@@ -145,6 +156,10 @@ pub trait EvalContext {
     /// In that context unprefixed post-2007 ("future") functions resolve to `#NAME?`
     /// unless they carry the `_xlfn.` / `_xlws.` prefix, matching Excel's behavior.
     fn is_xlsx_formula(&self) -> bool {
+        false
+    }
+    /// Whether the active workbook uses the 1904 date system (`date1904="1"`).
+    fn is_date_1904(&self) -> bool {
         false
     }
 }

@@ -5,21 +5,29 @@ use engine_core::{CellError, CellValue};
 use crate::helpers::{as_number, as_text};
 
 pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
+    dispatch_with_date_system(name, args, false)
+}
+
+pub fn dispatch_with_date_system(
+    name: &str,
+    args: &[CellValue],
+    date_1904: bool,
+) -> Option<CellValue> {
     let res = match name {
         // Date/Time (1900 date system preserving legacy slot 60 = 1900-02-29)
-        "DATE" => fn_date(args),
-        "YEAR" => fn_ymd_part(args, 0),
-        "MONTH" => fn_ymd_part(args, 1),
-        "DAY" => fn_ymd_part(args, 2),
+        "DATE" => fn_date(args, date_1904),
+        "YEAR" => fn_ymd_part(args, 0, date_1904),
+        "MONTH" => fn_ymd_part(args, 1, date_1904),
+        "DAY" => fn_ymd_part(args, 2, date_1904),
         "TIME" => fn_time(args),
         "HOUR" => fn_hms_part(args, 0),
         "MINUTE" => fn_hms_part(args, 1),
         "SECOND" => fn_hms_part(args, 2),
         "DAYS" => fn_days(args),
-        "EOMONTH" => fn_eomonth(args),
-        "EDATE" => fn_edate(args),
-        "WEEKDAY" => fn_weekday(args),
-        "ISOWEEKNUM" => fn_isoweeknum(args),
+        "EOMONTH" => fn_eomonth(args, date_1904),
+        "EDATE" => fn_edate(args, date_1904),
+        "WEEKDAY" => fn_weekday(args, date_1904),
+        "ISOWEEKNUM" => fn_isoweeknum(args, date_1904),
 
         // Financial
         "PV" => fn_pv(args),
@@ -97,7 +105,12 @@ pub(crate) const DATE_1904_OFFSET: i64 = 1462;
 
 /// Converts civil (y, m, d) to the active workbook date system serial.
 /// In the 1900 system this preserves legacy slot 60 = 1900-02-29.
-pub(crate) fn civil_to_serial_1900(mut y: i32, mut m: i32, d: i32) -> Result<i64, CellError> {
+pub(crate) fn civil_to_serial_1900(
+    mut y: i32,
+    mut m: i32,
+    d: i32,
+    date_1904: bool,
+) -> Result<i64, CellError> {
     if (0..1900).contains(&y) {
         y += 1900;
     }
@@ -120,7 +133,7 @@ pub(crate) fn civil_to_serial_1900(mut y: i32, mut m: i32, d: i32) -> Result<i64
         }
         serial
     };
-    let serial = if crate::helpers::is_date_1904() {
+    let serial = if date_1904 {
         serial_1900 - DATE_1904_OFFSET
     } else {
         serial_1900
@@ -131,11 +144,14 @@ pub(crate) fn civil_to_serial_1900(mut y: i32, mut m: i32, d: i32) -> Result<i64
     Ok(serial)
 }
 
-pub(crate) fn serial_1900_to_civil(serial: i64) -> Result<(i32, u32, u32), CellError> {
+pub(crate) fn serial_1900_to_civil(
+    serial: i64,
+    date_1904: bool,
+) -> Result<(i32, u32, u32), CellError> {
     if serial < 0 {
         return Err(CellError::Num);
     }
-    let serial_1900 = if crate::helpers::is_date_1904() {
+    let serial_1900 = if date_1904 {
         serial + DATE_1904_OFFSET
     } else {
         serial
@@ -151,17 +167,17 @@ pub(crate) fn serial_1900_to_civil(serial: i64) -> Result<(i32, u32, u32), CellE
     Ok(civil_from_days(epoch + adj))
 }
 
-fn fn_date(args: &[CellValue]) -> Result<CellValue, CellError> {
+fn fn_date(args: &[CellValue], date_1904: bool) -> Result<CellValue, CellError> {
     if args.len() < 3 { return Err(CellError::Value); }
     let y = as_number(&args[0])?.trunc() as i32;
     let m = as_number(&args[1])?.trunc() as i32;
     let d = as_number(&args[2])?.trunc() as i32;
-    Ok(CellValue::number(civil_to_serial_1900(y, m, d)? as f64))
+    Ok(CellValue::number(civil_to_serial_1900(y, m, d, date_1904)? as f64))
 }
 
-fn fn_ymd_part(args: &[CellValue], part: u8) -> Result<CellValue, CellError> {
+fn fn_ymd_part(args: &[CellValue], part: u8, date_1904: bool) -> Result<CellValue, CellError> {
     let serial = as_number(args.first().ok_or(CellError::Value)?)?.floor() as i64;
-    let (y, m, d) = serial_1900_to_civil(serial)?;
+    let (y, m, d) = serial_1900_to_civil(serial, date_1904)?;
     Ok(CellValue::number(match part {
         0 => y as f64,
         1 => m as f64,
@@ -195,36 +211,36 @@ fn fn_days(args: &[CellValue]) -> Result<CellValue, CellError> {
     Ok(CellValue::number(as_number(&args[0])? - as_number(&args[1])?))
 }
 
-fn fn_eomonth(args: &[CellValue]) -> Result<CellValue, CellError> {
+fn fn_eomonth(args: &[CellValue], date_1904: bool) -> Result<CellValue, CellError> {
     if args.len() < 2 { return Err(CellError::Value); }
     let serial = as_number(&args[0])?.floor() as i64;
     let months = as_number(&args[1])?.trunc() as i32;
-    let (mut y, m, _) = serial_1900_to_civil(serial)?;
+    let (mut y, m, _) = serial_1900_to_civil(serial, date_1904)?;
     let mut tm = m as i32 + months;
     while tm < 1 { tm += 12; y -= 1; }
     while tm > 12 { tm -= 12; y += 1; }
     let d = days_in_month_gregorian(y, tm as u32) as i32;
-    Ok(CellValue::number(civil_to_serial_1900(y, tm, d)? as f64))
+    Ok(CellValue::number(civil_to_serial_1900(y, tm, d, date_1904)? as f64))
 }
 
-fn fn_edate(args: &[CellValue]) -> Result<CellValue, CellError> {
+fn fn_edate(args: &[CellValue], date_1904: bool) -> Result<CellValue, CellError> {
     if args.len() < 2 { return Err(CellError::Value); }
     let serial = as_number(&args[0])?.floor() as i64;
     let months = as_number(&args[1])?.trunc() as i32;
-    let (mut y, m, d) = serial_1900_to_civil(serial)?;
+    let (mut y, m, d) = serial_1900_to_civil(serial, date_1904)?;
     let mut tm = m as i32 + months;
     while tm < 1 { tm += 12; y -= 1; }
     while tm > 12 { tm -= 12; y += 1; }
     let max_d = days_in_month_gregorian(y, tm as u32);
-    Ok(CellValue::number(civil_to_serial_1900(y, tm, d.min(max_d) as i32)? as f64))
+    Ok(CellValue::number(civil_to_serial_1900(y, tm, d.min(max_d) as i32, date_1904)? as f64))
 }
 
-fn fn_weekday(args: &[CellValue]) -> Result<CellValue, CellError> {
+fn fn_weekday(args: &[CellValue], date_1904: bool) -> Result<CellValue, CellError> {
     let serial = as_number(args.first().ok_or(CellError::Value)?)?.floor() as i64;
     if serial < 0 {
         return Err(CellError::Num);
     }
-    let serial_1900 = if crate::helpers::is_date_1904() {
+    let serial_1900 = if date_1904 {
         serial + DATE_1904_OFFSET
     } else {
         serial
@@ -243,9 +259,9 @@ fn fn_weekday(args: &[CellValue]) -> Result<CellValue, CellError> {
     Ok(CellValue::number(val as f64))
 }
 
-fn fn_isoweeknum(args: &[CellValue]) -> Result<CellValue, CellError> {
+fn fn_isoweeknum(args: &[CellValue], date_1904: bool) -> Result<CellValue, CellError> {
     let serial = as_number(args.first().ok_or(CellError::Value)?)?.floor() as i64;
-    let (y, m, d) = serial_1900_to_civil(serial)?;
+    let (y, m, d) = serial_1900_to_civil(serial, date_1904)?;
     let days = days_from_civil(y, m, d);
     let iso_dow = ((days + 3).rem_euclid(7)) + 1; // Mon=1..Sun=7
     let thursday = days + (4 - iso_dow);

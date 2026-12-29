@@ -2,7 +2,7 @@
 
 use calc_graph::FunctionHandler;
 use engine_core::{CellError, CellValue};
-use functions_core::{enter_date_system_1904, CoreFunctions};
+use functions_core::CoreFunctions;
 
 fn call(name: &str, args: &[CellValue]) -> CellValue {
     CoreFunctions
@@ -22,12 +22,14 @@ fn assert_near(got: CellValue, expected: f64, tol: f64, label: &str) {
 
 #[test]
 fn text_respects_date1904_context() {
-    let _g = enter_date_system_1904(true);
     assert_eq!(
-        call(
-            "TEXT",
-            &[CellValue::number(17816.607951388887), CellValue::Text("ddd-mmm-yyy".into())]
-        ),
+        CoreFunctions
+            .call_with_date_system(
+                "TEXT",
+                &[CellValue::number(17816.607951388887), CellValue::Text("ddd-mmm-yyy".into())],
+                true,
+            )
+            .unwrap(),
         CellValue::Text("Sat-Oct-1952".into())
     );
 }
@@ -106,7 +108,6 @@ fn stats_2010_confidence_t_and_f_dist_trunc() {
 
 #[test]
 fn networkdays_intl_and_workday_intl_weekends_and_holidays() {
-    let _g = enter_date_system_1904(false);
     // 051 B44: NETWORKDAYS.INTL(41709, 41733, "1001000") == 18
     assert_eq!(
         call(

@@ -100,8 +100,13 @@ impl<'a> EvalContext for CalcCtx<'a> {
         CellValue::Empty
     }
 
+    fn is_date_1904(&self) -> bool {
+        self.state.pkg_date_system == DateSystem::Date1904
+    }
+
     fn call_function(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
-        self.fn_handler.call(name, args)
+        self.fn_handler
+            .call_with_date_system(name, args, self.is_date_1904())
     }
 }
 
@@ -396,9 +401,6 @@ impl StudioState {
     }
 
     pub fn recalc_all(&mut self) {
-        let _date_guard = functions_core::helpers::enter_date_system_1904(
-            self.pkg_date_system == DateSystem::Date1904,
-        );
         // Seed non-formula values into cache first
         let mut next_cache: BTreeMap<String, BTreeMap<(u32, u32), CellValue>> = BTreeMap::new();
         for name in &self.sheets_order {
@@ -969,9 +971,6 @@ impl StudioState {
         current: Option<CellCoord>,
         formula: &str,
     ) -> CellValue {
-        let _date_guard = functions_core::helpers::enter_date_system_1904(
-            self.pkg_date_system == DateSystem::Date1904,
-        );
         let stripped = formula.trim();
         let body = stripped.strip_prefix('=').unwrap_or(stripped);
         if let Some(sub) = self.eval_subtotal_respecting_hidden(sheet_idx, current, stripped) {
