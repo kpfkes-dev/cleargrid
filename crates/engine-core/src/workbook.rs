@@ -105,6 +105,35 @@ impl Sheet {
         }
         out
     }
+
+    /// Iterates all non-empty cells stored in this sheet whose coordinates fall inside `range`.
+    pub fn cells_in_range(&self, range: CellRange1) -> Vec<(CellCoord, CellValue)> {
+        let n = range.normalized();
+        let r0_min = n.start_row.to_zero_based().get();
+        let r0_max = n.end_row.to_zero_based().get();
+        let c0_min = n.start_col.to_zero_based().get();
+        let c0_max = n.end_col.to_zero_based().get();
+        let tr_min = r0_min / TILE_ROWS;
+        let tr_max = r0_max / TILE_ROWS;
+        let tc_min = c0_min / TILE_COLS;
+        let tc_max = c0_max / TILE_COLS;
+        let mut out = Vec::new();
+        for (&(tr, tc), tile) in &self.tiles {
+            if tr < tr_min || tr > tr_max || tc < tc_min || tc > tc_max {
+                continue;
+            }
+            for (&(lr, lc), val) in &tile.cells {
+                let r0 = tr * TILE_ROWS + u32::from(lr);
+                let c0 = tc * TILE_COLS + u32::from(lc);
+                if r0 >= r0_min && r0 <= r0_max && c0 >= c0_min && c0 <= c0_max {
+                    if let Ok(coord) = CellCoord::new(r0 + 1, c0 + 1) {
+                        out.push((coord, val.clone()));
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 /// Workbook- or sheet-scoped named range definition.

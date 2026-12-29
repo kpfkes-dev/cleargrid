@@ -347,8 +347,11 @@ pub fn audit_workbook_risk_with_errors(
             }
             formula_count += 1;
 
-            // 2. Inline error codes inside formula
-            if let Some(&err) = ERROR_CODES.iter().find(|&&c| upper.contains(c)) {
+            let body_no_strings = strip_string_literals(&trimmed[1..]);
+            let upper_no_strings = body_no_strings.to_ascii_uppercase();
+
+            // 2. Inline error codes inside formula (ignoring string literals)
+            if let Some(&err) = ERROR_CODES.iter().find(|&&c| upper_no_strings.contains(c)) {
                 error_cells += 1;
                 flagged_error_locs.insert(loc.clone());
                 findings.push(RiskFinding {
@@ -359,8 +362,8 @@ pub fn audit_workbook_risk_with_errors(
                 });
             }
 
-            // 3. Volatile functions
-            if let Some(vf) = find_called_fn(&upper, VOLATILE_FNS) {
+            // 3. Volatile functions (ignoring string literals)
+            if let Some(vf) = find_called_fn(&upper_no_strings, VOLATILE_FNS) {
                 volatile_formulas += 1;
                 findings.push(RiskFinding {
                     severity: RiskSeverity::Warning,
@@ -370,10 +373,11 @@ pub fn audit_workbook_risk_with_errors(
                 });
             }
 
-            // 4. External workbook / network links
-            let has_ext_book = upper.contains('[') && upper.contains(']');
-            let has_url = upper.contains("HTTP://") || upper.contains("HTTPS://");
-            let net_fn = find_called_fn(&upper, NETWORK_FNS);
+            // 4. External workbook / network links (ignoring string literals and table structured refs)
+            let has_ext_book = has_external_workbook_ref(&body_no_strings);
+            let has_url =
+                upper_no_strings.contains("HTTP://") || upper_no_strings.contains("HTTPS://");
+            let net_fn = find_called_fn(&upper_no_strings, NETWORK_FNS);
             if has_ext_book || has_url || net_fn.is_some() {
                 external_links += 1;
                 findings.push(RiskFinding {
@@ -467,6 +471,108 @@ pub fn audit_workbook_risk_with_errors(
         hidden_sheets,
         findings,
     }
+}
+
+/// Replaces the contents of Excel double-quoted string literals (`"..."`, with `""` escapes)
+/// with empty quotes `""` so downstream lexical scans never match inside strings.
+fn strip_string_literals(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
+    let mut in_str = false;
+    while let Some(ch) = chars.next() {
+        if in_str {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                } else {
+                    in_str = false;
+                    out.push('"');
+                }
+            }
+        } else if ch == '"' {
+            in_str = true;
+            out.push('"');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Detects external workbook references (`[Book.xlsx]Sheet1!A1`, `'[Book.xlsx]Sheet 1'!A1`,
+/// `[1]Sheet1!A1`) without flagging structured table references (`Table1[Sales]`).
+fn has_external_workbook_ref(body_no_strings: &str) -> bool {
+    let bytes = body_no_strings.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'\'' {
+            // Single-quoted sheet prefix: `'[Book.xlsx]Sheet 1'!A1`
+            i += 1;
+            let mut saw_bracket_pair = false;
+            let mut bracket_depth = 0usize;
+            while i < bytes.len() {
+                if bytes[i] == b'\'' {
+                    if bytes.get(i + 1) == Some(&b'\'') {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    if saw_bracket_pair && bytes.get(i) == Some(&b'!') {
+                        return true;
+                    }
+                    break;
+                }
+                if bytes[i] == b'[' {
+                    bracket_depth += 1;
+                } else if bytes[i] == b']' && bracket_depth > 0 {
+                    bracket_depth -= 1;
+                    if bracket_depth == 0 {
+                        saw_bracket_pair = true;
+                    }
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'[' {
+            let mut depth = 0usize;
+            let mut j = i;
+            let mut closed = false;
+            while j < bytes.len() {
+                if bytes[j] == b'[' {
+                    depth += 1;
+                } else if bytes[j] == b']' {
+                    depth -= 1;
+                    j += 1;
+                    if depth == 0 {
+                        closed = true;
+                        break;
+                    }
+                    continue;
+                }
+                j += 1;
+            }
+            if closed {
+                // Unquoted external workbook ref is followed by sheet name(s) and `!`.
+                let mut k = j;
+                while k < bytes.len() {
+                    let b = bytes[k];
+                    if b == b'!' {
+                        return true;
+                    }
+                    if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':') {
+                        k += 1;
+                    } else {
+                        break;
+                    }
+                }
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 fn find_called_fn<'a>(upper_formula: &str, fns: &'a [&'a str]) -> Option<&'a str> {

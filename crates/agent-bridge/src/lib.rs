@@ -52,6 +52,7 @@ pub enum BridgeError {
     ParseError,
     BranchExists,
     BranchNotFound,
+    SheetNotFound,
     Conflict,
 }
 
@@ -61,6 +62,7 @@ impl BridgeError {
             Self::ReadOnlyMode => -32001,
             Self::BranchExists => -32002,
             Self::BranchNotFound => -32003,
+            Self::SheetNotFound => -32004,
             Self::Conflict => -32009,
             Self::InvalidParams => -32602,
             Self::MethodNotFound => -32601,
@@ -73,6 +75,7 @@ impl BridgeError {
             Self::ReadOnlyMode => "READ_ONLY_MODE",
             Self::BranchExists => "BRANCH_EXISTS",
             Self::BranchNotFound => "BRANCH_NOT_FOUND",
+            Self::SheetNotFound => "SHEET_NOT_FOUND",
             Self::Conflict => "CONFLICT",
             Self::InvalidParams => "INVALID_PARAMS",
             Self::MethodNotFound => "METHOD_NOT_FOUND",
@@ -94,6 +97,8 @@ pub(crate) struct EditDelta {
 pub struct BridgeSession {
     mode: PermissionMode,
     pub(crate) cells: BTreeMap<String, String>,
+    pub(crate) sheet_order: Vec<String>,
+    pub(crate) active_sheet: Option<String>,
     pub(crate) tables: Vec<TableMeta>,
     pub(crate) named_ranges: Vec<NamedRangeMeta>,
     pub(crate) hidden_sheets: BTreeSet<String>,
@@ -113,6 +118,8 @@ impl BridgeSession {
         Self {
             mode: PermissionMode::ReadOnly,
             cells: BTreeMap::new(),
+            sheet_order: Vec::new(),
+            active_sheet: None,
             tables: Vec::new(),
             named_ranges: Vec::new(),
             hidden_sheets: BTreeSet::new(),
@@ -120,6 +127,33 @@ impl BridgeSession {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
+    }
+
+    /// Registers a worksheet name in workbook tab order (preserving empty sheets).
+    pub fn register_sheet(&mut self, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        if !self.sheet_order.iter().any(|s| s.eq_ignore_ascii_case(trimmed)) {
+            self.sheet_order.push(trimmed.to_owned());
+        }
+    }
+
+    /// Sets the active/default sheet used when MCP calls omit `sheet`.
+    pub fn set_active_sheet(&mut self, name: &str) {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            self.active_sheet = None;
+            return;
+        }
+        self.register_sheet(trimmed);
+        self.active_sheet = Some(trimmed.to_owned());
+    }
+
+    /// Returns the explicitly configured active sheet, if any.
+    pub fn active_sheet(&self) -> Option<&str> {
+        self.active_sheet.as_deref()
     }
 
     pub fn mode(&self) -> PermissionMode {

@@ -3,7 +3,8 @@
 use std::cmp::Ordering;
 
 use engine_core::{
-    normalize_number, parse_a1_ref, CellCoord, CellError, CellRange1, CellValue,
+    col_label_to_index, normalize_number, parse_a1_ref, CellCoord, CellError, CellRange1,
+    CellValue, Col1, Row1,
 };
 use formula_parser::{parse_formula, BinaryOp, Expr, SheetPrefix, UnaryOp};
 
@@ -161,6 +162,14 @@ pub trait EvalContext {
     /// Whether the active workbook uses the 1904 date system (`date1904="1"`).
     fn is_date_1904(&self) -> bool {
         false
+    }
+    /// Returns all non-empty cells within `range` on `sheet` (used for sparse/whole-column ranges).
+    fn populated_cells_in_range(
+        &self,
+        _sheet: usize,
+        _range: CellRange1,
+    ) -> Option<Vec<(CellCoord, CellValue)>> {
+        None
     }
 }
 
@@ -464,7 +473,30 @@ pub fn eval_arg_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
         right,
     } = expr
     {
-        if let (
+        if let Some(res) = resolve_range_endpoints(left, right, ctx) {
+            return match res {
+                Ok((sh, range)) => eval_range_values(sh, range, ctx),
+                Err(e) => CellValue::Error(e),
+            };
+        }
+    }
+    eval_expr(expr, ctx)
+}
+
+/// Parses an optional `$`-prefixed Excel column reference (`A`, `$A`, `XFD`, ...).
+pub fn parse_whole_col_ref(raw: &str) -> Option<Col1> {
+    let label = raw.strip_prefix('$').unwrap_or(raw);
+    let idx = col_label_to_index(label).ok()?;
+    Col1::new(idx).ok()
+}
+
+fn resolve_range_endpoints(
+    left: &Expr,
+    right: &Expr,
+    ctx: &dyn EvalContext,
+) -> Option<Result<(usize, CellRange1), CellError>> {
+    match (left, right) {
+        (
             Expr::CellRef {
                 sheet: l_sheet,
                 cell: l_cell,
@@ -473,27 +505,51 @@ pub fn eval_arg_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
                 sheet: r_sheet,
                 cell: r_cell,
             },
-        ) = (left.as_ref(), right.as_ref())
-        {
+        ) => {
             let sh = match resolve_sheet_prefix(l_sheet, ctx) {
                 Ok(s) => s,
-                Err(e) => return CellValue::Error(e),
+                Err(e) => return Some(Err(e)),
             };
             if let Some(rs) = r_sheet {
                 if let Err(e) = resolve_sheet_prefix(&Some(rs.clone()), ctx) {
-                    return CellValue::Error(e);
+                    return Some(Err(e));
                 }
             }
-            let range = CellRange1::new(
-                l_cell.coord.row,
-                l_cell.coord.col,
-                r_cell.coord.row,
-                r_cell.coord.col,
-            );
-            return eval_range_values(sh, range, ctx);
+            Some(Ok((
+                sh,
+                CellRange1::new(
+                    l_cell.coord.row,
+                    l_cell.coord.col,
+                    r_cell.coord.row,
+                    r_cell.coord.col,
+                ),
+            )))
         }
+        (
+            Expr::Name {
+                sheet: l_sheet,
+                name: l_name,
+            },
+            Expr::Name {
+                sheet: r_sheet,
+                name: r_name,
+            },
+        ) => {
+            let l_col = parse_whole_col_ref(l_name)?;
+            let r_col = parse_whole_col_ref(r_name)?;
+            let sh = match resolve_sheet_prefix(l_sheet, ctx) {
+                Ok(s) => s,
+                Err(e) => return Some(Err(e)),
+            };
+            if let Some(rs) = r_sheet {
+                if let Err(e) = resolve_sheet_prefix(&Some(rs.clone()), ctx) {
+                    return Some(Err(e));
+                }
+            }
+            Some(Ok((sh, CellRange1::new(Row1::MIN, l_col, Row1::MAX, r_col))))
+        }
+        _ => None,
     }
-    eval_expr(expr, ctx)
 }
 
 fn eval_range_values(sh: usize, range: CellRange1, ctx: &dyn EvalContext) -> CellValue {
@@ -501,6 +557,17 @@ fn eval_range_values(sh: usize, range: CellRange1, ctx: &dyn EvalContext) -> Cel
     let rows = norm.row_count() as usize;
     let cols = norm.col_count() as usize;
     if rows.checked_mul(cols).map_or(true, |n| n > MAX_ARRAY_CELLS) {
+        if let Some(cells) = ctx.populated_cells_in_range(sh, norm) {
+            if cells.is_empty() {
+                return CellValue::Empty;
+            }
+            if cells.len() > MAX_ARRAY_CELLS {
+                return CellValue::Error(CellError::Num);
+            }
+            let values: Vec<CellValue> = cells.into_iter().map(|(_, v)| v).collect();
+            return CellValue::array(1, values.len(), values)
+                .unwrap_or(CellValue::Error(CellError::Value));
+        }
         return CellValue::Error(CellError::Num);
     }
     let mut values = Vec::with_capacity(rows * cols);
@@ -540,6 +607,9 @@ fn extract_ref_rect(expr: &Expr, ctx: &dyn EvalContext) -> Result<(usize, CellRa
             left,
             right,
         } => {
+            if let Some(res) = resolve_range_endpoints(left, right, ctx) {
+                return res.map(|(sh, range)| (sh, range.normalized()));
+            }
             let (sh_l, r_l) = extract_ref_rect(left, ctx)?;
             let (_, r_r) = extract_ref_rect(right, ctx)?;
             let r1 = r_l.start_row.min(r_r.start_row);
@@ -623,31 +693,57 @@ fn eval_filtered_range(
     let norm = range.normalized();
     let rows = norm.end_row.get().saturating_sub(norm.start_row.get()) + 1;
     let cols = norm.end_col.get().saturating_sub(norm.start_col.get()) + 1;
-    if u64::from(rows) * u64::from(cols) > MAX_ARRAY_CELLS as u64 {
-        return CellValue::Error(CellError::Num);
-    }
     let mut vals = Vec::new();
-    for r in norm.start_row.get()..=norm.end_row.get() {
-        if skip_hidden_all && ctx.is_row_hidden(sheet, r) {
-            continue;
+    if u64::from(rows) * u64::from(cols) > MAX_ARRAY_CELLS as u64 {
+        let Some(cells) = ctx.populated_cells_in_range(sheet, norm) else {
+            return CellValue::Error(CellError::Num);
+        };
+        if cells.len() > MAX_ARRAY_CELLS {
+            return CellValue::Error(CellError::Num);
         }
-        if skip_hidden_filter && ctx.is_row_filter_hidden(sheet, r) {
-            continue;
-        }
-        for c in norm.start_col.get()..=norm.end_col.get() {
-            if let Ok(coord) = CellCoord::new(r, c) {
-                if skip_nested_subtotal {
-                    if let Some(f) = ctx.get_cell_formula(sheet, coord) {
-                        if is_nested_subtotal_formula(&f, skip_nested_aggregate) {
-                            continue;
-                        }
+        for (coord, v) in cells {
+            let r = coord.row.get();
+            if skip_hidden_all && ctx.is_row_hidden(sheet, r) {
+                continue;
+            }
+            if skip_hidden_filter && ctx.is_row_filter_hidden(sheet, r) {
+                continue;
+            }
+            if skip_nested_subtotal {
+                if let Some(f) = ctx.get_cell_formula(sheet, coord) {
+                    if is_nested_subtotal_formula(&f, skip_nested_aggregate) {
+                        continue;
                     }
                 }
-                let v = ctx.get_cell(sheet, coord);
-                if ignore_errors && matches!(v, CellValue::Error(_)) {
-                    continue;
+            }
+            if ignore_errors && matches!(v, CellValue::Error(_)) {
+                continue;
+            }
+            vals.push(v);
+        }
+    } else {
+        for r in norm.start_row.get()..=norm.end_row.get() {
+            if skip_hidden_all && ctx.is_row_hidden(sheet, r) {
+                continue;
+            }
+            if skip_hidden_filter && ctx.is_row_filter_hidden(sheet, r) {
+                continue;
+            }
+            for c in norm.start_col.get()..=norm.end_col.get() {
+                if let Ok(coord) = CellCoord::new(r, c) {
+                    if skip_nested_subtotal {
+                        if let Some(f) = ctx.get_cell_formula(sheet, coord) {
+                            if is_nested_subtotal_formula(&f, skip_nested_aggregate) {
+                                continue;
+                            }
+                        }
+                    }
+                    let v = ctx.get_cell(sheet, coord);
+                    if ignore_errors && matches!(v, CellValue::Error(_)) {
+                        continue;
+                    }
+                    vals.push(v);
                 }
-                vals.push(v);
             }
         }
     }
@@ -697,34 +793,20 @@ fn eval_filtered_arg(
             left,
             right,
         } => {
-            if let (
-                Expr::CellRef {
-                    sheet: l_sheet,
-                    cell: l_cell,
-                },
-                Expr::CellRef { cell: r_cell, .. },
-            ) = (left.as_ref(), right.as_ref())
-            {
-                let sh = match resolve_sheet_prefix(l_sheet, ctx) {
-                    Ok(s) => s,
-                    Err(e) => return CellValue::Error(e),
+            if let Some(res) = resolve_range_endpoints(left, right, ctx) {
+                return match res {
+                    Ok((sh, range)) => eval_filtered_range(
+                        sh,
+                        range,
+                        skip_hidden_all,
+                        skip_hidden_filter,
+                        skip_nested_subtotal,
+                        skip_nested_aggregate,
+                        ignore_errors,
+                        ctx,
+                    ),
+                    Err(e) => CellValue::Error(e),
                 };
-                let range = CellRange1::new(
-                    l_cell.coord.row,
-                    l_cell.coord.col,
-                    r_cell.coord.row,
-                    r_cell.coord.col,
-                );
-                return eval_filtered_range(
-                    sh,
-                    range,
-                    skip_hidden_all,
-                    skip_hidden_filter,
-                    skip_nested_subtotal,
-                    skip_nested_aggregate,
-                    ignore_errors,
-                    ctx,
-                );
             }
             eval_arg_expr(expr, ctx)
         }

@@ -108,6 +108,53 @@ impl<'a> EvalContext for CalcCtx<'a> {
         self.fn_handler
             .call_with_date_system(name, args, self.is_date_1904())
     }
+
+    fn populated_cells_in_range(
+        &self,
+        sheet: usize,
+        range: CellRange1,
+    ) -> Option<Vec<(CellCoord, CellValue)>> {
+        let sheet_name = self.state.sheets_order.get(sheet)?;
+        let (r0_min, r0_max) = range.row_bounds_0_inclusive();
+        let (c0_min, c0_max) = range.col_bounds_0_inclusive();
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        if let Some(cache) = self.state.calc_cache.get(sheet_name) {
+            for (&(r0, c0), val) in cache {
+                if r0 >= r0_min.get()
+                    && r0 <= r0_max.get()
+                    && c0 >= c0_min.get()
+                    && c0 <= c0_max.get()
+                {
+                    if let (Ok(rr), Ok(cc)) = (Row0::new(r0), Col0::new(c0)) {
+                        if let Ok(coord) = CellCoord::from_zero_based(rr, cc) {
+                            seen.insert((r0, c0));
+                            out.push((coord, val.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ex) = self.state.extras.get(sheet_name) {
+            for (&(r0, c0), raw) in &ex.raw_cells {
+                if seen.contains(&(r0, c0)) || raw.starts_with('=') {
+                    continue;
+                }
+                if r0 >= r0_min.get()
+                    && r0 <= r0_max.get()
+                    && c0 >= c0_min.get()
+                    && c0 <= c0_max.get()
+                {
+                    if let (Ok(rr), Ok(cc)) = (Row0::new(r0), Col0::new(c0)) {
+                        if let Ok(coord) = CellCoord::from_zero_based(rr, cc) {
+                            out.push((coord, parse_raw_to_cell_value(raw)));
+                        }
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
 }
 
 impl<'a> CalcCtx<'a> {
@@ -279,19 +326,23 @@ impl StudioState {
                                 rc.coord.row,
                                 rc.coord.col,
                             );
-                            let (r0, r1) = range.row_bounds_0_inclusive();
-                            let (c0, c1) = range.col_bounds_0_inclusive();
-                            let cells =
-                                i64::from(range.row_count()) * i64::from(range.col_count());
-                            if cells <= 50_000 {
-                                for r in r0.get()..=r1.get() {
-                                    for c in c0.get()..=c1.get() {
-                                        out.insert((si, (r, c)));
-                                    }
-                                }
-                            } else {
-                                out.insert((si, (r0.get(), c0.get())));
-                                out.insert((si, (r1.get(), c1.get())));
+                            self.insert_range_precedents(si, range, out);
+                        }
+                    } else if let (
+                        formula_parser::Expr::Name {
+                            sheet: ls,
+                            name: ln,
+                        },
+                        formula_parser::Expr::Name { name: rn, .. },
+                    ) = (left.as_ref(), right.as_ref())
+                    {
+                        if let (Some(lc), Some(rc)) = (
+                            calc_graph::parse_whole_col_ref(ln),
+                            calc_graph::parse_whole_col_ref(rn),
+                        ) {
+                            if let Some(si) = self.resolve_sheet_prefix_idx(ls, active_sheet) {
+                                let range = CellRange1::new(Row1::MIN, lc, Row1::MAX, rc);
+                                self.insert_range_precedents(si, range, out);
                             }
                         }
                     }
@@ -338,66 +389,126 @@ impl StudioState {
         out.into_iter().collect()
     }
 
-    fn eval_fixed_point(
-        &mut self,
-        formula_nodes: &BTreeMap<(usize, (u32, u32)), String>,
-        exclude: &BTreeSet<(usize, (u32, u32))>,
-        max_passes: usize,
-        timings: &mut BTreeMap<String, BTreeMap<(u32, u32), u64>>,
+    fn insert_range_precedents(
+        &self,
+        sheet_idx: usize,
+        range: CellRange1,
+        out: &mut BTreeSet<(usize, (u32, u32))>,
     ) {
-        let ordered: Vec<((usize, (u32, u32)), String)> = formula_nodes
-            .iter()
-            .filter(|(n, _)| !exclude.contains(n))
-            .map(|(n, r)| (*n, r.clone()))
-            .collect();
-        if ordered.is_empty() {
-            return;
-        }
-        for pass in 0..max_passes {
-            let mut changed = false;
-            for &((s_idx, rc), ref raw) in &ordered {
-                let t0 = Instant::now();
-                let cur_coord = Row0::new(rc.0)
-                    .ok()
-                    .zip(Col0::new(rc.1).ok())
-                    .and_then(|(r, c)| CellCoord::from_zero_based(r, c).ok());
-                let val = self.eval_formula_in_sheet_at(s_idx, cur_coord, raw);
-                let us = t0.elapsed().as_micros() as u64;
-                let sheet_name = self
-                    .sheets_order
-                    .get(s_idx)
-                    .cloned()
-                    .unwrap_or_default();
-                timings
-                    .entry(sheet_name.clone())
-                    .or_default()
-                    .insert(rc, us.max(1));
-                let prev = self
-                    .calc_cache
-                    .get(&sheet_name)
-                    .and_then(|m| m.get(&rc))
-                    .cloned();
-                if let CellValue::Array { rows, cols, values } = val {
-                    if self.apply_spill_anchor(&sheet_name, rc, rows, cols, values) {
-                        changed = true;
-                    }
-                } else {
-                    if self.clear_spill_origin(&sheet_name, rc) {
-                        changed = true;
-                    }
-                    if prev.as_ref() != Some(&val) {
-                        changed = true;
-                        self.calc_cache
-                            .entry(sheet_name)
-                            .or_default()
-                            .insert(rc, val);
+        let (r0, r1) = range.row_bounds_0_inclusive();
+        let (c0, c1) = range.col_bounds_0_inclusive();
+        let cells = i64::from(range.row_count()) * i64::from(range.col_count());
+        if cells <= 50_000 {
+            for r in r0.get()..=r1.get() {
+                for c in c0.get()..=c1.get() {
+                    out.insert((sheet_idx, (r, c)));
+                }
+            }
+        } else if let Some(sheet_name) = self.sheets_order.get(sheet_idx) {
+            if let Some(ex) = self.extras.get(sheet_name) {
+                for &(r, c) in ex.raw_cells.keys() {
+                    if r >= r0.get() && r <= r1.get() && c >= c0.get() && c <= c1.get() {
+                        out.insert((sheet_idx, (r, c)));
                     }
                 }
             }
-            if !changed && pass >= 1 {
-                break;
+        }
+    }
+
+    fn eval_ordered_nodes(
+        &mut self,
+        ordered: &[(usize, (u32, u32))],
+        formula_nodes: &BTreeMap<(usize, (u32, u32)), String>,
+        timings: &mut BTreeMap<String, BTreeMap<(u32, u32), u64>>,
+    ) -> (bool, bool) {
+        let mut changed = false;
+        let mut spilled = false;
+        for &(s_idx, rc) in ordered {
+            let Some(raw) = formula_nodes.get(&(s_idx, rc)) else {
+                continue;
+            };
+            let raw = raw.clone();
+            let t0 = Instant::now();
+            let cur_coord = Row0::new(rc.0)
+                .ok()
+                .zip(Col0::new(rc.1).ok())
+                .and_then(|(r, c)| CellCoord::from_zero_based(r, c).ok());
+            let val = self.eval_formula_in_sheet_at(s_idx, cur_coord, &raw);
+            let us = t0.elapsed().as_micros() as u64;
+            let sheet_name = self
+                .sheets_order
+                .get(s_idx)
+                .cloned()
+                .unwrap_or_default();
+            timings
+                .entry(sheet_name.clone())
+                .or_default()
+                .insert(rc, us.max(1));
+            let prev = self
+                .calc_cache
+                .get(&sheet_name)
+                .and_then(|m| m.get(&rc))
+                .cloned();
+            if let CellValue::Array { rows, cols, values } = val {
+                if self.apply_spill_anchor(&sheet_name, rc, rows, cols, values) {
+                    changed = true;
+                    spilled = true;
+                }
+            } else {
+                if self.clear_spill_origin(&sheet_name, rc) {
+                    changed = true;
+                    spilled = true;
+                }
+                if prev.as_ref() != Some(&val) {
+                    changed = true;
+                    self.calc_cache
+                        .entry(sheet_name)
+                        .or_default()
+                        .insert(rc, val);
+                }
             }
         }
+        (changed, spilled)
+    }
+
+    fn formula_needs_fixpoint(raw: &str) -> bool {
+        let body = raw.trim().strip_prefix('=').unwrap_or(raw.trim());
+        let Ok(ast) = formula_parser::parse_formula(body) else {
+            return true;
+        };
+        let mut stack = vec![&ast];
+        while let Some(node) = stack.pop() {
+            match node {
+                formula_parser::Expr::Name { .. } => return true,
+                formula_parser::Expr::CellRef {
+                    sheet: Some(formula_parser::SheetPrefix::Range3D { .. }),
+                    ..
+                } => return true,
+                formula_parser::Expr::FuncCall { name, args } => {
+                    let up = name.to_ascii_uppercase();
+                    if matches!(up.as_str(), "INDIRECT" | "OFFSET") {
+                        return true;
+                    }
+                    for a in args {
+                        stack.push(a);
+                    }
+                }
+                formula_parser::Expr::Unary { expr, .. } => stack.push(expr),
+                formula_parser::Expr::Binary { left, right, .. } => {
+                    stack.push(left);
+                    stack.push(right);
+                }
+                formula_parser::Expr::Array(rows) => {
+                    for row in rows {
+                        for e in row {
+                            stack.push(e);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     pub fn recalc_all(&mut self) {
@@ -461,10 +572,12 @@ impl StudioState {
             .filter_map(|(&node, &d)| if d == 0 { Some(node) } else { None })
             .collect();
         let mut resolved: BTreeSet<(usize, (u32, u32))> = BTreeSet::new();
+        let mut topo_order: Vec<(usize, (u32, u32))> = Vec::with_capacity(formula_nodes.len());
         while let Some(node) = ready.pop() {
             if !resolved.insert(node) {
                 continue;
             }
+            topo_order.push(node);
             if let Some(deps) = dependents_map.get(&node) {
                 for &dep in deps {
                     if let Some(d) = remaining_deps.get_mut(&dep) {
@@ -502,10 +615,12 @@ impl StudioState {
             .filter_map(|(&n, &c)| if c == 0 { Some(n) } else { None })
             .collect();
         let mut non_cycle: BTreeSet<(usize, (u32, u32))> = BTreeSet::new();
+        let mut cycle_deps_order: Vec<(usize, (u32, u32))> = Vec::new();
         while let Some(node) = peel.pop() {
             if !non_cycle.insert(node) {
                 continue;
             }
+            cycle_deps_order.push(node);
             if let Some(ps) = prec_map.get(&node) {
                 for &p in ps {
                     if unresolved.contains(&p) && !non_cycle.contains(&p) {
@@ -521,19 +636,17 @@ impl StudioState {
                 }
             }
         }
+        cycle_deps_order.reverse();
         let cycle_nodes: BTreeSet<(usize, (u32, u32))> = unresolved
             .iter()
             .copied()
             .filter(|n| !non_cycle.contains(n))
             .collect();
-        let cycle_dependents: BTreeSet<(usize, (u32, u32))> = unresolved
-            .iter()
-            .copied()
-            .filter(|n| non_cycle.contains(n))
-            .collect();
         self.cycle_nodes = cycle_nodes.clone();
 
-        let max_passes = formula_nodes.len().saturating_mul(2).max(8).min(2048);
+        let has_dynamic_refs = formula_nodes
+            .values()
+            .any(|raw| Self::formula_needs_fixpoint(raw));
 
         if !cycle_nodes.is_empty() && self.settings.iterative {
             // Initialize circular cells to empty text (matching empty cached values)
@@ -545,7 +658,16 @@ impl StudioState {
                         .insert(rc, CellValue::Text(String::new()));
                 }
             }
-            self.eval_fixed_point(&formula_nodes, &cycle_nodes, max_passes, &mut timings);
+            let (_, mut spilled) = self.eval_ordered_nodes(&topo_order, &formula_nodes, &mut timings);
+            if has_dynamic_refs || spilled {
+                for _ in 0..8 {
+                    let (changed, sp) = self.eval_ordered_nodes(&topo_order, &formula_nodes, &mut timings);
+                    spilled |= sp;
+                    if !changed {
+                        break;
+                    }
+                }
+            }
             let cycle_list: Vec<(usize, (u32, u32))> = cycle_nodes.iter().copied().collect();
             let iter_count = self.settings.max_iter.max(1) as usize;
             for iter in 0..iter_count {
@@ -598,11 +720,17 @@ impl StudioState {
                     break;
                 }
             }
-            self.eval_fixed_point(&formula_nodes, &cycle_nodes, max_passes, &mut timings);
+            self.eval_ordered_nodes(&cycle_deps_order, &formula_nodes, &mut timings);
+            if has_dynamic_refs || spilled {
+                for _ in 0..8 {
+                    let (changed, _) = self.eval_ordered_nodes(&topo_order, &formula_nodes, &mut timings);
+                    if !changed {
+                        break;
+                    }
+                }
+            }
         } else if !cycle_nodes.is_empty() {
-            let mut forced: BTreeSet<(usize, (u32, u32))> = cycle_nodes.clone();
-            forced.extend(cycle_dependents.iter().copied());
-            for &(s_idx, rc) in &forced {
+            for &(s_idx, rc) in cycle_nodes.iter().chain(cycle_deps_order.iter()) {
                 if let Some(name) = self.sheets_order.get(s_idx) {
                     self.calc_cache
                         .entry(name.clone())
@@ -610,14 +738,25 @@ impl StudioState {
                         .insert(rc, CellValue::Text(String::new()));
                 }
             }
-            self.eval_fixed_point(&formula_nodes, &forced, max_passes, &mut timings);
+            let (_, spilled) = self.eval_ordered_nodes(&topo_order, &formula_nodes, &mut timings);
+            if has_dynamic_refs || spilled {
+                for _ in 0..8 {
+                    let (changed, _) = self.eval_ordered_nodes(&topo_order, &formula_nodes, &mut timings);
+                    if !changed {
+                        break;
+                    }
+                }
+            }
         } else {
-            self.eval_fixed_point(
-                &formula_nodes,
-                &BTreeSet::new(),
-                max_passes,
-                &mut timings,
-            );
+            let (_, spilled) = self.eval_ordered_nodes(&topo_order, &formula_nodes, &mut timings);
+            if has_dynamic_refs || spilled {
+                for _ in 0..8 {
+                    let (changed, _) = self.eval_ordered_nodes(&topo_order, &formula_nodes, &mut timings);
+                    if !changed {
+                        break;
+                    }
+                }
+            }
         }
 
         for name in &self.sheets_order {
@@ -1068,5 +1207,56 @@ impl StudioState {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recalc_all_3000_row_chain_evaluates_in_topo_order() {
+        let mut st = StudioState::new_demo();
+        st.create_from_template("file.new_blank");
+        let sh = st.active_sheet.clone();
+        {
+            let ex = st.extras.get_mut(&sh).unwrap();
+            ex.raw_cells.clear();
+            ex.raw_cells.insert((0, 0), "1".to_owned());
+            for r in 1..3000u32 {
+                ex.raw_cells.insert((r, 0), format!("=A{r}+1"));
+            }
+        }
+        let t0 = Instant::now();
+        st.recalc_all();
+        let elapsed = t0.elapsed();
+        assert_eq!(
+            st.calc_cache.get(&sh).and_then(|m| m.get(&(2999, 0))),
+            Some(&CellValue::Number(3000.0))
+        );
+        assert!(
+            elapsed.as_secs() < 5,
+            "3000-row chain took too long: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn recalc_all_sum_whole_column_without_cache() {
+        let mut st = StudioState::new_demo();
+        st.create_from_template("file.new_blank");
+        let sh = st.active_sheet.clone();
+        {
+            let ex = st.extras.get_mut(&sh).unwrap();
+            ex.raw_cells.clear();
+            ex.raw_cells.insert((0, 0), "10".to_owned());
+            ex.raw_cells.insert((1, 0), "20".to_owned());
+            ex.raw_cells.insert((2, 0), "=A1+A2".to_owned());
+            ex.raw_cells.insert((0, 1), "=SUM(A:A)".to_owned());
+        }
+        st.recalc_all();
+        assert_eq!(
+            st.calc_cache.get(&sh).and_then(|m| m.get(&(0, 1))),
+            Some(&CellValue::Number(60.0))
+        );
     }
 }

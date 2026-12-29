@@ -119,3 +119,90 @@ fn agile_aes256_decrypt_round_trip_and_multi_segment() {
     // Invalid CFB container must fail cleanly.
     assert!(decrypt_agile_xlsx(b"not a cfb", "pw").is_err());
 }
+
+fn build_crafted_agile_cfb(key_data_salt: &[u8], pw_salt: &[u8], spin_count: u32, enc_kv: &[u8]) -> Vec<u8> {
+    let enc_vhi = vec![0u8; 16];
+    let enc_vhv = vec![0u8; 64];
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<encryption xmlns="http://schemas.microsoft.com/office/2006/encryption" xmlns:p="http://schemas.microsoft.com/office/2006/keyEncryptor/password">
+  <keyData saltSize="{kd_len}" blockSize="16" keyBits="256" hashSize="64" cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="SHA512" saltValue="{kd_salt}"/>
+  <keyEncryptors>
+    <keyEncryptor uri="http://schemas.microsoft.com/office/2006/keyEncryptor/password">
+      <p:encryptedKey spinCount="{spin}" saltSize="{pw_len}" blockSize="16" keyBits="256" hashSize="64" cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="SHA512" saltValue="{pw_s}" encryptedVerifierHashInput="{vhi}" encryptedVerifierHashValue="{vhv}" encryptedKeyValue="{kv}"/>
+    </keyEncryptor>
+  </keyEncryptors>
+</encryption>"#,
+        kd_len = key_data_salt.len(),
+        kd_salt = B64.encode(key_data_salt),
+        spin = spin_count,
+        pw_len = pw_salt.len(),
+        pw_s = B64.encode(pw_salt),
+        vhi = B64.encode(&enc_vhi),
+        vhv = B64.encode(&enc_vhv),
+        kv = B64.encode(enc_kv),
+    );
+    let mut enc_info = Vec::new();
+    enc_info.extend_from_slice(&4u16.to_le_bytes());
+    enc_info.extend_from_slice(&4u16.to_le_bytes());
+    enc_info.extend_from_slice(&0x40u32.to_le_bytes());
+    enc_info.extend_from_slice(xml.as_bytes());
+
+    let mut enc_pkg = Vec::new();
+    enc_pkg.extend_from_slice(&16u64.to_le_bytes());
+    enc_pkg.extend_from_slice(&[0u8; 16]);
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut comp = cfb::CompoundFile::create(&mut cursor).unwrap();
+        comp.create_stream("/EncryptionInfo").unwrap().write_all(&enc_info).unwrap();
+        comp.create_stream("/EncryptedPackage").unwrap().write_all(&enc_pkg).unwrap();
+        comp.flush().unwrap();
+    }
+    cursor.into_inner()
+}
+
+#[test]
+fn agile_decrypt_rejects_short_salts_short_key_and_excessive_spin_count() {
+    let valid_salt = [1u8; 16];
+    let valid_kv = [2u8; 32];
+
+    // Short pw_salt must return Err without panicking.
+    let short_pw = build_crafted_agile_cfb(&valid_salt, &[1u8; 4], 10, &valid_kv);
+    assert!(decrypt_agile_xlsx(&short_pw, "pw").is_err());
+
+    // Short key_data_salt must return Err without panicking.
+    let short_kd = build_crafted_agile_cfb(&[1u8; 8], &valid_salt, 10, &valid_kv);
+    assert!(decrypt_agile_xlsx(&short_kd, "pw").is_err());
+
+    // Short encryptedKeyValue must return Err without panicking.
+    let short_kv = build_crafted_agile_cfb(&valid_salt, &valid_salt, 10, &[2u8; 16]);
+    assert!(decrypt_agile_xlsx(&short_kv, "pw").is_err());
+
+    // Excessive spin_count must fail immediately with Err.
+    let huge_spin = build_crafted_agile_cfb(&valid_salt, &valid_salt, u32::MAX, &valid_kv);
+    let err = decrypt_agile_xlsx(&huge_spin, "pw").unwrap_err();
+    assert!(format!("{err:?}").contains("spinCount"));
+}
+
+#[test]
+fn write_file_atomic_creates_overwrites_and_cleans_temp() {
+    let dir = std::env::temp_dir().join(format!("cleargrid_atomic_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("book.xlsx");
+
+    xlsx_io::write_file_atomic(&target, b"first").unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"first");
+
+    xlsx_io::write_file_atomic(&target, b"second-payload").unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"second-payload");
+
+    let entries: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries, vec!["book.xlsx"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

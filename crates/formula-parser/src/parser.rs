@@ -5,6 +5,12 @@ use engine_core::{parse_a1_ref, CellError};
 use crate::ast::{BinaryOp, Expr, SheetPrefix, UnaryOp};
 use crate::lexer::{tokenize, Token, TokenKind};
 
+/// Maximum allowed nesting depth for parenthesized expressions, function calls,
+/// and unary operator chains.
+/// Kept at 128 (2× Excel's 64-level function nesting limit) so even unoptimized
+/// debug builds on Windows' 2 MB thread stack reject deeply nested input cleanly.
+pub const MAX_PARSE_DEPTH: usize = 128;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseError {
     Empty,
@@ -19,7 +25,11 @@ pub fn parse_formula(input: &str) -> Result<Expr, ParseError> {
         return Err(ParseError::Empty);
     }
     let tokens = tokenize(body).map_err(ParseError::Syntax)?;
-    let mut p = Parser { tokens, pos: 0 };
+    let mut p = Parser {
+        tokens,
+        pos: 0,
+        depth: 0,
+    };
     let expr = p.parse_comparison()?;
     if !matches!(p.peek().kind, TokenKind::Eof) {
         return Err(ParseError::Syntax(format!(
@@ -33,9 +43,23 @@ pub fn parse_formula(input: &str) -> Result<Expr, ParseError> {
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
+    fn enter_depth(&mut self) -> Result<(), ParseError> {
+        self.depth += 1;
+        if self.depth > MAX_PARSE_DEPTH {
+            return Err(ParseError::Syntax(format!(
+                "formula nesting exceeds maximum depth of {MAX_PARSE_DEPTH}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn leave_depth(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
     fn peek(&self) -> &Token {
         &self.tokens[self.pos]
     }
@@ -54,19 +78,32 @@ impl Parser {
     }
 
     fn parse_comparison(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_concat()?;
+        self.parse_binary_prec(1)
+    }
+
+    fn parse_binary_prec(&mut self, min_prec: u8) -> Result<Expr, ParseError> {
+        let mut left = self.parse_unary_or_postfix()?;
         loop {
-            let op = match self.peek().kind {
-                TokenKind::Eq => BinaryOp::Eq,
-                TokenKind::Ne => BinaryOp::Ne,
-                TokenKind::Lt => BinaryOp::Lt,
-                TokenKind::Gt => BinaryOp::Gt,
-                TokenKind::Le => BinaryOp::Le,
-                TokenKind::Ge => BinaryOp::Ge,
+            let (op, prec) = match self.peek().kind {
+                TokenKind::Eq => (BinaryOp::Eq, 1),
+                TokenKind::Ne => (BinaryOp::Ne, 1),
+                TokenKind::Lt => (BinaryOp::Lt, 1),
+                TokenKind::Gt => (BinaryOp::Gt, 1),
+                TokenKind::Le => (BinaryOp::Le, 1),
+                TokenKind::Ge => (BinaryOp::Ge, 1),
+                TokenKind::Amp => (BinaryOp::Concat, 2),
+                TokenKind::Plus => (BinaryOp::Add, 3),
+                TokenKind::Minus => (BinaryOp::Sub, 3),
+                TokenKind::Star => (BinaryOp::Mul, 4),
+                TokenKind::Slash => (BinaryOp::Div, 4),
+                TokenKind::Caret => (BinaryOp::Pow, 5),
                 _ => break,
             };
+            if prec < min_prec {
+                break;
+            }
             self.bump();
-            let right = self.parse_concat()?;
+            let right = self.parse_binary_prec(prec + 1)?;
             left = Expr::Binary {
                 op,
                 left: Box::new(left),
@@ -76,74 +113,7 @@ impl Parser {
         Ok(left)
     }
 
-    fn parse_concat(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_add()?;
-        while matches!(self.peek().kind, TokenKind::Amp) {
-            self.bump();
-            let right = self.parse_add()?;
-            left = Expr::Binary {
-                op: BinaryOp::Concat,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
-        }
-        Ok(left)
-    }
-
-    fn parse_add(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_mul()?;
-        loop {
-            let op = match self.peek().kind {
-                TokenKind::Plus => BinaryOp::Add,
-                TokenKind::Minus => BinaryOp::Sub,
-                _ => break,
-            };
-            self.bump();
-            let right = self.parse_mul()?;
-            left = Expr::Binary {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
-        }
-        Ok(left)
-    }
-
-    fn parse_mul(&mut self) -> Result<Expr, ParseError> {
-        let mut left = self.parse_pow()?;
-        loop {
-            let op = match self.peek().kind {
-                TokenKind::Star => BinaryOp::Mul,
-                TokenKind::Slash => BinaryOp::Div,
-                _ => break,
-            };
-            self.bump();
-            let right = self.parse_pow()?;
-            left = Expr::Binary {
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
-        }
-        Ok(left)
-    }
-
-    fn parse_pow(&mut self) -> Result<Expr, ParseError> {
-        // Unary and percent bind tighter than `^` for spreadsheet parity (`-2^2 == (-2)^2`).
-        let mut left = self.parse_percent()?;
-        while matches!(self.peek().kind, TokenKind::Caret) {
-            self.bump();
-            let right = self.parse_percent()?;
-            left = Expr::Binary {
-                op: BinaryOp::Pow,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
-        }
-        Ok(left)
-    }
-
-    fn parse_percent(&mut self) -> Result<Expr, ParseError> {
+    fn parse_unary_or_postfix(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_unary()?;
         while matches!(self.peek().kind, TokenKind::Percent) {
             self.bump();
@@ -156,33 +126,35 @@ impl Parser {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
-        match self.peek().kind {
-            TokenKind::Plus => {
-                self.bump();
-                let expr = self.parse_unary()?;
-                Ok(Expr::Unary {
-                    op: UnaryOp::Plus,
-                    expr: Box::new(expr),
-                })
-            }
-            TokenKind::Minus => {
-                self.bump();
-                let expr = self.parse_unary()?;
-                Ok(Expr::Unary {
-                    op: UnaryOp::Neg,
-                    expr: Box::new(expr),
-                })
-            }
-            TokenKind::At => {
-                self.bump();
-                let expr = self.parse_unary()?;
-                Ok(Expr::Unary {
-                    op: UnaryOp::ImplicitIntersect,
-                    expr: Box::new(expr),
-                })
-            }
-            _ => self.parse_intersect(),
+        let mut ops = Vec::new();
+        loop {
+            let op = match self.peek().kind {
+                TokenKind::Plus => UnaryOp::Plus,
+                TokenKind::Minus => UnaryOp::Neg,
+                TokenKind::At => UnaryOp::ImplicitIntersect,
+                _ => break,
+            };
+            self.bump();
+            self.enter_depth()?;
+            ops.push(op);
         }
+        let mut expr = match self.parse_intersect() {
+            Ok(e) => e,
+            Err(err) => {
+                for _ in ops {
+                    self.leave_depth();
+                }
+                return Err(err);
+            }
+        };
+        for op in ops.into_iter().rev() {
+            self.leave_depth();
+            expr = Expr::Unary {
+                op,
+                expr: Box::new(expr),
+            };
+        }
+        Ok(expr)
     }
 
     fn parse_intersect(&mut self) -> Result<Expr, ParseError> {
@@ -224,28 +196,103 @@ impl Parser {
         Ok(expr)
     }
 
+    fn parse_paren_expr(&mut self) -> Result<Expr, ParseError> {
+        self.bump(); // '('
+        self.enter_depth()?;
+        let mut expr = match self.parse_comparison() {
+            Ok(e) => e,
+            Err(err) => {
+                self.leave_depth();
+                return Err(err);
+            }
+        };
+        while matches!(self.peek().kind, TokenKind::Comma) {
+            self.bump();
+            let right = match self.parse_comparison() {
+                Ok(r) => r,
+                Err(err) => {
+                    self.leave_depth();
+                    return Err(err);
+                }
+            };
+            expr = Expr::Binary {
+                op: BinaryOp::Union,
+                left: Box::new(expr),
+                right: Box::new(right),
+            };
+        }
+        if !matches!(self.peek().kind, TokenKind::RParen) {
+            self.leave_depth();
+            return Err(ParseError::Syntax("expected ')'".to_owned()));
+        }
+        self.bump();
+        self.leave_depth();
+        Ok(expr)
+    }
+
+    fn parse_func_call(&mut self, name: String) -> Result<Expr, ParseError> {
+        self.bump(); // '('
+        self.enter_depth()?;
+        let mut args = Vec::new();
+        if !matches!(self.peek().kind, TokenKind::RParen) {
+            loop {
+                if matches!(self.peek().kind, TokenKind::Comma | TokenKind::RParen) {
+                    args.push(Expr::Missing);
+                } else {
+                    match self.parse_comparison() {
+                        Ok(arg) => args.push(arg),
+                        Err(err) => {
+                            self.leave_depth();
+                            return Err(err);
+                        }
+                    }
+                }
+                if matches!(self.peek().kind, TokenKind::Comma) {
+                    self.bump();
+                    continue;
+                }
+                break;
+            }
+        }
+        if !matches!(self.peek().kind, TokenKind::RParen) {
+            self.leave_depth();
+            return Err(ParseError::Syntax("expected ')' in function call".to_owned()));
+        }
+        self.bump();
+        self.leave_depth();
+        Ok(Expr::FuncCall {
+            name: name.to_ascii_uppercase(),
+            args,
+        })
+    }
+
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
-        match self.peek().kind.clone() {
+        match &self.peek().kind {
             TokenKind::Number(n) => {
+                let n = *n;
                 self.bump();
                 Ok(Expr::Number(n))
             }
-            TokenKind::Text(s) => {
-                self.bump();
-                Ok(Expr::Text(s))
-            }
+            TokenKind::Text(_) => match self.bump().kind {
+                TokenKind::Text(s) => Ok(Expr::Text(s)),
+                _ => unreachable!(),
+            },
             TokenKind::Error(e) => {
+                let e = *e;
                 self.bump();
                 Ok(Expr::Error(e))
             }
-            TokenKind::StructuredSpec(spec) => {
+            TokenKind::StructuredSpec(_) => {
                 // External workbook reference prefix: `[1]Sheet1!A1` or `[book.xlsx]Sheet1!A1`.
-                if matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                let is_ext_sheet = matches!(self.peek_at(1).kind, TokenKind::Ident(_))
                     && (matches!(self.peek_at(2).kind, TokenKind::Bang)
                         || (matches!(self.peek_at(2).kind, TokenKind::Colon)
-                            && matches!(self.peek_at(4).kind, TokenKind::Bang)))
-                {
-                    self.bump();
+                            && matches!(self.peek_at(4).kind, TokenKind::Bang)));
+                let spec = match self.bump().kind {
+                    TokenKind::StructuredSpec(s) => s,
+                    _ => unreachable!(),
+                };
+                if is_ext_sheet {
                     let sheet_ident = match self.bump().kind {
                         TokenKind::Ident(s) => s,
                         _ => unreachable!(),
@@ -253,79 +300,39 @@ impl Parser {
                     let prefix = self.parse_sheet_prefix_tail(format!("{spec}{sheet_ident}"))?;
                     return self.parse_sheet_target(prefix);
                 }
-                self.bump();
                 Ok(Expr::StructuredRef {
                     table: None,
                     specifier: spec,
                 })
             }
             TokenKind::LBrace => self.parse_array_literal(),
-            TokenKind::LParen => {
-                self.bump();
-                let mut expr = self.parse_comparison()?;
-                while matches!(self.peek().kind, TokenKind::Comma) {
-                    self.bump();
-                    let right = self.parse_comparison()?;
-                    expr = Expr::Binary {
-                        op: BinaryOp::Union,
-                        left: Box::new(expr),
-                        right: Box::new(right),
-                    };
-                }
-                if !matches!(self.peek().kind, TokenKind::RParen) {
-                    return Err(ParseError::Syntax("expected ')'".to_owned()));
-                }
-                self.bump();
-                Ok(expr)
-            }
-            TokenKind::QuotedSheet(sheet_name) => {
-                self.bump();
+            TokenKind::LParen => self.parse_paren_expr(),
+            TokenKind::QuotedSheet(_) => {
+                let sheet_name = match self.bump().kind {
+                    TokenKind::QuotedSheet(s) => s,
+                    _ => unreachable!(),
+                };
                 let prefix = self.parse_sheet_prefix_tail(sheet_name)?;
                 self.parse_sheet_target(prefix)
             }
-            TokenKind::Ident(ident) => {
-                // Sheet prefix (`Sheet1!A1`) or 3D sheet span (`Sheet1:Sheet3!A1:B2`).
-                if matches!(self.peek_at(1).kind, TokenKind::Bang)
+            TokenKind::Ident(_) => {
+                let is_sheet = matches!(self.peek_at(1).kind, TokenKind::Bang)
                     || (matches!(self.peek_at(1).kind, TokenKind::Colon)
-                        && matches!(self.peek_at(3).kind, TokenKind::Bang))
-                {
-                    self.bump();
+                        && matches!(self.peek_at(3).kind, TokenKind::Bang));
+                let is_call = matches!(self.peek_at(1).kind, TokenKind::LParen);
+                let is_structured = matches!(self.peek_at(1).kind, TokenKind::StructuredSpec(_));
+                let ident = match self.bump().kind {
+                    TokenKind::Ident(s) => s,
+                    _ => unreachable!(),
+                };
+                if is_sheet {
                     let prefix = self.parse_sheet_prefix_tail(ident)?;
                     return self.parse_sheet_target(prefix);
                 }
-
-                // Function call (`SUM(...)`).
-                if matches!(self.peek_at(1).kind, TokenKind::LParen) {
-                    self.bump();
-                    self.bump(); // '('
-                    let mut args = Vec::new();
-                    if !matches!(self.peek().kind, TokenKind::RParen) {
-                        loop {
-                            if matches!(self.peek().kind, TokenKind::Comma | TokenKind::RParen) {
-                                args.push(Expr::Missing);
-                            } else {
-                                args.push(self.parse_comparison()?);
-                            }
-                            if matches!(self.peek().kind, TokenKind::Comma) {
-                                self.bump();
-                                continue;
-                            }
-                            break;
-                        }
-                    }
-                    if !matches!(self.peek().kind, TokenKind::RParen) {
-                        return Err(ParseError::Syntax("expected ')' in function call".to_owned()));
-                    }
-                    self.bump();
-                    return Ok(Expr::FuncCall {
-                        name: ident.to_ascii_uppercase(),
-                        args,
-                    });
+                if is_call {
+                    return self.parse_func_call(ident);
                 }
-
-                // Structured reference (`Sales[Amount]`).
-                if matches!(self.peek_at(1).kind, TokenKind::StructuredSpec(_)) {
-                    self.bump();
+                if is_structured {
                     if let TokenKind::StructuredSpec(specifier) = self.bump().kind {
                         return Ok(Expr::StructuredRef {
                             table: Some(ident),
@@ -333,8 +340,6 @@ impl Parser {
                         });
                     }
                 }
-
-                self.bump();
                 if ident.eq_ignore_ascii_case("TRUE") {
                     Ok(Expr::Bool(true))
                 } else if ident.eq_ignore_ascii_case("FALSE") {

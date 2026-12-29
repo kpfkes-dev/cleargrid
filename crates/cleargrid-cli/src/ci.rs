@@ -432,7 +432,7 @@ fn run_xray(args: &[String]) -> i32 {
                 }
             }
         }
-        if let Err(e) = fs::write(p, baseline.to_json()) {
+        if let Err(e) = xlsx_io::write_file_atomic(p, baseline.to_json().as_bytes()) {
             eprintln!("error: failed to write baseline '{out_path}': {e}");
             return EXIT_ERR;
         }
@@ -517,7 +517,7 @@ fn has_active_error(report: &RiskReport, baseline: Option<&RiskBaseline>) -> boo
 }
 
 /// Evaluates a workbook package with `CalcEngine`, respecting `date1904` and structured table refs.
-fn eval_missing_values(pkg: &WorkbookPackage) -> BTreeMap<(usize, CellCoord), CellValue> {
+pub(crate) fn eval_missing_values(pkg: &WorkbookPackage) -> BTreeMap<(usize, CellCoord), CellValue> {
     let mut engine = CalcEngine::new(CalcConfig::default());
     for sh in &pkg.sheets {
         let Ok(si) = engine.add_sheet(sh.name.clone()) else {
@@ -1146,5 +1146,23 @@ mod tests {
         assert_eq!(computed.get(&(0, b1)), Some(&CellValue::Number(12.0)));
         assert_eq!(computed.get(&(0, b2)), Some(&CellValue::Number(40.0)));
         assert_eq!(computed.get(&(0, b3)), Some(&CellValue::Number(60.0)));
+    }
+
+    #[test]
+    fn eval_supports_sum_whole_column_without_cache() {
+        let mut pkg = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        let mut sh = SheetModel::new("Sheet1");
+        let a1 = CellCoord::new(1, 1).unwrap();
+        let a2 = CellCoord::new(2, 1).unwrap();
+        let a5 = CellCoord::new(5, 1).unwrap();
+        let b1 = CellCoord::new(1, 2).unwrap();
+        sh.set_cell(a1, CellValue::number(10.0), None);
+        sh.set_cell(a2, CellValue::number(20.0), None);
+        sh.set_cell(a5, CellValue::number(30.0), None);
+        sh.set_cell(b1, CellValue::Empty, Some("SUM(A:A)".to_owned()));
+        pkg.sheets.push(sh);
+
+        let computed = eval_missing_values(&pkg);
+        assert_eq!(computed.get(&(0, b1)), Some(&CellValue::Number(60.0)));
     }
 }

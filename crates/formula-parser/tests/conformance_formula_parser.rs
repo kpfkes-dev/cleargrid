@@ -74,3 +74,20 @@ fn arrays_functions_structured_refs_and_errors() {
     assert!(matches!(parse_formula("={1,2;3}"), Err(ParseError::Syntax(_))));
     assert!(matches!(parse_formula("={}"), Err(ParseError::Syntax(_))));
 }
+
+#[test]
+fn rejects_excessive_nesting_depth_without_stack_overflow() {
+    let n = 20_000usize;
+    let deep_parens = format!("={}1{}", "(".repeat(n), ")".repeat(n));
+    assert!(matches!(parse_formula(&deep_parens), Err(ParseError::Syntax(_))));
+
+    let deep_calls = format!("={}1{}", "SUM(".repeat(500), ")".repeat(500));
+    assert!(matches!(parse_formula(&deep_calls), Err(ParseError::Syntax(_))));
+
+    let deep_unary = format!("={}1", "-".repeat(1_000));
+    assert!(matches!(parse_formula(&deep_unary), Err(ParseError::Syntax(_))));
+
+    // Reasonable nesting within MAX_PARSE_DEPTH still parses.
+    let ok_parens = format!("={}1{}", "(".repeat(32), ")".repeat(32));
+    assert!(parse_formula(&ok_parens).is_ok());
+}

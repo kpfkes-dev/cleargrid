@@ -20,6 +20,8 @@ const VERIFIER_HASH_INPUT_KEY: [u8; 8] = [0xFE, 0xA7, 0xD2, 0x76, 0x3B, 0x4B, 0x
 const VERIFIER_HASH_VALUE_KEY: [u8; 8] = [0xD7, 0xAA, 0x0F, 0x6D, 0x30, 0x61, 0x34, 0x4E];
 const KEY_VALUE_KEY: [u8; 8] = [0x14, 0x6E, 0x0B, 0xE7, 0xAB, 0xAC, 0xD0, 0xD6];
 const SEGMENT_SIZE: usize = 4096;
+/// Upper bound on Agile Encryption `spinCount` to prevent CPU-exhaustion DoS on crafted files.
+pub const MAX_AGILE_SPIN_COUNT: u32 = 1_000_000;
 
 /// Encodes a password as UTF-16LE bytes per `[MS-OFFCRYPTO]` §2.3.4.11.
 pub fn encode_password_utf16le(password: &str) -> Vec<u8> {
@@ -135,6 +137,13 @@ pub fn decrypt_agile_xlsx(cfb_bytes: &[u8], password: &str) -> Result<Vec<u8>, P
         )));
     }
 
+    if info.spin_count > MAX_AGILE_SPIN_COUNT {
+        return Err(PackageError::CorruptZip(format!(
+            "Agile spinCount {} exceeds limit {}",
+            info.spin_count, MAX_AGILE_SPIN_COUNT
+        )));
+    }
+
     let key_data_salt = extract_key_data_salt(xml)?;
     let pw_salt = B64
         .decode(&info.salt_value)
@@ -149,6 +158,34 @@ pub fn decrypt_agile_xlsx(cfb_bytes: &[u8], password: &str) -> Result<Vec<u8>, P
         .decode(&info.encrypted_key_value)
         .map_err(|_| PackageError::CorruptZip("invalid base64 encryptedKeyValue".to_owned()))?;
 
+    if key_data_salt.len() < 16 {
+        return Err(PackageError::CorruptZip(format!(
+            "keyData saltValue too short: {} bytes (expected >= 16)",
+            key_data_salt.len()
+        )));
+    }
+    if pw_salt.len() < 16 {
+        return Err(PackageError::CorruptZip(format!(
+            "password saltValue too short: {} bytes (expected >= 16)",
+            pw_salt.len()
+        )));
+    }
+    if enc_vhi.is_empty() || enc_vhi.len() % 16 != 0 {
+        return Err(PackageError::CorruptZip(
+            "invalid encryptedVerifierHashInput length".to_owned(),
+        ));
+    }
+    if enc_vhv.is_empty() || enc_vhv.len() % 16 != 0 {
+        return Err(PackageError::CorruptZip(
+            "invalid encryptedVerifierHashValue length".to_owned(),
+        ));
+    }
+    if enc_kv.len() < 32 || enc_kv.len() % 16 != 0 {
+        return Err(PackageError::CorruptZip(
+            "invalid encryptedKeyValue length".to_owned(),
+        ));
+    }
+
     // Derive password keys and verify password
     let k_vhi = derive_agile_key(password, &pw_salt, info.spin_count, &VERIFIER_HASH_INPUT_KEY, 32);
     let k_vhv = derive_agile_key(password, &pw_salt, info.spin_count, &VERIFIER_HASH_VALUE_KEY, 32);
@@ -162,6 +199,11 @@ pub fn decrypt_agile_xlsx(cfb_bytes: &[u8], password: &str) -> Result<Vec<u8>, P
     }
 
     let secret_key = aes256_cbc_decrypt(&k_kv, &pw_salt[..16], &enc_kv)?;
+    if secret_key.len() < 32 {
+        return Err(PackageError::CorruptZip(
+            "decrypted key value too short (expected >= 32 bytes)".to_owned(),
+        ));
+    }
     let pkg_key = &secret_key[..32];
 
     // Read EncryptedPackage stream
