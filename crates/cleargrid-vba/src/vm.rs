@@ -513,8 +513,8 @@ impl<'a> RunState<'a> {
                 match obj {
                     VbaValue::RangeRef { sheet, coord } => match m.as_str() {
                         "VALUE" | "VALUE2" => Ok(VbaValue::from_cell_value(host.read_cell(sheet, coord))),
-                        "ROW" => Ok(VbaValue::Number(coord.row as f64)),
-                        "COLUMN" => Ok(VbaValue::Number(coord.col as f64)),
+                        "ROW" => Ok(VbaValue::Number(coord.row.get() as f64)),
+                        "COLUMN" => Ok(VbaValue::Number(coord.col.get() as f64)),
                         _ => Err(VbaError::Runtime(format!("unsupported member '.{member}'"))),
                     },
                     _ => Err(VbaError::Runtime(format!("member access '.{member}' on non-object"))),

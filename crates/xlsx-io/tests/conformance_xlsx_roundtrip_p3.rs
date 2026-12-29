@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use engine_core::{parse_a1_ref, CellValue, DateSystem};
+use engine_core::{parse_a1_ref, CellRange1, CellValue, Col1, DateSystem, Row1};
 use xlsx_io::{
     read_package, read_zip_store, write_package, write_zip_store, ChartAnchor, ChartSeriesSpec,
     PackageKind, SheetChartSpec, SheetModel, WorkbookPackage, ZipLimits,
@@ -252,10 +252,10 @@ fn relationship_driven_loading_and_lossless_xml_roundtrip() {
     assert_eq!(sh.chart_series[&0][1].title, "Actual");
     assert_eq!(
         (
-            sh.chart_series[&0][1].r0,
-            sh.chart_series[&0][1].c0,
-            sh.chart_series[&0][1].r1,
-            sh.chart_series[&0][1].c1
+            sh.chart_series[&0][1].range.start_row.get(),
+            sh.chart_series[&0][1].range.start_col.get(),
+            sh.chart_series[&0][1].range.end_row.get(),
+            sh.chart_series[&0][1].range.end_col.get(),
         ),
         (1, 3, 2, 3)
     );
@@ -344,10 +344,12 @@ fn direct_writer_uses_builtin_numfmt_ids_and_multi_series_anchors() {
     sh.charts.push(SheetChartSpec {
         title: "Multi".into(),
         chart_type: 1,
-        r0: 1,
-        c0: 2,
-        r1: 3,
-        c1: 2,
+        range: CellRange1::new(
+            Row1::new(1).unwrap(),
+            Col1::new(2).unwrap(),
+            Row1::new(3).unwrap(),
+            Col1::new(2).unwrap(),
+        ),
         pos_x: 74.0,
         pos_y: 40.0,
         width: 400.0,
@@ -358,17 +360,21 @@ fn direct_writer_uses_builtin_numfmt_ids_and_multi_series_anchors() {
         vec![
             ChartSeriesSpec {
                 title: "First".into(),
-                r0: 1,
-                c0: 2,
-                r1: 3,
-                c1: 2,
+                range: CellRange1::new(
+                    Row1::new(1).unwrap(),
+                    Col1::new(2).unwrap(),
+                    Row1::new(3).unwrap(),
+                    Col1::new(2).unwrap(),
+                ),
             },
             ChartSeriesSpec {
                 title: "Second".into(),
-                r0: 1,
-                c0: 3,
-                r1: 3,
-                c1: 3,
+                range: CellRange1::new(
+                    Row1::new(1).unwrap(),
+                    Col1::new(3).unwrap(),
+                    Row1::new(3).unwrap(),
+                    Col1::new(3).unwrap(),
+                ),
             },
         ],
     );
@@ -376,10 +382,12 @@ fn direct_writer_uses_builtin_numfmt_ids_and_multi_series_anchors() {
     sh.charts.push(SheetChartSpec {
         title: "Abs".into(),
         chart_type: 0,
-        r0: 1,
-        c0: 2,
-        r1: 3,
-        c1: 2,
+        range: CellRange1::new(
+            Row1::new(1).unwrap(),
+            Col1::new(2).unwrap(),
+            Row1::new(3).unwrap(),
+            Col1::new(2).unwrap(),
+        ),
         pos_x: 200.0,
         pos_y: 100.0,
         width: 300.0,

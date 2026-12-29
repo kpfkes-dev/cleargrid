@@ -7,7 +7,7 @@ use auditing_views::{
     audit_workbook_risk, evaluate_formula_steps, xray_trace_formula, RiskSeverity, RiskSheetInput,
 };
 use calc_graph::{EvalContext, FunctionHandler};
-use engine_core::{CellCoord, CellError, CellValue, DateSystem, NamedRange};
+use engine_core::{CellCoord, CellError, CellRange1, CellValue, Col0, Col1, DateSystem, NamedRange, Row0, Row1};
 use functions_core::CoreFunctions;
 use i18n_locales::{locale_spec, supported_locales, Direction, LocaleSpec};
 use serde_json::{json, Value};

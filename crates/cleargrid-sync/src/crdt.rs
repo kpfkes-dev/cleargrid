@@ -193,8 +193,8 @@ pub fn encode_ops_jsonl(ops: &[CellOp]) -> String {
         out.push_str(&format!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             op.key.sheet,
-            op.key.coord.row,
-            op.key.coord.col,
+            op.key.coord.row.get(),
+            op.key.coord.col.get(),
             op.ts.wall_ms,
             op.ts.logical,
             node,

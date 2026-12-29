@@ -10,8 +10,8 @@ pub mod workbook;
 
 pub use address::{
     col_index_to_label, col_label_to_index, format_sheet_name, is_valid_sheet_name, parse_a1_ref,
-    resolve_r1c1_ref, unescape_sheet_name, A1Ref, CellCoord, RangeRef, SheetRangeRef, MAX_COLS,
-    MAX_ROWS,
+    resolve_r1c1_ref, unescape_sheet_name, A1Ref, CellCoord, CellRange1, Col0, Col1, RangeRef,
+    Row0, Row1, SheetRangeRef, MAX_COLS, MAX_ROWS,
 };
 pub use error::{parse_error_code, CellError};
 pub use history::{CommandHistory, HistoryNode, HistoryNodeId};

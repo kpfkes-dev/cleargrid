@@ -432,10 +432,10 @@ pub fn eval_arg_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
                     return CellValue::Error(e);
                 }
             }
-            let r0 = l_cell.coord.row.min(r_cell.coord.row);
-            let r1 = l_cell.coord.row.max(r_cell.coord.row);
-            let c0 = l_cell.coord.col.min(r_cell.coord.col);
-            let c1 = l_cell.coord.col.max(r_cell.coord.col);
+            let r0 = l_cell.coord.row.get().min(r_cell.coord.row.get());
+            let r1 = l_cell.coord.row.get().max(r_cell.coord.row.get());
+            let c0 = l_cell.coord.col.get().min(r_cell.coord.col.get());
+            let c1 = l_cell.coord.col.get().max(r_cell.coord.col.get());
             let rows = (r1 - r0 + 1) as usize;
             let cols = (c1 - c0 + 1) as usize;
             if rows.checked_mul(cols).map_or(true, |n| n > MAX_ARRAY_CELLS) {
@@ -474,13 +474,13 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
             if args.is_empty() {
                 return Some(
                     ctx.current_cell()
-                        .map_or(CellValue::number(1.0), |c| CellValue::number(f64::from(c.row))),
+                        .map_or(CellValue::number(1.0), |c| CellValue::number(f64::from(c.row.get()))),
                 );
             }
             match &args[0] {
-                Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.row))),
+                Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.row.get()))),
                 Expr::Binary { op: BinaryOp::Range, left, .. } => match left.as_ref() {
-                    Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.row))),
+                    Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.row.get()))),
                     _ => Some(CellValue::Error(CellError::Value)),
                 },
                 _ => Some(CellValue::Error(CellError::Value)),
@@ -490,13 +490,13 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
             if args.is_empty() {
                 return Some(
                     ctx.current_cell()
-                        .map_or(CellValue::number(1.0), |c| CellValue::number(f64::from(c.col))),
+                        .map_or(CellValue::number(1.0), |c| CellValue::number(f64::from(c.col.get()))),
                 );
             }
             match &args[0] {
-                Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.col))),
+                Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.col.get()))),
                 Expr::Binary { op: BinaryOp::Range, left, .. } => match left.as_ref() {
-                    Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.col))),
+                    Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.col.get()))),
                     _ => Some(CellValue::Error(CellError::Value)),
                 },
                 _ => Some(CellValue::Error(CellError::Value)),
@@ -593,8 +593,8 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
             } else {
                 1
             };
-            let nr = i64::from(cell.coord.row) + dr;
-            let nc = i64::from(cell.coord.col) + dc;
+            let nr = i64::from(cell.coord.row.get()) + dr;
+            let nc = i64::from(cell.coord.col.get()) + dc;
             if nr < 1 || nc < 1 {
                 return Some(CellValue::Error(CellError::Ref));
             }

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use engine_core::{
-    col_index_to_label, parse_a1_ref, parse_error_code, CellCoord, CellError, CellValue,
-    DateSystem, NamedRange,
+    col_index_to_label, parse_a1_ref, parse_error_code, CellCoord, CellError, CellRange1,
+    CellValue, Col1, DateSystem, NamedRange, Row1,
 };
 
 use crate::security::{validate_xml_safety, xml_escape, xml_unescape, PackageError, ZipLimits};
@@ -57,24 +57,20 @@ pub struct SheetChartSpec {
     pub title: String,
     /// `0` = Bar, `1` = Line, `2` = Pie.
     pub chart_type: u8,
-    pub r0: u32,
-    pub c0: u32,
-    pub r1: u32,
-    pub c1: u32,
+    /// 1-based inclusive Excel/OOXML chart data range.
+    pub range: CellRange1,
     pub pos_x: f32,
     pub pos_y: f32,
     pub width: f32,
     pub height: f32,
 }
 
-/// One `<c:ser>` entry of a chart (legacy fields on `SheetChartSpec` mirror the first series).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// One `<c:ser>` entry of a chart (legacy `range` on `SheetChartSpec` mirrors the first series).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChartSeriesSpec {
     pub title: String,
-    pub r0: u32,
-    pub c0: u32,
-    pub r1: u32,
-    pub c1: u32,
+    /// 1-based inclusive Excel/OOXML series value range.
+    pub range: CellRange1,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -664,7 +660,7 @@ fn write_package_legacy(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> 
         s_xml.push_str("<sheetData>");
         let mut rows: BTreeMap<u32, Vec<(CellCoord, &CellEntry)>> = BTreeMap::new();
         for (&coord, entry) in &s.cells {
-            rows.entry(coord.row).or_default().push((coord, entry));
+            rows.entry(coord.row.get()).or_default().push((coord, entry));
         }
         for &hr in &s.hidden_rows {
             rows.entry(hr).or_default();
@@ -1248,7 +1244,7 @@ fn build_comments_vml(comments: &[SheetComment]) -> String {
     );
     for (idx, cm) in comments.iter().enumerate() {
         let (row0, col0) = parse_a1_ref(&cm.cell)
-            .map(|a| (a.coord.row.saturating_sub(1), a.coord.col.saturating_sub(1)))
+            .map(|a| (a.coord.row0().get(), a.coord.col0().get()))
             .unwrap_or((0, 0));
         let shape_id = 1025 + idx;
         let anchor = format!(
@@ -1271,10 +1267,13 @@ fn build_comments_vml(comments: &[SheetComment]) -> String {
 }
 
 fn build_chart_xml(sheet_name: &str, ch: &SheetChartSpec) -> String {
-    let c0 = col_index_to_label(ch.c0).unwrap_or_else(|_| "A".to_owned());
-    let c1 = col_index_to_label(ch.c1).unwrap_or_else(|_| "A".to_owned());
+    let c0 = col_index_to_label(ch.range.start_col.get()).unwrap_or_else(|_| "A".to_owned());
+    let c1 = col_index_to_label(ch.range.end_col.get()).unwrap_or_else(|_| "A".to_owned());
     let sh_esc = xml_escape(sheet_name);
-    let val_ref = format!("'{sh_esc}'!${c0}${}:${c1}${}", ch.r0, ch.r1);
+    let val_ref = format!(
+        "'{sh_esc}'!${c0}${}:${c1}${}",
+        ch.range.start_row, ch.range.end_row
+    );
     let title_esc = xml_escape(&ch.title);
     let plot_xml = match ch.chart_type {
         1 => format!(
@@ -1413,27 +1412,26 @@ fn parse_chart_xml(xml: &str, pos_x: f32, pos_y: f32, width: f32, height: f32) -
         .and_then(|tb| extract_element(&tb, "a:t"))
         .map(|s| xml_unescape(&s))
         .unwrap_or_else(|| "Chart".to_owned());
-    let (mut r0, mut c0, mut r1, mut c1) = (1u32, 1u32, 4u32, 2u32);
+    let mut range = CellRange1::new(
+        Row1::MIN,
+        Col1::MIN,
+        Row1::new(4).unwrap_or(Row1::MAX),
+        Col1::new(2).unwrap_or(Col1::MAX),
+    );
     if let Some(f_str) = extract_element(xml, "c:numRef").and_then(|nr| extract_element(&nr, "c:f")) {
         let addr = f_str.rsplit_once('!').map(|(_, a)| a).unwrap_or(&f_str);
         if let Some((a, b)) = addr.split_once(':') {
             let ca = a.replace('$', "");
             let cb = b.replace('$', "");
             if let (Ok(ra), Ok(rb)) = (parse_a1_ref(&ca), parse_a1_ref(&cb)) {
-                r0 = ra.coord.row;
-                c0 = ra.coord.col;
-                r1 = rb.coord.row;
-                c1 = rb.coord.col;
+                range = CellRange1::new(ra.coord.row, ra.coord.col, rb.coord.row, rb.coord.col);
             }
         }
     }
     Some(SheetChartSpec {
         title,
         chart_type,
-        r0,
-        c0,
-        r1,
-        c1,
+        range,
         pos_x,
         pos_y,
         width,

@@ -297,14 +297,14 @@ fn live_sheet_context_and_runtime_clock_rng() {
         }
         fn current_cell(&self) -> Option<CellCoord> { Some(self.cur) }
         fn get_cell(&self, _sheet: usize, coord: CellCoord) -> CellValue {
-            match (coord.row, coord.col) {
+            match (coord.row.get(), coord.col.get()) {
                 (1, 1) => CellValue::Number(10.0),
                 (2, 3) => CellValue::Number(42.0),
                 _ => CellValue::Empty,
             }
         }
         fn get_cell_formula(&self, _sheet: usize, coord: CellCoord) -> Option<String> {
-            if coord.row == 2 && coord.col == 3 { Some("=A1+32".into()) } else { None }
+            if coord.row.get() == 2 && coord.col.get() == 3 { Some("=A1+32".into()) } else { None }
         }
         fn call_function(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
             CoreFunctions.call(name, args)

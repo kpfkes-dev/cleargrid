@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{
-    col_index_to_label, parse_a1_ref, parse_error_code, CellCoord, CellError, CellValue,
-    DateSystem, NamedRange,
+    col_index_to_label, parse_a1_ref, parse_error_code, CellCoord, CellError, CellRange1,
+    CellValue, Col1, DateSystem, NamedRange, Row1,
 };
 
 use crate::ooxml::{
@@ -709,7 +709,7 @@ fn parse_comments_xml(xml: &str, sheet: &mut SheetModel) {
     }
 }
 
-fn parse_range_ref(s: &str) -> Option<(u32, u32, u32, u32)> {
+fn parse_range_ref(s: &str) -> Option<CellRange1> {
     let addr = s.rsplit_once('!').map(|(_, a)| a).unwrap_or(s);
     let addr = addr.replace(['$', '"'], "");
     let (a, b) = match addr.split_once(':') {
@@ -718,7 +718,12 @@ fn parse_range_ref(s: &str) -> Option<(u32, u32, u32, u32)> {
     };
     let ra = parse_a1_ref(a.trim()).ok()?;
     let rb = parse_a1_ref(b.trim()).ok()?;
-    Some((ra.coord.row, ra.coord.col, rb.coord.row, rb.coord.col))
+    Some(CellRange1::new(
+        ra.coord.row,
+        ra.coord.col,
+        rb.coord.row,
+        rb.coord.col,
+    ))
 }
 
 fn parse_chart_series(xml: &str) -> Vec<ChartSeriesSpec> {
@@ -760,14 +765,8 @@ fn parse_chart_series(xml: &str) -> Vec<ChartSeriesSpec> {
                 range = parse_range_ref(&xml_unescape(&f));
             }
         }
-        if let Some((r0, c0, r1, c1)) = range {
-            out.push(ChartSeriesSpec {
-                title,
-                r0,
-                c0,
-                r1,
-                c1,
-            });
+        if let Some(range) = range {
+            out.push(ChartSeriesSpec { title, range });
         }
         rest = &after_open[close + 8..];
     }
@@ -798,33 +797,29 @@ fn parse_chart_xml(
         .unwrap_or_else(|| "Chart".to_owned());
     let mut series = parse_chart_series(xml);
     if series.is_empty() {
-        let (mut r0, mut c0, mut r1, mut c1) = (1u32, 1u32, 4u32, 2u32);
+        let mut range = CellRange1::new(
+            Row1::MIN,
+            Col1::MIN,
+            Row1::new(4).unwrap_or(Row1::MAX),
+            Col1::new(2).unwrap_or(Col1::MAX),
+        );
         if let Some(nr) = extract_element(xml, "c:numRef") {
             if let Some(f_str) = extract_element(&nr, "c:f") {
                 if let Some(parsed) = parse_range_ref(&xml_unescape(&f_str)) {
-                    r0 = parsed.0;
-                    c0 = parsed.1;
-                    r1 = parsed.2;
-                    c1 = parsed.3;
+                    range = parsed;
                 }
             }
         }
         series.push(ChartSeriesSpec {
             title: title.clone(),
-            r0,
-            c0,
-            r1,
-            c1,
+            range,
         });
     }
     let first = series[0].clone();
     let spec = SheetChartSpec {
         title,
         chart_type,
-        r0: first.r0,
-        c0: first.c0,
-        r1: first.r1,
-        c1: first.c1,
+        range: first.range,
         pos_x,
         pos_y,
         width,
@@ -1201,14 +1196,14 @@ fn parse_sheet_xml(
                                         .insert(si, (a1.coord, text.clone()));
                                     formula = Some(text);
                                 } else if let Some((mcoord, mtext)) = shared_masters.get(&si) {
-                                    let drow = i64::from(a1.coord.row) - i64::from(mcoord.row);
-                                    let dcol = i64::from(a1.coord.col) - i64::from(mcoord.col);
+                                    let drow = i64::from(a1.coord.row.get()) - i64::from(mcoord.row.get());
+                                    let dcol = i64::from(a1.coord.col.get()) - i64::from(mcoord.col.get());
                                     shared_child_formula =
                                         Some(shift_shared_formula_refs(mtext, drow, dcol));
                                 }
                             } else if let Some((mcoord, mtext)) = shared_masters.get(&si) {
-                                let drow = i64::from(a1.coord.row) - i64::from(mcoord.row);
-                                let dcol = i64::from(a1.coord.col) - i64::from(mcoord.col);
+                                let drow = i64::from(a1.coord.row.get()) - i64::from(mcoord.row.get());
+                                let dcol = i64::from(a1.coord.col.get()) - i64::from(mcoord.col.get());
                                 shared_child_formula =
                                     Some(shift_shared_formula_refs(mtext, drow, dcol));
                             }
@@ -1480,7 +1475,7 @@ fn build_comments_vml(comments: &[SheetComment]) -> String {
     );
     for (idx, cm) in comments.iter().enumerate() {
         let (row0, col0) = parse_a1_ref(&cm.cell)
-            .map(|a| (a.coord.row.saturating_sub(1), a.coord.col.saturating_sub(1)))
+            .map(|a| (a.coord.row0().get(), a.coord.col0().get()))
             .unwrap_or((0, 0));
         let shape_id = 1025 + idx;
         let anchor = format!(
@@ -1512,10 +1507,7 @@ fn build_chart_xml(
     let sers: &[ChartSeriesSpec] = if series.is_empty() {
         fallback = [ChartSeriesSpec {
             title: ch.title.clone(),
-            r0: ch.r0,
-            c0: ch.c0,
-            r1: ch.r1,
-            c1: ch.c1,
+            range: ch.range,
         }];
         &fallback
     } else {
@@ -1523,9 +1515,12 @@ fn build_chart_xml(
     };
     let mut ser_xml = String::new();
     for (i, s) in sers.iter().enumerate() {
-        let c0 = col_index_to_label(s.c0).unwrap_or_else(|_| "A".to_owned());
-        let c1 = col_index_to_label(s.c1).unwrap_or_else(|_| "A".to_owned());
-        let val_ref = format!("'{sh_esc}'!${c0}${}:${c1}${}", s.r0, s.r1);
+        let c0 = col_index_to_label(s.range.start_col.get()).unwrap_or_else(|_| "A".to_owned());
+        let c1 = col_index_to_label(s.range.end_col.get()).unwrap_or_else(|_| "A".to_owned());
+        let val_ref = format!(
+            "'{sh_esc}'!${c0}${}:${c1}${}",
+            s.range.start_row, s.range.end_row
+        );
         let title_xml = if s.title.is_empty() {
             String::new()
         } else {
@@ -2521,7 +2516,7 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
         // sheetData
         let mut rows: BTreeMap<u32, Vec<(CellCoord, &CellEntry)>> = BTreeMap::new();
         for (&coord, entry) in &s.cells {
-            rows.entry(coord.row).or_default().push((coord, entry));
+            rows.entry(coord.row.get()).or_default().push((coord, entry));
         }
         for &hr in &s.hidden_rows {
             rows.entry(hr).or_default();
