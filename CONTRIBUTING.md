@@ -24,6 +24,6 @@ cargo build --release -p cleargrid-desktop --offline
 ## How You Can Help
 
 1. **Bug reports:** Open a Bug Report issue with exact steps, expected vs. actual behavior, and your OS/version. Include screenshots for visual/grid issues.
-2. **Translations (Good First Issue):** All 9 locales (`en`, `ru`, `uk`, `de`, `fr`, `es`, `ar` RTL, `ja`, `zh`) are at full `591/591` key parity verified by `node scripts/check_i18n_parity.mjs`. Native speaker polish and proofreading PRs are welcome in `crates/cleargrid-studio/ui/i18n.js` and `locales/*.json`.
+2. **Translations (Good First Issue):** All 9 locales (`en`, `ru`, `uk`, `de`, `fr`, `es`, `ar` RTL, `ja`, `zh`) are at full `710/710` key parity verified by `node scripts/check_i18n_parity.mjs`. Native speaker polish and proofreading PRs are welcome in `crates/cleargrid-studio/ui/i18n.js` and `locales/*.json`.
 3. **Edge-case parity:** If you find a formula, border, chart, or `.xlsx` round-trip mismatch against ECMA-376, add a regression test in `tests/conformance/` or `crates/cleargrid-studio/src/main.rs`.
 4. **Performance & UI polish:** Virtualized column windowing, keyboard navigation edge cases, and accessibility improvements.
