@@ -17,6 +17,7 @@ export const invoke = (cmd, args) => {
 export const ui = {
   render: () => {},
   drawTraceArrows: () => {},
+  scheduleCanvasDraw: () => {},
 };
 
 export const state = {
@@ -84,6 +85,8 @@ export const state = {
   lastCEnd: -1,
   lastCopyTsv: "",
   virtualMeta: null,
+  colResizePreview: null, // { col, width }
+  fillPreviewRange: null, // { r0, c0, r1, c1 }
   commands: [],
   fnResults: [],
   fnQuery: "SUM",

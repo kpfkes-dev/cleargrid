@@ -1,5 +1,5 @@
 // ClearGrid Studio — Formula ref highlighting, autocomplete, signature tooltip, F4 abs/rel cycling
-import { state, invoke, esc, parseRefToken } from "./state.js";
+import { state, ui, invoke, esc, parseRefToken } from "./state.js";
 
 export function activeFormulaHighlightText() {
   if (state.editing && String(state.editing.text || "").startsWith("=")) return state.editing.text;
@@ -34,6 +34,10 @@ export function highlightFormulaHtml(text) {
 }
 
 export function updateRefHighlightsOnGrid(text) {
+  if (document.getElementById("grid-canvas")) {
+    ui.scheduleCanvasDraw();
+    return;
+  }
   document.querySelectorAll("td.cell[class*='ref-hl-']").forEach((td) => {
     for (let i = 0; i < 6; i++) td.classList.remove(`ref-hl-${i}`);
   });
