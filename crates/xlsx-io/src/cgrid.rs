@@ -87,6 +87,7 @@ pub fn export_cgrid(pkg: &WorkbookPackage) -> String {
 
 /// Imports a `.cgrid` v1 document back into a `WorkbookPackage`.
 pub fn import_cgrid(text: &str) -> Result<WorkbookPackage, CgridError> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = text.lines().enumerate();
     let Some((_, first)) = lines.next() else {
         return Err(CgridError::BadHeader);

@@ -397,6 +397,14 @@ fn eval_missing_values(pkg: &WorkbookPackage) -> BTreeMap<(usize, CellCoord), Ce
         }
     }
     for (si, sh) in pkg.sheets.iter().enumerate() {
+        for &r1 in &sh.hidden_rows {
+            engine.set_row_hidden(si, r1, true);
+        }
+    }
+    for nr in &pkg.defined_names {
+        let _ = engine.define_name(nr.clone());
+    }
+    for (si, sh) in pkg.sheets.iter().enumerate() {
         for (&coord, entry) in &sh.cells {
             let key = CellKey::new(si, coord);
             if let Some(formula) = &entry.formula {
@@ -962,5 +970,36 @@ mod tests {
         let computed = eval_missing_values(&pkg);
         assert_eq!(computed.get(&(0, b1)), Some(&CellValue::Number(40.0)));
         assert_eq!(computed.get(&(0, b2)), Some(&CellValue::Number(0.0)));
+    }
+
+    #[test]
+    fn eval_supports_defined_names_and_subtotal_109_hidden_rows() {
+        use engine_core::NamedRange;
+
+        let mut pkg = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        pkg.defined_names
+            .push(NamedRange::workbook("TaxRate", "=0.2"));
+        pkg.defined_names
+            .push(NamedRange::workbook("BaseVals", "=Sheet1!$A$1:$A$3"));
+        let mut sh = SheetModel::new("Sheet1");
+        let a1 = CellCoord::new(1, 1).unwrap();
+        let a2 = CellCoord::new(2, 1).unwrap();
+        let a3 = CellCoord::new(3, 1).unwrap();
+        let b1 = CellCoord::new(1, 2).unwrap();
+        let b2 = CellCoord::new(2, 2).unwrap();
+        let b3 = CellCoord::new(3, 2).unwrap();
+        sh.hidden_rows.push(2);
+        sh.set_cell(a1, CellValue::number(10.0), None);
+        sh.set_cell(a2, CellValue::number(20.0), None);
+        sh.set_cell(a3, CellValue::number(30.0), None);
+        sh.set_cell(b1, CellValue::Empty, Some("SUM(BaseVals)*TaxRate".to_owned()));
+        sh.set_cell(b2, CellValue::Empty, Some("SUBTOTAL(109,A1:A3)".to_owned()));
+        sh.set_cell(b3, CellValue::Empty, Some("SUBTOTAL(9,A1:A3)".to_owned()));
+        pkg.sheets.push(sh);
+
+        let computed = eval_missing_values(&pkg);
+        assert_eq!(computed.get(&(0, b1)), Some(&CellValue::Number(12.0)));
+        assert_eq!(computed.get(&(0, b2)), Some(&CellValue::Number(40.0)));
+        assert_eq!(computed.get(&(0, b3)), Some(&CellValue::Number(60.0)));
     }
 }

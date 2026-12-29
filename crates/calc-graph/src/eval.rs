@@ -113,6 +113,10 @@ pub trait EvalContext {
     ) -> Option<(usize, CellRange1)> {
         None
     }
+    /// Returns `true` if 1-based `row1` on `sheet` is hidden (used by `SUBTOTAL(101..111)`).
+    fn is_row_hidden(&self, _sheet: usize, _row1: u32) -> bool {
+        false
+    }
     /// Resolves an inclusive 3D sheet span `start:end` to sheet indices in workbook order.
     fn sheet_span(&self, start: &str, end: &str) -> Result<Vec<usize>, CellError> {
         if parse_a1_ref(start).is_ok() || parse_a1_ref(end).is_ok() {
@@ -490,8 +494,106 @@ fn resolve_sheet_prefix(sheet: &Option<SheetPrefix>, ctx: &dyn EvalContext) -> R
     }
 }
 
+fn eval_subtotal_range_skipping_hidden(
+    sheet: usize,
+    range: CellRange1,
+    ctx: &dyn EvalContext,
+) -> CellValue {
+    let norm = range.normalized();
+    let rows = norm.end_row.get().saturating_sub(norm.start_row.get()) + 1;
+    let cols = norm.end_col.get().saturating_sub(norm.start_col.get()) + 1;
+    if u64::from(rows) * u64::from(cols) > MAX_ARRAY_CELLS as u64 {
+        return CellValue::Error(CellError::Num);
+    }
+    let mut vals = Vec::new();
+    for r in norm.start_row.get()..=norm.end_row.get() {
+        if ctx.is_row_hidden(sheet, r) {
+            continue;
+        }
+        for c in norm.start_col.get()..=norm.end_col.get() {
+            if let Ok(coord) = CellCoord::new(r, c) {
+                vals.push(ctx.get_cell(sheet, coord));
+            }
+        }
+    }
+    if vals.is_empty() {
+        CellValue::Empty
+    } else {
+        CellValue::array(1, vals.len(), vals).unwrap_or(CellValue::Error(CellError::Value))
+    }
+}
+
+fn eval_subtotal_arg_skipping_hidden(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
+    match expr {
+        Expr::CellRef { sheet, cell } => {
+            let sh = match resolve_sheet_prefix(sheet, ctx) {
+                Ok(s) => s,
+                Err(e) => return CellValue::Error(e),
+            };
+            if ctx.is_row_hidden(sh, cell.coord.row.get()) {
+                CellValue::Empty
+            } else {
+                ctx.get_cell(sh, cell.coord)
+            }
+        }
+        Expr::Binary {
+            op: BinaryOp::Range,
+            left,
+            right,
+        } => {
+            if let (
+                Expr::CellRef {
+                    sheet: l_sheet,
+                    cell: l_cell,
+                },
+                Expr::CellRef { cell: r_cell, .. },
+            ) = (left.as_ref(), right.as_ref())
+            {
+                let sh = match resolve_sheet_prefix(l_sheet, ctx) {
+                    Ok(s) => s,
+                    Err(e) => return CellValue::Error(e),
+                };
+                let range = CellRange1::new(
+                    l_cell.coord.row,
+                    l_cell.coord.col,
+                    r_cell.coord.row,
+                    r_cell.coord.col,
+                );
+                return eval_subtotal_range_skipping_hidden(sh, range, ctx);
+            }
+            eval_arg_expr(expr, ctx)
+        }
+        Expr::StructuredRef { table, specifier } => {
+            match ctx.resolve_structured_ref(table.as_deref(), specifier) {
+                Some((sh, range)) => eval_subtotal_range_skipping_hidden(sh, range, ctx),
+                None => CellValue::Error(CellError::Ref),
+            }
+        }
+        other => eval_arg_expr(other, ctx),
+    }
+}
+
 fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Option<CellValue> {
     match name {
+        "SUBTOTAL" if args.len() >= 2 => {
+            let code_val = eval_arg_expr(&args[0], ctx);
+            let CellValue::Number(code_f) = code_val else {
+                return None;
+            };
+            let code = code_f.trunc() as i32;
+            if !(101..=111).contains(&code) {
+                return None;
+            }
+            let mut evaluated = Vec::with_capacity(args.len());
+            evaluated.push(CellValue::number(f64::from(code)));
+            for a in &args[1..] {
+                evaluated.push(eval_subtotal_arg_skipping_hidden(a, ctx));
+            }
+            Some(
+                ctx.call_function("SUBTOTAL", &evaluated)
+                    .unwrap_or(CellValue::Error(CellError::Name)),
+            )
+        }
         "ROW" => {
             if args.is_empty() {
                 return Some(

@@ -54,3 +54,11 @@ fn cgrid_rejects_bad_header_and_corrupt_lines() {
         Err(CgridError::InvalidLine { .. })
     ));
 }
+
+#[test]
+fn cgrid_strips_leading_utf8_bom() {
+    let pkg = sample_pkg();
+    let with_bom = format!("\u{feff}{}", export_cgrid(&pkg));
+    let restored = import_cgrid(&with_bom).unwrap();
+    assert_eq!(restored, pkg);
+}

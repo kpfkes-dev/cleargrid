@@ -1,11 +1,12 @@
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Instant;
 
 use engine_core::{
-    CellCoord, CellError, CellRange1, CellValue, DateSystem, TableDef, Workbook, MAX_COLS,
-    MAX_ROWS,
+    CellCoord, CellError, CellRange1, CellValue, DateSystem, NamedRange, TableDef, Workbook,
+    MAX_COLS, MAX_ROWS,
 };
 use formula_parser::{parse_formula, Expr, ParseError, SheetPrefix};
 
@@ -109,6 +110,7 @@ pub struct CalcEngine {
     volatile_cells: BTreeSet<CellKey>,
     eval_counts: BTreeMap<CellKey, usize>,
     eval_durations_us: BTreeMap<CellKey, u64>,
+    hidden_rows: BTreeMap<usize, BTreeSet<u32>>,
     spill_owned: BTreeMap<CellKey, Vec<CellKey>>,
     spill_owner: BTreeMap<CellKey, CellKey>,
     spill_blocked: BTreeSet<CellKey>,
@@ -117,9 +119,11 @@ pub struct CalcEngine {
 struct GraphEvalCtx<'a> {
     workbook: &'a Workbook,
     formulas: &'a BTreeMap<CellKey, FormulaEntry>,
+    hidden_rows: &'a BTreeMap<usize, BTreeSet<u32>>,
     active_sheet: usize,
     current: CellCoord,
     handler: Option<&'a dyn FunctionHandler>,
+    name_stack: RefCell<Vec<String>>,
 }
 
 impl<'a> EvalContext for GraphEvalCtx<'a> {
@@ -147,6 +151,20 @@ impl<'a> EvalContext for GraphEvalCtx<'a> {
             .map(|f| f.raw.clone())
     }
 
+    fn resolve_name(&self, name: &str, sheet: usize) -> Option<CellValue> {
+        let wanted = name.trim().to_ascii_lowercase();
+        if self.name_stack.borrow().iter().any(|n| n == &wanted) {
+            return None;
+        }
+        let def = self.workbook.resolve_name(name, sheet)?;
+        let raw = def.refers_to.trim().trim_start_matches('=');
+        let ast = parse_formula(raw).ok()?;
+        self.name_stack.borrow_mut().push(wanted);
+        let val = eval_arg_expr(&ast, self);
+        self.name_stack.borrow_mut().pop();
+        Some(val)
+    }
+
     fn call_function(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
         self.handler.and_then(|h| h.call(name, args))
     }
@@ -158,6 +176,12 @@ impl<'a> EvalContext for GraphEvalCtx<'a> {
     ) -> Option<(usize, CellRange1)> {
         self.workbook
             .resolve_structured_ref(self.active_sheet, table, specifier, Some(self.current))
+    }
+
+    fn is_row_hidden(&self, sheet: usize, row1: u32) -> bool {
+        self.hidden_rows
+            .get(&sheet)
+            .is_some_and(|rows| rows.contains(&row1))
     }
 }
 
@@ -173,9 +197,76 @@ impl CalcEngine {
             volatile_cells: BTreeSet::new(),
             eval_counts: BTreeMap::new(),
             eval_durations_us: BTreeMap::new(),
+            hidden_rows: BTreeMap::new(),
             spill_owned: BTreeMap::new(),
             spill_owner: BTreeMap::new(),
             spill_blocked: BTreeSet::new(),
+        }
+    }
+
+    pub fn define_name(&mut self, def: NamedRange) -> Result<Option<NamedRange>, String> {
+        let prev = self.workbook.define_name(def)?;
+        let keys: Vec<CellKey> = self
+            .formulas
+            .iter()
+            .filter(|(_, entry)| ast_has_name(&entry.ast))
+            .map(|(&k, _)| k)
+            .collect();
+        for key in keys {
+            self.rebuild_formula_edges(key);
+            self.dirty.insert(key);
+            self.mark_dependents_dirty(key);
+        }
+        Ok(prev)
+    }
+
+    pub fn set_row_hidden(&mut self, sheet: usize, row1: u32, hidden: bool) {
+        if hidden {
+            self.hidden_rows.entry(sheet).or_default().insert(row1);
+        } else if let Some(rows) = self.hidden_rows.get_mut(&sheet) {
+            rows.remove(&row1);
+            if rows.is_empty() {
+                self.hidden_rows.remove(&sheet);
+            }
+        }
+        let keys: Vec<CellKey> = self
+            .formulas
+            .iter()
+            .filter(|(_, entry)| ast_has_subtotal(&entry.ast))
+            .map(|(&k, _)| k)
+            .collect();
+        for key in keys {
+            self.dirty.insert(key);
+            self.mark_dependents_dirty(key);
+        }
+    }
+
+    fn rebuild_formula_edges(&mut self, key: CellKey) {
+        if let Some(old_precs) = self.precedents.remove(&key) {
+            for prec in old_precs {
+                if let Some(deps) = self.dependents.get_mut(&prec) {
+                    deps.remove(&key);
+                    if deps.is_empty() {
+                        self.dependents.remove(&prec);
+                    }
+                }
+            }
+        }
+        if let Some(entry) = self.formulas.get(&key) {
+            let mut refs = BTreeSet::new();
+            collect_precedents(
+                &entry.ast,
+                key.sheet,
+                Some(key.coord),
+                &self.workbook,
+                &mut refs,
+            );
+            for &prec in &refs {
+                self.dependents.entry(prec).or_default().insert(key);
+            }
+            if !refs.is_empty() {
+                self.precedents.insert(key, refs);
+            }
         }
     }
 
@@ -508,9 +599,11 @@ impl CalcEngine {
             let ctx = GraphEvalCtx {
                 workbook: &self.workbook,
                 formulas: &self.formulas,
+                hidden_rows: &self.hidden_rows,
                 active_sheet: key.sheet,
                 current: key.coord,
                 handler,
+                name_stack: RefCell::new(Vec::new()),
             };
             if has_special_higher_order_syntax(&raw) {
                 if let Some(h) = handler {
@@ -654,6 +747,54 @@ impl CalcEngine {
     }
 }
 
+fn ast_has_name(expr: &Expr) -> bool {
+    let mut stack = vec![expr];
+    while let Some(node) = stack.pop() {
+        match node {
+            Expr::Name { .. } => return true,
+            Expr::Unary { expr, .. } => stack.push(expr),
+            Expr::Binary { left, right, .. } => {
+                stack.push(left);
+                stack.push(right);
+            }
+            Expr::FuncCall { args, .. } => stack.extend(args.iter()),
+            Expr::Array(rows) => {
+                for r in rows {
+                    stack.extend(r.iter());
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn ast_has_subtotal(expr: &Expr) -> bool {
+    let mut stack = vec![expr];
+    while let Some(node) = stack.pop() {
+        match node {
+            Expr::FuncCall { name, args } => {
+                if name.eq_ignore_ascii_case("SUBTOTAL") {
+                    return true;
+                }
+                stack.extend(args.iter());
+            }
+            Expr::Unary { expr, .. } => stack.push(expr),
+            Expr::Binary { left, right, .. } => {
+                stack.push(left);
+                stack.push(right);
+            }
+            Expr::Array(rows) => {
+                for r in rows {
+                    stack.extend(r.iter());
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn ast_has_structured_ref(expr: &Expr) -> bool {
     let mut stack = vec![expr];
     while let Some(node) = stack.pop() {
@@ -736,6 +877,18 @@ fn collect_precedents(
     wb: &Workbook,
     out: &mut BTreeSet<CellKey>,
 ) {
+    let mut visited_names = BTreeSet::new();
+    collect_precedents_inner(expr, active_sheet, current_cell, wb, &mut visited_names, out);
+}
+
+fn collect_precedents_inner(
+    expr: &Expr,
+    active_sheet: usize,
+    current_cell: Option<CellCoord>,
+    wb: &Workbook,
+    visited_names: &mut BTreeSet<String>,
+    out: &mut BTreeSet<CellKey>,
+) {
     let mut stack = vec![expr];
     while let Some(node) = stack.pop() {
         match node {
@@ -747,6 +900,31 @@ fn collect_precedents(
                 };
                 if let Some(s) = target {
                     out.insert(CellKey::new(s, cell.coord));
+                }
+            }
+            Expr::Name { sheet, name } => {
+                let target_sheet = match sheet {
+                    None => Some(active_sheet),
+                    Some(SheetPrefix::Single(s)) => wb.find_sheet(s),
+                    Some(SheetPrefix::Range3D { .. }) => None,
+                };
+                let key = name.trim().to_ascii_lowercase();
+                if let Some(s) = target_sheet {
+                    if visited_names.insert(key) {
+                        if let Some(def) = wb.resolve_name(name, s) {
+                            let body = def.refers_to.trim().trim_start_matches('=');
+                            if let Ok(ast) = parse_formula(body) {
+                                collect_precedents_inner(
+                                    &ast,
+                                    s,
+                                    current_cell,
+                                    wb,
+                                    visited_names,
+                                    out,
+                                );
+                            }
+                        }
+                    }
                 }
             }
             Expr::StructuredRef { table, specifier } => {
