@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "ClearGrid Studio — Q4_Budget_2026.xlsx",
+        "title": "ClearGrid Studio — Monthly_Budget.xlsx",
         "width": 1440,
         "height": 900,
         "minWidth": 960,

@@ -98,12 +98,12 @@ All metrics below come from checked-in reports, benchmarks, or reproducible comm
 | Metric | Result | Source / Command |
 |---|---|---|
 | Workspace crates | `22` (`14` core, `3` binaries, `5` unwired Phase 3) | `Cargo.toml` |
-| Rust tests (`219` `#[test]` attrs) | `216 passed, 0 failed, 1 ignored` (`89` targets; 2 extra tests behind `--features parquet`) | `cargo test --workspace --locked --offline` |
+| Rust tests (`233` `#[test]` attrs) | `230 passed, 0 failed, 1 ignored` (`93` targets; 2 extra tests behind `--features parquet`) | `cargo test --workspace --locked --offline` |
 | Memory safety | `#![forbid(unsafe_code)]` across workspace | `Cargo.toml` |
 | Built-in function catalog | `505` unique functions | `crates/cleargrid-desktop/src/fn_catalog.rs` |
 | Studio i18n key parity | `9/9` locales, `718/718` keys (`missing=0, extra=0`) | `node scripts/check_i18n_parity.mjs` |
 | Black-box `EXCEL.EXE` COM parity | `50/50 MATCH, 0 DIFF` | `python scripts/parity_harness/run_parity.py` |
-| Real-world `.xlsx` corpus (`100` external books) | `100/100` open, `0` panics, `99/100` live `EXCEL.EXE` round-trip (`CorruptLoad=0`; Office 16 opens `97/100` originals), `2,960/3,977` (74.43%) strict / `2,960/3,975` (74.47%) excl. vol/loc | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
+| Real-world `.xlsx` corpus (`100` external books) | `100/100` open, `0` panics, `99/100` live `EXCEL.EXE` round-trip (`CorruptLoad=0`; Office 16 opens `97/100` originals), `93/100` clean all-pass, `31/35` formula files at 100%, `3,351/3,977` (84.26%) strict / `3,351/3,975` (84.30%) excl. vol/loc | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
 | Real corpus wall time (baseline PR #33) | `11.19s` ClearGrid harness vs `26.39s` live `EXCEL.EXE` COM | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
 | Synthetic `.xlsx` stress corpus (`100` books) | `100/100` open/save/Excel reopen, `98/100` formula parity, `68/90` strict display match, DEFLATE `-76.9%` (`4.34x`: `85,760,036` -> `19,781,664` bytes) | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
 | Studio `<canvas>` HiDPI renderer | `1.94 ms` avg @ `dpr 2.0` (`30,000` cells, p50 `2.10 ms`, p95 `3.40 ms`, `515.5 FPS`) | WebView2 CDP benchmark (PR #28) |
@@ -183,7 +183,7 @@ Five additional Phase 3 crates (`cleargrid-vba`, `cleargrid-etl`, `cleargrid-ola
 <summary><strong>All Screenshots</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="ClearGrid Studio live walkthrough: borders, context menu, dynamic array spill, chart resize, and X-Ray debugger" width="900">
+  <img src="docs/screenshots/context_menu_mini_toolbar.png" alt="ClearGrid Studio context menu and mini-toolbar over FY2026 Revenue Model" width="900">
 </p>
 
 | Light Theme | Dark Theme |
@@ -194,22 +194,20 @@ Five additional Phase 3 crates (`cleargrid-vba`, `cleargrid-etl`, `cleargrid-ola
 |---|---|
 | ![Outside Borders](docs/screenshots/outside_border.png) | ![Trace Precedents](docs/screenshots/s2_trace_precedents.png) |
 
-| Backstage Options (12 Panels) | Russian UI (`ru`) |
+| Backstage Options (12 Panels) | SQL Query Drawer |
 |---|---|
-| ![Backstage Options](docs/screenshots/backstage_options.png) | ![Russian UI](docs/screenshots/workbook_ru.png) |
+| ![Backstage Options](docs/screenshots/backstage_options.png) | ![SQL Query Drawer](docs/screenshots/sql_query_drawer.png) |
 
-| Arabic RTL (`ar`) | Bar Chart |
+| Starter Templates | Bar Chart |
 |---|---|
-| ![Arabic RTL](docs/screenshots/options_ar_rtl.png) | ![Bar Chart](docs/screenshots/s2_barchart_no_filter.png) |
+| ![Starter Templates](docs/screenshots/starter_templates.png) | ![Bar Chart](docs/screenshots/s2_barchart_no_filter.png) |
 
 </details>
 
 <details>
 <summary><strong>Honest Alpha Limitations</strong></summary>
 
-- **Real-world corpus open priorities ([`docs/real_xlsx_corpus_100_report.md`](docs/real_xlsx_corpus_100_report.md)):** After closing Top-3 (`100/100` open, `0` panics, `99/100` live Excel round-trip), two tracked priorities remain open:
-  - **Priority 4 (`chartsheets` / `drawings`):** `xl/chartsheets/*` (4 NY Fed books) and non-chart `xl/drawings/*` + `.rels` (POI `036`) are not yet preserved verbatim on round-trip. Office 16 opens them post-Top-3, but those parts are still dropped.
-  - **Priority 5 (formula semantics):** `TEXT()` date/number formatter (+ `date1904`), rare 2010+ functions (`CONFIDENCE.T`, `F.DIST`, `NETWORKDAYS.INTL`, `AGGREGATE`), legacy CSE matrix arrays, `MDETERM`/`MINVERSE`, `SUBTOTAL(9)` AutoFilter exclusion, and `AVERAGE`/`VLOOKUP`/`#NULL!` edge cases account for most of the remaining formula diffs (`2,960/3,977` strict vs live `EXCEL.EXE`, which also includes host RU-locale artifacts on `044`/`038`/`041`).
+- **Real-world corpus status ([`docs/real_xlsx_corpus_100_report.md`](docs/real_xlsx_corpus_100_report.md)):** After closing Top-3 (`100/100` open, `0` panics, `99/100` live Excel round-trip), Priority 4 (PR #38, byte-for-byte `chartsheets` and `drawings` preservation on `036`/`074`/`075`/`076`/`095`), and Priority 5 (PR #39), results stand at **`93/100` clean all-pass**, **`31/35` formula files at 100%**, **`3,351/3,977` (`84.26%`) strict**, and **`3,351/3,975` (`84.30%`) excl. vol/loc** (`0` parse errors). Remaining diffs are mainly host RU-locale `TEXT()`/`NUMBER` formatting (`044`, `038`), legacy range-scalar broadcasting (`041`), and `1e-9`..`1e-12` precision at `ROUND(...,12)` (`051`).
 - **Remaining synthetic corpus gaps:** 2 synthetic workbooks (`015`, `016`) still differ on `INDIRECT`/`OFFSET` range and blank-reference edge cases; strict display parity is `68/90`.
 - **Two frontends, unequal maturity:** `cleargrid-studio` (Tauri v2) is the primary UI. `cleargrid-desktop` (`egui`/`glow`) is an experimental lightweight client sharing the same core engine.
 - **Unwired Phase 3 crates:** `cleargrid-vba`, `cleargrid-etl`, `cleargrid-olap`, `cleargrid-sync`, and `cleargrid-plugin-sdk` are standalone prototypes with unit tests only; do not treat them as shipped features.
