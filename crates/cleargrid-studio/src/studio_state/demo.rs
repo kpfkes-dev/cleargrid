@@ -133,6 +133,7 @@ impl StudioState {
             pkg_extra_workbook_rels: Vec::new(),
             pkg_extra_workbook_xml: Vec::new(),
             pkg_extra_workbook_xmlns: Vec::new(),
+            pkg_passthrough_sheet_tags: Vec::new(),
             strict_xlsx_functions: false,
             cycle_nodes: BTreeSet::new(),
             bridge,

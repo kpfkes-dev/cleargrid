@@ -23,6 +23,7 @@ impl StudioState {
         self.pkg_extra_workbook_rels.clear();
         self.pkg_extra_workbook_xml.clear();
         self.pkg_extra_workbook_xmlns.clear();
+        self.pkg_passthrough_sheet_tags.clear();
         self.strict_xlsx_functions = false;
         self.cycle_nodes.clear();
         match cmd {
@@ -354,6 +355,7 @@ impl StudioState {
             extra_workbook_xml: self.pkg_extra_workbook_xml.clone(),
             extra_workbook_xmlns: self.pkg_extra_workbook_xmlns.clone(),
             raw_styles_xml: None,
+            passthrough_sheet_tags: self.pkg_passthrough_sheet_tags.clone(),
         }
     }
 
@@ -369,6 +371,7 @@ impl StudioState {
         self.pkg_extra_workbook_rels = pkg.extra_workbook_rels.clone();
         self.pkg_extra_workbook_xml = pkg.extra_workbook_xml.clone();
         self.pkg_extra_workbook_xmlns = pkg.extra_workbook_xmlns.clone();
+        self.pkg_passthrough_sheet_tags = pkg.passthrough_sheet_tags.clone();
         self.strict_xlsx_functions = matches!(pkg.kind, PackageKind::Xlsx | PackageKind::Xltx);
         self.settings.iterative = false;
         self.settings.max_iter = 100;

@@ -286,6 +286,7 @@ pub struct StudioState {
     pub pkg_extra_workbook_rels: Vec<String>,
     pub pkg_extra_workbook_xml: Vec<String>,
     pub pkg_extra_workbook_xmlns: Vec<String>,
+    pub pkg_passthrough_sheet_tags: Vec<(usize, String)>,
     pub strict_xlsx_functions: bool,
     pub cycle_nodes: BTreeSet<(usize, (u32, u32))>,
     #[allow(dead_code)]

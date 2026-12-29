@@ -160,6 +160,7 @@ impl RiskBaseline {
     }
 
     pub fn from_json(text: &str) -> Result<Self, String> {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut p = JsonParser::new(text);
         p.skip_ws();
         p.expect_byte(b'{')?;
@@ -797,4 +798,22 @@ fn parse_baseline_entry(p: &mut JsonParser<'_>) -> Result<RiskBaselineEntry, Str
         kind: kind.ok_or_else(|| "baseline entry missing 'kind'".to_owned())?,
         severity: severity.unwrap_or_else(|| "warning".to_owned()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RiskBaseline;
+
+    #[test]
+    fn risk_baseline_from_json_strips_leading_utf8_bom() {
+        let raw = "\u{feff}{\"version\":1,\"entries\":[{\"sheet\":\"S1\",\"location\":\"A1\",\"kind\":\"volatile\",\"severity\":\"warning\"}]}";
+        let baseline = RiskBaseline::from_json(raw).expect("BOM-prefixed baseline JSON");
+        assert_eq!(baseline.version, 1);
+        assert_eq!(baseline.entries.len(), 1);
+        let entry = baseline.entries.iter().next().unwrap();
+        assert_eq!(entry.sheet, "S1");
+        assert_eq!(entry.location, "A1");
+        assert_eq!(entry.kind, "volatile");
+        assert_eq!(entry.severity, "warning");
+    }
 }
