@@ -249,6 +249,9 @@ pub struct WorkbookPackage {
     /// Namespace declarations (`xmlns:prefix="uri"`) from the source workbook
     /// root needed by preserved `extra_workbook_xml` and prefixed attributes.
     pub extra_workbook_xmlns: Vec<String>,
+    /// Original `xl/styles.xml` payload retained so `<dxfs>`, `<tableStyles>`,
+    /// `<cellStyles>`, and `<cellStyleXfs>` survive round-trip rewrite.
+    pub raw_styles_xml: Option<String>,
 }
 
 impl WorkbookPackage {
@@ -264,6 +267,7 @@ impl WorkbookPackage {
             extra_workbook_rels: Vec::new(),
             extra_workbook_xml: Vec::new(),
             extra_workbook_xmlns: Vec::new(),
+            raw_styles_xml: None,
         }
     }
 }

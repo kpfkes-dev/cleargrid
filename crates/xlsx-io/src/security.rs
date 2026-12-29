@@ -120,7 +120,8 @@ pub fn check_zip_bomb(
     Ok(())
 }
 
-/// Escapes text for safe inclusion inside XML attributes and element bodies.
+/// Escapes text for safe inclusion inside XML attributes and element bodies,
+/// omitting control characters that are illegal in XML 1.0.
 pub fn xml_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for c in input.chars() {
@@ -130,6 +131,7 @@ pub fn xml_escape(input: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            '\u{0}'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' => {}
             _ => out.push(c),
         }
     }

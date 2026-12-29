@@ -184,10 +184,163 @@ fn tag_name_of_element(raw: &str) -> String {
     name
 }
 
+const SML_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+
+fn strip_utf8_bom(s: &str) -> &str {
+    s.strip_prefix('\u{feff}').unwrap_or(s)
+}
+
+fn utf8_xml(bytes: &[u8]) -> Result<&str, std::str::Utf8Error> {
+    std::str::from_utf8(bytes).map(strip_utf8_bom)
+}
+
+/// If a SpreadsheetML part declares a namespace prefix (such as `x:`) for the
+/// main SpreadsheetML namespace on its root element, strips that element prefix
+/// and turns `xmlns:<prefix>` into the default `xmlns` so downstream parsers
+/// handle prefixed and unprefixed files identically. Unprefixed documents take
+/// the zero-allocation fast path.
+fn strip_sml_prefix(xml: &str) -> std::borrow::Cow<'_, str> {
+    let xml = strip_utf8_bom(xml);
+    let bytes = xml.as_bytes();
+    let mut pos = 0usize;
+    loop {
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            return std::borrow::Cow::Borrowed(xml);
+        }
+        if xml[pos..].starts_with("<?") {
+            if let Some(e) = xml[pos + 2..].find("?>") {
+                pos = pos + 2 + e + 2;
+                continue;
+            }
+            return std::borrow::Cow::Borrowed(xml);
+        }
+        if xml[pos..].starts_with("<!--") {
+            if let Some(e) = xml[pos + 4..].find("-->") {
+                pos = pos + 4 + e + 3;
+                continue;
+            }
+            return std::borrow::Cow::Borrowed(xml);
+        }
+        if bytes[pos] == b'<' {
+            break;
+        }
+        if let Some(ch) = xml[pos..].chars().next() {
+            pos += ch.len_utf8();
+        } else {
+            return std::borrow::Cow::Borrowed(xml);
+        }
+    }
+    let Some(root_end) = find_tag_end(xml, pos) else {
+        return std::borrow::Cow::Borrowed(xml);
+    };
+    let root_tag = &xml[pos..=root_end];
+    let name_end = root_tag[1..]
+        .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+        .map(|off| 1 + off)
+        .unwrap_or(root_tag.len());
+    let root_name = &root_tag[1..name_end];
+    let Some((prefix, _local)) = root_name.split_once(':') else {
+        return std::borrow::Cow::Borrowed(xml);
+    };
+    if prefix.is_empty() || prefix.starts_with('/') || prefix.starts_with('!') {
+        return std::borrow::Cow::Borrowed(xml);
+    }
+    let xmlns_decl = format!("xmlns:{prefix}");
+    if extract_attr(root_tag, &xmlns_decl).as_deref() != Some(SML_NS) {
+        return std::borrow::Cow::Borrowed(xml);
+    }
+    let has_default_xmlns = extract_attr(root_tag, "xmlns").is_some();
+    let open_pfx = format!("<{prefix}:");
+    let close_pfx = format!("</{prefix}:");
+    let decl_dq = format!("{xmlns_decl}=\"{SML_NS}\"");
+    let decl_sq = format!("{xmlns_decl}='{SML_NS}'");
+
+    let mut out = String::with_capacity(xml.len());
+    let mut i = 0usize;
+    let mut root_rewritten = false;
+    while i < bytes.len() {
+        let Some(rel) = xml[i..].find('<') else {
+            out.push_str(&xml[i..]);
+            break;
+        };
+        let lt = i + rel;
+        out.push_str(&xml[i..lt]);
+        if xml[lt..].starts_with("<!--") {
+            let end = xml[lt + 4..]
+                .find("-->")
+                .map(|e| lt + 4 + e + 3)
+                .unwrap_or(bytes.len());
+            out.push_str(&xml[lt..end]);
+            i = end;
+            continue;
+        }
+        if xml[lt..].starts_with("<![CDATA[") {
+            let end = xml[lt + 9..]
+                .find("]]>")
+                .map(|e| lt + 9 + e + 3)
+                .unwrap_or(bytes.len());
+            out.push_str(&xml[lt..end]);
+            i = end;
+            continue;
+        }
+        if xml[lt..].starts_with("<?") {
+            let end = xml[lt + 2..]
+                .find("?>")
+                .map(|e| lt + 2 + e + 2)
+                .unwrap_or(bytes.len());
+            out.push_str(&xml[lt..end]);
+            i = end;
+            continue;
+        }
+        let Some(tag_end) = find_tag_end(xml, lt) else {
+            out.push_str(&xml[lt..]);
+            break;
+        };
+        let tag = &xml[lt..=tag_end];
+        if tag.starts_with(&close_pfx) {
+            out.push_str("</");
+            out.push_str(&tag[close_pfx.len()..]);
+        } else if tag.starts_with(&open_pfx) {
+            if !root_rewritten {
+                root_rewritten = true;
+                let rest = &tag[open_pfx.len()..];
+                let repl = if has_default_xmlns {
+                    String::new()
+                } else {
+                    format!("xmlns=\"{SML_NS}\"")
+                };
+                out.push('<');
+                if rest.contains(&decl_dq) {
+                    out.push_str(&rest.replacen(&decl_dq, &repl, 1));
+                } else if rest.contains(&decl_sq) {
+                    out.push_str(&rest.replacen(&decl_sq, &repl, 1));
+                } else {
+                    out.push_str(rest);
+                }
+            } else {
+                out.push('<');
+                out.push_str(&tag[open_pfx.len()..]);
+            }
+        } else {
+            out.push_str(tag);
+        }
+        i = tag_end + 1;
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+fn read_sml_xml(bytes: &[u8]) -> Result<std::borrow::Cow<'_, str>, std::str::Utf8Error> {
+    utf8_xml(bytes).map(strip_sml_prefix)
+}
+
 /// Collects prefixed namespace declarations from the document root element.
 /// The default namespace and `xmlns:r` are skipped because the writer emits
 /// them on its own root element.
 fn root_xmlns_attrs(xml: &str) -> Vec<String> {
+    let xml = strip_utf8_bom(xml);
     let bytes = xml.as_bytes();
     let mut pos = 0usize;
     while pos < bytes.len() {
@@ -268,6 +421,7 @@ fn tag_local_of_element(raw: &str) -> String {
 
 /// Returns `(local_name, raw_xml)` for each direct child of the XML root element.
 fn top_level_elements(xml: &str) -> Vec<(String, String)> {
+    let xml = strip_utf8_bom(xml);
     let mut out = Vec::new();
     let bytes = xml.as_bytes();
     let mut pos = 0usize;
@@ -296,7 +450,11 @@ fn top_level_elements(xml: &str) -> Vec<(String, String)> {
         if bytes[pos] == b'<' {
             break;
         }
-        pos += 1;
+        if let Some(ch) = xml[pos..].chars().next() {
+            pos += ch.len_utf8();
+        } else {
+            return out;
+        }
     }
     let Some(root_end) = find_tag_end(xml, pos) else {
         return out;
@@ -1784,14 +1942,193 @@ fn alloc_rel_id(used: &mut BTreeSet<String>, counter: &mut usize) -> String {
     }
 }
 
+fn is_calc_chain_rel_raw(raw: &str) -> bool {
+    extract_attr(raw, "Type").is_some_and(|t| t.ends_with("/calcChain"))
+}
+
+fn is_calc_chain_path(path: &str) -> bool {
+    path.eq_ignore_ascii_case("xl/calcchain.xml")
+}
+
+#[derive(Default)]
+struct StylesSections {
+    dxfs_items: Vec<String>,
+    table_styles_raw: Option<String>,
+    cell_styles_raw: Option<String>,
+    cell_style_xfs_raw: Option<String>,
+}
+
+fn extract_styles_sections(raw_xml: &str) -> StylesSections {
+    let mut out = StylesSections::default();
+    for (name, raw) in top_level_elements(raw_xml) {
+        match name.as_str() {
+            "dxfs" => {
+                out.dxfs_items = top_level_elements(&raw)
+                    .into_iter()
+                    .filter(|(n, _)| n == "dxf")
+                    .map(|(_, item)| item)
+                    .collect();
+            }
+            "tableStyles" => out.table_styles_raw = Some(raw),
+            "cellStyles" => out.cell_styles_raw = Some(raw),
+            "cellStyleXfs" => out.cell_style_xfs_raw = Some(raw),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn sanitize_xf_open_tag(
+    open_tag: &str,
+    max_fonts: usize,
+    max_fills: usize,
+    max_borders: usize,
+    valid_custom_nf: &BTreeSet<u32>,
+) -> String {
+    let Some(gt) = find_tag_end(open_tag, 0) else {
+        return open_tag.to_owned();
+    };
+    let self_close = open_tag[..gt].trim_end().ends_with('/');
+    let inner_end = if self_close {
+        open_tag[..gt].rfind('/').unwrap_or(gt)
+    } else {
+        gt
+    };
+    let inner = &open_tag[1..inner_end];
+    let bytes = inner.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let mut out = String::with_capacity(open_tag.len());
+    out.push('<');
+    out.push_str(&inner[..i]);
+    while i < bytes.len() {
+        let ws_start = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        out.push_str(&inner[ws_start..i]);
+        let name_start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+            i += 1;
+        }
+        if i == name_start {
+            break;
+        }
+        let attr_name = &inner[name_start..i];
+        out.push_str(attr_name);
+        let pre_eq = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            out.push_str(&inner[pre_eq..i]);
+            continue;
+        }
+        out.push_str(&inner[pre_eq..=i]);
+        i += 1;
+        let post_eq = i;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        out.push_str(&inner[post_eq..i]);
+        if i >= bytes.len() || (bytes[i] != b'"' && bytes[i] != b'\'') {
+            continue;
+        }
+        let q = bytes[i];
+        let val_start = i + 1;
+        let Some(end_rel) = inner[val_start..].find(q as char) else {
+            out.push_str(&inner[i..]);
+            break;
+        };
+        let raw_val = &inner[val_start..val_start + end_rel];
+        let valid = match attr_name {
+            "fontId" => raw_val.parse::<usize>().is_ok_and(|v| v < max_fonts),
+            "fillId" => raw_val.parse::<usize>().is_ok_and(|v| v < max_fills),
+            "borderId" => raw_val.parse::<usize>().is_ok_and(|v| v < max_borders),
+            "numFmtId" => raw_val
+                .parse::<u32>()
+                .is_ok_and(|v| v < 164 || valid_custom_nf.contains(&v)),
+            _ => true,
+        };
+        out.push(q as char);
+        out.push_str(if valid { raw_val } else { "0" });
+        out.push(q as char);
+        i = val_start + end_rel + 1;
+    }
+    if self_close {
+        out.push_str("/>");
+    } else {
+        out.push('>');
+    }
+    out
+}
+
+fn sanitize_cell_style_xfs(
+    raw: &str,
+    max_fonts: usize,
+    max_fills: usize,
+    max_borders: usize,
+    valid_custom_nf: &BTreeSet<u32>,
+) -> Option<(usize, String)> {
+    let items: Vec<String> = top_level_elements(raw)
+        .into_iter()
+        .filter(|(n, _)| n == "xf")
+        .map(|(_, xf)| {
+            if let Some(gt) = find_tag_end(&xf, 0) {
+                let open = &xf[..=gt];
+                let rest = &xf[gt + 1..];
+                let mut fixed =
+                    sanitize_xf_open_tag(open, max_fonts, max_fills, max_borders, valid_custom_nf);
+                fixed.push_str(rest);
+                fixed
+            } else {
+                xf
+            }
+        })
+        .collect();
+    if items.is_empty() {
+        return None;
+    }
+    let mut xml = format!("<cellStyleXfs count=\"{}\">", items.len());
+    for item in &items {
+        xml.push_str(item);
+    }
+    xml.push_str("</cellStyleXfs>");
+    Some((items.len(), xml))
+}
+
+fn cell_styles_fit(raw: &str, xf_count: usize) -> bool {
+    let items = top_level_elements(raw);
+    if items.is_empty() {
+        return false;
+    }
+    items.iter().all(|(name, elem)| {
+        if name != "cellStyle" {
+            return true;
+        }
+        match extract_attr(elem, "xfId") {
+            Some(v) => v.parse::<usize>().is_ok_and(|id| id < xf_count),
+            None => true,
+        }
+    })
+}
+
 fn extra_content_type_kept(raw: &str) -> bool {
     let name = tag_local_of_element(raw);
     if name == "Override" {
+        if let Some(ct) = extract_attr(raw, "ContentType") {
+            if ct.to_ascii_lowercase().contains("calcchain+xml") {
+                return false;
+            }
+        }
         if let Some(pn) = extract_attr(raw, "PartName") {
             let pn = pn.to_ascii_lowercase();
             if pn == "/xl/workbook.xml"
                 || pn == "/xl/styles.xml"
                 || pn == "/xl/sharedstrings.xml"
+                || pn == "/xl/calcchain.xml"
                 || pn.starts_with("/xl/worksheets/")
                 || pn.starts_with("/xl/comments")
                 || pn.starts_with("/xl/drawings/")
@@ -1855,7 +2192,7 @@ pub fn read_package(
     let ct_raw = parts
         .remove("[Content_Types].xml")
         .ok_or_else(|| PackageError::CorruptXml("missing [Content_Types].xml".to_owned()))?;
-    let ct_xml = std::str::from_utf8(&ct_raw)
+    let ct_xml = utf8_xml(&ct_raw)
         .map_err(|_| PackageError::CorruptXml("invalid utf8 content types".to_owned()))?;
     validate_xml_safety(ct_xml)?;
     let kind = if ct_xml.contains(CT_XLTX) {
@@ -1871,7 +2208,7 @@ pub fn read_package(
 
     let root_rels = parts
         .remove("_rels/.rels")
-        .and_then(|b| String::from_utf8(b).ok())
+        .and_then(|b| utf8_xml(&b).ok().map(str::to_owned))
         .map(|s| parse_relationships(&s))
         .unwrap_or_default();
     let workbook_path = root_rels
@@ -1883,8 +2220,9 @@ pub fn read_package(
         .remove(&workbook_path)
         .or_else(|| parts.remove("xl/workbook.xml"))
         .ok_or_else(|| PackageError::CorruptXml("missing xl/workbook.xml".to_owned()))?;
-    let wb_xml = std::str::from_utf8(&wb_bytes)
+    let wb_xml_cow = read_sml_xml(&wb_bytes)
         .map_err(|_| PackageError::CorruptXml("invalid utf8 workbook.xml".to_owned()))?;
+    let wb_xml = wb_xml_cow.as_ref();
     validate_xml_safety(wb_xml)?;
 
     let wb_dir = parent_dir(&workbook_path).to_owned();
@@ -1892,15 +2230,24 @@ pub fn read_package(
     let wb_rels = parts
         .remove(&wb_rels_path)
         .or_else(|| parts.remove("xl/_rels/workbook.xml.rels"))
-        .and_then(|b| String::from_utf8(b).ok())
+        .and_then(|b| utf8_xml(&b).ok().map(str::to_owned))
         .map(|s| parse_relationships(&s))
         .unwrap_or_default();
+    // Drop stale calcChain parts on read so Excel rebuilds a clean chain after save.
+    for rel in &wb_rels {
+        if rel.rel_type.ends_with("/calcChain") {
+            let cp = resolve_target(&wb_dir, &rel.target);
+            parts.remove(&cp);
+        }
+    }
+    parts.retain(|k, _| !is_calc_chain_path(k));
     let extra_workbook_rels: Vec<String> = wb_rels
         .iter()
         .filter(|r| {
             !(r.rel_type.ends_with("/worksheet")
                 || r.rel_type.ends_with("/styles")
-                || r.rel_type.ends_with("/sharedStrings"))
+                || r.rel_type.ends_with("/sharedStrings")
+                || r.rel_type.ends_with("/calcChain"))
         })
         .map(|r| r.raw.clone())
         .collect();
@@ -1917,10 +2264,14 @@ pub fn read_package(
             None
         }
     });
+    let mut raw_styles_xml: Option<String> = None;
     let (dxfs_presets, parsed_xfs) = match styles_bytes {
-        Some(raw) => std::str::from_utf8(&raw)
+        Some(raw) => read_sml_xml(&raw)
             .ok()
-            .map(|sx| (parse_dxf_presets(sx), parse_cell_xfs(sx)))
+            .map(|sx| {
+                raw_styles_xml = Some(sx.as_ref().to_owned());
+                (parse_dxf_presets(&sx), parse_cell_xfs(&sx))
+            })
             .unwrap_or_default(),
         None => (Vec::new(), Vec::new()),
     };
@@ -1939,9 +2290,9 @@ pub fn read_package(
     });
     let shared_strings: Vec<SharedStringEntry> = match shared_bytes {
         Some(raw) => {
-            let xml = std::str::from_utf8(&raw)
+            let xml = read_sml_xml(&raw)
                 .map_err(|_| PackageError::CorruptXml("invalid utf8 sharedStrings.xml".to_owned()))?;
-            parse_shared_strings_rich(xml)?
+            parse_shared_strings_rich(&xml)?
         }
         None => Vec::new(),
     };
@@ -1963,6 +2314,7 @@ pub fn read_package(
     pkg.extra_workbook_rels = extra_workbook_rels;
     pkg.extra_workbook_xml = extra_workbook_xml;
     pkg.extra_workbook_xmlns = root_xmlns_attrs(wb_xml);
+    pkg.raw_styles_xml = raw_styles_xml;
 
     let mut sheet_idx = 0usize;
     let mut rest = wb_xml;
@@ -1990,7 +2342,7 @@ pub fn read_package(
         let sheet_rels_path = part_rels_path(&sheet_path);
         let sheet_rels = parts
             .remove(&sheet_rels_path)
-            .and_then(|b| String::from_utf8(b).ok())
+            .and_then(|b| utf8_xml(&b).ok().map(str::to_owned))
             .map(|s| parse_relationships(&s))
             .unwrap_or_default();
         let sheet_dir = parent_dir(&sheet_path).to_owned();
@@ -2004,11 +2356,11 @@ pub fn read_package(
         });
         let sheet_xml_opt = match sheet_bytes {
             Some(sb) => {
-                let s_xml = std::str::from_utf8(&sb).map_err(|_| {
+                let s_xml = read_sml_xml(&sb).map_err(|_| {
                     PackageError::CorruptXml(format!("invalid utf8 {sheet_path}"))
                 })?;
-                validate_xml_safety(s_xml)?;
-                Some(s_xml.to_owned())
+                validate_xml_safety(&s_xml)?;
+                Some(s_xml.into_owned())
             }
             None => None,
         };
@@ -2023,8 +2375,8 @@ pub fn read_package(
             });
         if let Some(cp) = comments_path {
             if let Some(c_bytes) = parts.remove(&cp) {
-                if let Ok(c_xml) = std::str::from_utf8(&c_bytes) {
-                    parse_comments_xml(c_xml, &mut sheet);
+                if let Ok(c_xml) = read_sml_xml(&c_bytes) {
+                    parse_comments_xml(&c_xml, &mut sheet);
                 }
             }
         }
@@ -2049,12 +2401,12 @@ pub fn read_package(
         if let Some(rel) = drawing_rel {
             let drawing_path = resolve_target(&sheet_dir, &rel.target);
             if let Some(d_bytes) = parts.remove(&drawing_path) {
-                if let Ok(d_xml) = std::str::from_utf8(&d_bytes) {
+                if let Ok(d_xml) = utf8_xml(&d_bytes) {
                     let _ = validate_xml_safety(d_xml);
                     let d_rels_path = part_rels_path(&drawing_path);
                     let d_rels = parts
                         .remove(&d_rels_path)
-                        .and_then(|b| String::from_utf8(b).ok())
+                        .and_then(|b| utf8_xml(&b).ok().map(str::to_owned))
                         .map(|s| parse_relationships(&s))
                         .unwrap_or_default();
                     let drawing_dir = parent_dir(&drawing_path).to_owned();
@@ -2069,7 +2421,7 @@ pub fn read_package(
                         let Some(chart_bytes) = parts.remove(&chart_path) else {
                             continue;
                         };
-                        let Ok(chart_xml) = std::str::from_utf8(&chart_bytes) else {
+                        let Ok(chart_xml) = utf8_xml(&chart_bytes) else {
                             continue;
                         };
                         if let Some((spec, series)) =
@@ -2099,8 +2451,8 @@ pub fn read_package(
             if rel.rel_type.ends_with("/table") {
                 let table_path = resolve_target(&sheet_dir, &rel.target);
                 if let Some(t_bytes) = parts.get(&table_path) {
-                    if let Ok(t_xml) = std::str::from_utf8(t_bytes) {
-                        if let Some(tdef) = parse_table_xml(t_xml, pkg.sheets.len()) {
+                    if let Ok(t_xml) = read_sml_xml(t_bytes) {
+                        if let Some(tdef) = parse_table_xml(&t_xml, pkg.sheets.len()) {
                             sheet.tables.push(tdef);
                         }
                     }
@@ -2154,6 +2506,41 @@ pub fn read_package(
 pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
     let mut parts = pkg.passthrough_parts.clone();
 
+    // Always strip stale calcChain parts (and any matching workbook rels) on save so
+    // Excel rebuilds a valid calculation chain matching renumbered sheetIds.
+    let mut stale_calc_targets: BTreeSet<String> = BTreeSet::new();
+    let kept_extra_wb_rels: Vec<&str> = pkg
+        .extra_workbook_rels
+        .iter()
+        .filter(|raw| {
+            if is_calc_chain_rel_raw(raw) {
+                if let Some(target) = extract_attr(raw, "Target") {
+                    stale_calc_targets.insert(resolve_target("xl", &target).to_ascii_lowercase());
+                }
+                false
+            } else {
+                true
+            }
+        })
+        .map(String::as_str)
+        .collect();
+    parts.retain(|k, _| {
+        !is_calc_chain_path(k) && !stale_calc_targets.contains(&k.to_ascii_lowercase())
+    });
+
+    let styles_sec = pkg
+        .raw_styles_xml
+        .as_deref()
+        .map(extract_styles_sections)
+        .unwrap_or_default();
+    let has_custom_cell_styles = styles_sec
+        .cell_styles_raw
+        .as_deref()
+        .is_some_and(|s| top_level_elements(s).len() > 1);
+    let has_preserved_styles = !styles_sec.dxfs_items.is_empty()
+        || styles_sec.table_styles_raw.is_some()
+        || has_custom_cell_styles;
+
     let main_ct = match pkg.kind {
         PackageKind::Xlsx => CT_XLSX,
         PackageKind::Xltx => CT_XLTX,
@@ -2163,7 +2550,7 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
     let sheet_has_drawing: Vec<bool> = pkg.sheets.iter().map(|s| !s.charts.is_empty()).collect();
     let has_any_cf = pkg.sheets.iter().any(|s| !s.cond_rules.is_empty());
     let has_any_styles = pkg.sheets.iter().any(|s| !s.cell_styles.is_empty());
-    let write_styles = has_any_cf || has_any_styles;
+    let write_styles = has_any_cf || has_any_styles || has_preserved_styles;
 
     // Shared string table for preserved rich-text cells.
     let mut shared_xml_entries: Vec<String> = Vec::new();
@@ -2255,7 +2642,8 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
     );
 
     // Build styles table first (needs numFmt lookup + cellXfs map per sheet).
-    let mut dxfs: Vec<String> = Vec::new();
+    // Preserve original <dxf> entries at indices 0..K so table*.xml *DxfId refs stay valid.
+    let mut dxfs: Vec<String> = styles_sec.dxfs_items;
     let mut sheet_cf_dxf_ids: Vec<Vec<usize>> = Vec::with_capacity(pkg.sheets.len());
     for s in &pkg.sheets {
         let mut ids = Vec::with_capacity(s.cond_rules.len());
@@ -2391,8 +2779,15 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
     if write_styles {
         let mut styles_xml = String::from(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">",
+<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"",
         );
+        if let Some(raw) = pkg.raw_styles_xml.as_deref() {
+            for ns in root_xmlns_attrs(raw) {
+                styles_xml.push(' ');
+                styles_xml.push_str(&ns);
+            }
+        }
+        styles_xml.push('>');
         if !num_fmts.is_empty() {
             styles_xml.push_str(&format!("<numFmts count=\"{}\">", num_fmts.len()));
             for (idx, code) in num_fmts.iter().enumerate() {
@@ -2443,7 +2838,34 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
         for b in &borders {
             styles_xml.push_str(&border_key_to_ooxml(b));
         }
-        styles_xml.push_str("</borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>");
+        let valid_custom_nf: BTreeSet<u32> = (0..num_fmts.len()).map(|i| 164 + i as u32).collect();
+        let preserved_cs = styles_sec
+            .cell_style_xfs_raw
+            .as_deref()
+            .zip(styles_sec.cell_styles_raw.as_deref())
+            .and_then(|(csx, cs)| {
+                let (xf_count, sanitized_csx) = sanitize_cell_style_xfs(
+                    csx,
+                    fonts.len(),
+                    fills.len(),
+                    borders.len(),
+                    &valid_custom_nf,
+                )?;
+                if cell_styles_fit(cs, xf_count) {
+                    Some((sanitized_csx, cs))
+                } else {
+                    None
+                }
+            });
+        let (cell_style_xfs_xml, cell_styles_xml) = match preserved_cs {
+            Some((csx, cs)) => (csx, cs),
+            None => (
+                "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>".to_owned(),
+                "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>",
+            ),
+        };
+        styles_xml.push_str("</borders>");
+        styles_xml.push_str(&cell_style_xfs_xml);
         styles_xml.push_str(&format!("<cellXfs count=\"{}\">", xfs.len()));
         for (nf_id, font_id, fill_id, border_id, ha, va, wrap) in &xfs {
             let apply_nf = if *nf_id > 0 {
@@ -2481,13 +2903,17 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
                 ));
             }
         }
-        styles_xml.push_str("</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>");
+        styles_xml.push_str("</cellXfs>");
+        styles_xml.push_str(cell_styles_xml);
         if !dxfs.is_empty() {
             styles_xml.push_str(&format!("<dxfs count=\"{}\">", dxfs.len()));
             for d in &dxfs {
                 styles_xml.push_str(d);
             }
             styles_xml.push_str("</dxfs>");
+        }
+        if let Some(ts) = &styles_sec.table_styles_raw {
+            styles_xml.push_str(ts);
         }
         styles_xml.push_str("</styleSheet>");
         parts.insert("xl/styles.xml".to_owned(), styles_xml.into_bytes());
@@ -2508,8 +2934,7 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
     }
 
     // Workbook relationships: allocate IDs avoiding preserved extra relationships.
-    let mut used_rids: BTreeSet<String> = pkg
-        .extra_workbook_rels
+    let mut used_rids: BTreeSet<String> = kept_extra_wb_rels
         .iter()
         .filter_map(|r| extract_attr(r, "Id"))
         .collect();
@@ -2548,7 +2973,7 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
             "<Relationship Id=\"{rid}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings\" Target=\"sharedStrings.xml\"/>"
         ));
     }
-    for raw in &pkg.extra_workbook_rels {
+    for raw in &kept_extra_wb_rels {
         wb_rels_xml.push_str(raw);
     }
     wb_rels_xml.push_str("</Relationships>");

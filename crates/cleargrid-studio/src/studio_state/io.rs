@@ -353,6 +353,7 @@ impl StudioState {
             extra_workbook_rels: self.pkg_extra_workbook_rels.clone(),
             extra_workbook_xml: self.pkg_extra_workbook_xml.clone(),
             extra_workbook_xmlns: self.pkg_extra_workbook_xmlns.clone(),
+            raw_styles_xml: None,
         }
     }
 

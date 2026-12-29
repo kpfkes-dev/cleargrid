@@ -80,6 +80,13 @@ fn logical_text_and_info_parity() {
     assert_num("=ERROR.TYPE(#N/A)", 7.0);
     assert_eq!(eval("=ISERR(#N/A)"), CellValue::Bool(false));
     assert_eq!(eval("=ISERROR(#N/A)"), CellValue::Bool(true));
+    assert_eq!(eval("=CHAR(-1)"), CellValue::Error(CellError::Value));
+    assert_eq!(eval("=CHAR(0)"), CellValue::Error(CellError::Value));
+    assert_eq!(eval("=CHAR(256)"), CellValue::Error(CellError::Value));
+    assert_eq!(eval("=CHAR(65)"), CellValue::Text("A".into()));
+    assert_eq!(eval("=UNICHAR(-1)"), CellValue::Error(CellError::Value));
+    assert_eq!(eval("=UNICHAR(0)"), CellValue::Error(CellError::Value));
+    assert_eq!(eval("=UNICHAR(65)"), CellValue::Text("A".into()));
 }
 
 #[test]
