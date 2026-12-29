@@ -628,7 +628,11 @@ def run_xlsx_roundtrip_oracle() -> List[Tuple[str, str, str, str]]:
 
 def check_cleargrid_ui_capabilities() -> List[Tuple[str, str, str, str]]:
     """Static + contract check of navigation, selection, undo, and micro-UX mechanics in cleargrid-studio."""
-    app_js = (REPO_ROOT / "crates/cleargrid-studio/ui/app.js").read_text(encoding="utf-8")
+    ui_dir = REPO_ROOT / "crates/cleargrid-studio/ui"
+    app_js = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in [ui_dir / "app.js", *sorted((ui_dir / "modules").glob("*.js"))]
+    )
     styles_css = (REPO_ROOT / "crates/cleargrid-studio/ui/styles.css").read_text(encoding="utf-8")
     state_rs = (REPO_ROOT / "crates/cleargrid-studio/src/studio_state.rs").read_text(encoding="utf-8")
 
