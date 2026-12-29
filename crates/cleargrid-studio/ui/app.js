@@ -4,6 +4,7 @@ import { state, invoke, ui, esc, ic, t, applyThemeAndLocale, localizedStatus, re
 import { highlightFormulaHtml } from "./modules/formula.js";
 import { renderRibbon } from "./modules/ribbon.js";
 import { renderGrid, drawTraceArrows } from "./modules/grid.js";
+import { scheduleCanvasDraw } from "./modules/canvas_grid.js";
 import { renderModal } from "./modules/modals.js";
 import { renderContextMenu, renderColorPopover, renderBorderPopover, renderNumFmtPopover, renderFreezePopover, renderMergePopover, renderPasteGalleryPopover } from "./modules/popovers.js";
 import { renderDvDropdown } from "./modules/data_validation.js";
@@ -140,6 +141,7 @@ function render() {
 
 ui.render = render;
 ui.drawTraceArrows = drawTraceArrows;
+ui.scheduleCanvasDraw = scheduleCanvasDraw;
 bindGlobalListeners();
 
 async function boot() {

@@ -3,6 +3,7 @@ import { state, esc, ic, t, colLetters, parseRangeJs, safeCssColor, safeCssFontF
 import { activeFormulaHighlightText, extractFormulaRefRanges } from "./formula.js";
 import { borderEdgeMetrics, pickStrongerEdge, borderSpecForCell, diagBorderSvgHtml } from "./borders.js";
 import { findDvRule } from "./data_validation.js";
+import { getCellScrollRect, getGridGeometry } from "./canvas_grid.js";
 
 export function buildRowMetrics(s, hiddenRows, numRows, scale) {
   const baseH = Math.max(1, Math.round(20 * scale));
@@ -58,7 +59,7 @@ export function buildRowMetrics(s, hiddenRows, numRows, scale) {
       botSpacerH: Math.max(0, totalH - topOf(rEnd + 1)),
     };
   };
-  return { baseH, totalH, topOf, heightOf, rowWindow };
+  return { baseH, totalH, topOf, heightOf, rowAtY, rowWindow };
 }
 
 export function computeColWindow(scrollLeft, viewW, colLeft, colWArr, numCols, freezeCols, overscanCols) {
@@ -135,7 +136,7 @@ export function buildGridTheadHtml(s, freezeCols, colWArr, cStart, cEnd, leftSpa
 
 export function buildRulerTicksHtml(s, totalTableW, rowMetrics, scale, scrollLeft, scrollTop, viewW, viewH) {
   const headW = s.settings.showHeadings ? 38 : 0;
-  const theadH = 22;
+  const theadH = s.settings.showHeadings ? 22 : 0;
   const minorStep = 20;
   const majorStep = 100;
   const pad = 240;
@@ -415,12 +416,9 @@ export function buildGridRowsHtml(s, map, hiddenRows, hiddenCols, numRows, numCo
 
 export function renderGrid() {
   const s = state.snap;
-  const map = cellMap();
   const hiddenRows = new Set(s.hiddenRows || []);
   const hiddenCols = new Set(s.hiddenCols || []);
   const scale = (s.zoom || 100) / 100;
-  const overscanRows = 6;
-  const overscanCols = 3;
   const scrollEl = document.getElementById("grid-scroll");
   const viewH = (scrollEl && scrollEl.clientHeight) || 640;
   const viewW = (scrollEl && scrollEl.clientWidth) || 1280;
@@ -429,46 +427,30 @@ export function renderGrid() {
   state.gridScrollTop = scrollTop;
   state.gridScrollLeft = scrollLeft;
 
-  let maxDataRow = s.activeRow || 0;
-  let maxDataCol = s.activeCol || 0;
-  for (const c of s.cells) {
-    if (c.row > maxDataRow) maxDataRow = c.row;
-    if (c.col > maxDataCol) maxDataCol = c.col;
-  }
-  const numRows = Math.max(1000, maxDataRow + 50);
-  const numCols = Math.max(50, maxDataCol + 8);
-  const freezeCols = Math.max(0, Math.min(s.freezeCols || 0, numCols));
-
-  let totalTableW = s.settings.showHeadings ? 38 : 0;
-  const colWArr = new Array(numCols);
-  const colLeft = new Array(numCols);
-  let xAcc = 0;
-  for (let c = 0; c < numCols; c++) {
-    const w = hiddenCols.has(c) ? 0 : Math.round((s.colWidths[c] || 92) * scale);
-    colWArr[c] = w;
-    colLeft[c] = xAcc;
-    xAcc += w;
-    totalTableW += w;
-  }
-
-  const rowMetrics = buildRowMetrics(s, hiddenRows, numRows, scale);
-  const { rStart, rEnd } = rowMetrics.rowWindow(scrollTop, viewH, overscanRows);
-  const cw = computeColWindow(scrollLeft, viewW, colLeft, colWArr, numCols, freezeCols, overscanCols);
+  const g = getGridGeometry(s);
+  const showHeadings = !(s.settings && s.settings.showHeadings === false);
+  const theadH = showHeadings ? 22 : 0;
+  const numRows = g.numRows;
+  const numCols = g.numCols;
+  const freezeCols = g.freezeCols;
+  const totalTableW = g.totalTableW;
+  const rowMetrics = g.rowMetrics;
+  const { rStart, rEnd } = rowMetrics.rowWindow(scrollTop, viewH, 0);
+  const cw = computeColWindow(scrollLeft, viewW, g.colLeft, g.colWArr, numCols, freezeCols, 0);
   state.lastRStart = rStart;
   state.lastREnd = rEnd;
   state.lastCStart = cw.cStart;
   state.lastCEnd = cw.cEnd;
-  state.virtualMeta = { numRows, numCols, totalTableW, rowH: rowMetrics.baseH, rowMetrics, overscanRows, overscanCols, freezeCols, hiddenCols, colWArr, colLeft, scale };
+  state.virtualMeta = { numRows, numCols, totalTableW, rowH: rowMetrics.baseH, rowMetrics, overscanRows: 0, overscanCols: 0, freezeCols, hiddenCols, colWArr: g.colWArr, colLeft: g.colLeft, scale };
 
-  const colgroup = buildGridColgroupHtml(s.settings.showHeadings, freezeCols, colWArr, cw.cStart, cw.cEnd, cw.leftSpacerW, cw.rightSpacerW, hiddenCols);
-  const thead = buildGridTheadHtml(s, freezeCols, colWArr, cw.cStart, cw.cEnd, cw.leftSpacerW, cw.rightSpacerW, hiddenCols);
-  const hlRanges = extractFormulaRefRanges(activeFormulaHighlightText());
-  const tbody = buildGridRowsHtml(s, map, hiddenRows, hiddenCols, numRows, numCols, rStart, rEnd, cw.cStart, cw.cEnd, freezeCols, colWArr, cw.leftSpacerW, cw.rightSpacerW, scale, rowMetrics, hlRanges);
   const rulerTicks = buildRulerTicksHtml(s, totalTableW, rowMetrics, scale, scrollLeft, scrollTop, viewW, viewH);
   const showRuler = !!s.settings.showRuler;
   const rulerHtml = showRuler ? `<div class="ruler-corner" aria-hidden="true"><span>px</span></div>
     <div class="ruler-top" id="ruler-top"><div class="ruler-inner" id="ruler-top-inner" style="width:${totalTableW}px;transform:translateX(-${scrollLeft}px)">${rulerTicks.top}</div></div>
-    <div class="ruler-left" id="ruler-left"><div class="ruler-inner" id="ruler-left-inner" style="height:${22 + rowMetrics.totalH}px;transform:translateY(-${scrollTop}px)">${rulerTicks.left}</div></div>` : "";
+    <div class="ruler-left" id="ruler-left"><div class="ruler-inner" id="ruler-left-inner" style="height:${theadH + rowMetrics.totalH}px;transform:translateY(-${scrollTop}px)">${rulerTicks.left}</div></div>` : "";
+  const inlineEditorHtml = state.editing
+    ? `<input id="inline-editor" class="inline-editor" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(state.editing.text)}">`
+    : "";
 
   const dark = document.documentElement.classList.contains("dark");
   const CHART_TYPES = [
@@ -504,11 +486,13 @@ export function renderGrid() {
   return `<div class="grid-shell ${showRuler ? "rulers-on" : ""}">
     ${rulerHtml}
     <div class="grid-container ${state.borderDrawMode ? `border-mode-${state.borderDrawMode}` : ""}" id="grid-scroll">
-      <table class="grid-table ${s.settings.showGridlines ? "" : "no-gridlines"}" style="width:${totalTableW}px;min-width:${totalTableW}px"><colgroup id="grid-colgroup">${colgroup}</colgroup><thead id="grid-thead">${thead}</thead><tbody id="grid-tbody">${tbody}</tbody></table>
+      <div class="grid-sizer" id="grid-sizer" style="width:${totalTableW}px;height:${theadH + rowMetrics.totalH}px"></div>
+      <div class="grid-sticky-layer"><canvas id="grid-canvas" class="grid-canvas"></canvas></div>
       <svg class="trace-overlay" id="trace-overlay"></svg>
       ${charts}
       <svg class="draw-overlay ${drawActive ? "active" : ""}" id="draw-overlay">${strokes}</svg>
     </div>
+    ${inlineEditorHtml}
   </div>`;
 }
 
@@ -523,12 +507,10 @@ export function drawTraceArrows() {
     svg.innerHTML = "";
     return;
   }
-  const gRect = gs.getBoundingClientRect();
-  const sl = gs.scrollLeft, st = gs.scrollTop;
-  const table = gs.querySelector(".grid-table");
-  if (table) {
-    svg.setAttribute("width", String(table.scrollWidth));
-    svg.setAttribute("height", String(table.scrollHeight));
+  const g = getGridGeometry(state.snap);
+  if (g) {
+    svg.setAttribute("width", String(g.totalTableW));
+    svg.setAttribute("height", String(g.theadH + g.rowMetrics.totalH));
   }
   const parseAddr = (addr) => {
     const m = String(addr).match(/^([A-Za-z]+)(\d+)$/);
@@ -538,28 +520,23 @@ export function drawTraceArrows() {
     return [Number(m[2]) - 1, c - 1];
   };
   const centerOf = (r, c) => {
-    const td = gs.querySelector(`td.cell[data-r="${r}"][data-c="${c}"]`);
-    if (!td) return null;
-    const b = td.getBoundingClientRect();
-    if (!(b.width > 0 && b.height > 0)) return null;
-    return [b.left - gRect.left + sl + b.width / 2, b.top - gRect.top + st + b.height / 2];
+    const rect = getCellScrollRect(r, c);
+    if (!rect || !(rect.w > 0 && rect.h > 0)) return null;
+    return [rect.x + rect.w / 2, rect.y + rect.h / 2];
   };
   let out = `<defs>
     <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2563EB"/></marker>
     <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7C3AED"/></marker>
   </defs>`;
   if (cr) {
-    const tl = gs.querySelector(`td.cell[data-r="${cr.r0}"][data-c="${cr.c0}"]`);
-    const br = gs.querySelector(`td.cell[data-r="${cr.r1}"][data-c="${cr.c1}"]`);
-    if (tl && br) {
-      const b1 = tl.getBoundingClientRect(), b2 = br.getBoundingClientRect();
-      if (b1.width > 0 && b1.height > 0 && b2.width > 0 && b2.height > 0) {
-        const x = b1.left - gRect.left + sl + 1;
-        const y = b1.top - gRect.top + st + 1;
-        const w = Math.max(0, b2.right - b1.left - 2);
-        const h = Math.max(0, b2.bottom - b1.top - 2);
-        out += `<rect class="marching-ants-rect" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"/>`;
-      }
+    const b1 = getCellScrollRect(cr.r0, cr.c0);
+    const b2 = getCellScrollRect(cr.r1, cr.c1);
+    if (b1 && b2) {
+      const x = b1.x + 1;
+      const y = b1.y + 1;
+      const w = Math.max(0, b2.x + b2.w - b1.x - 2);
+      const h = Math.max(0, b2.y + b2.h - b1.y - 2);
+      out += `<rect class="marching-ants-rect" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"/>`;
     }
   }
   const act = (precs.length || deps.length) ? centerOf(state.snap.activeRow, state.snap.activeCol) : null;

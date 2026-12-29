@@ -342,6 +342,10 @@ html.dark .risk-pill { color: #FCD34D; border-color: rgba(245, 158, 11, 0.35); }
 .ruler-row-minor { left: 26px; width: 14px; border-top: 1px solid var(--ruler-tick); }
 .grid-table { border-collapse: separate; border-spacing: 0; table-layout: fixed; background: var(--grid-bg); }
 .grid-table.no-gridlines td.cell { border-color: transparent; }
+.grid-sizer { position: absolute; top: 0; left: 0; pointer-events: none; z-index: 0; }
+.grid-sticky-layer { position: sticky; top: 0; left: 0; width: 0; height: 0; overflow: visible; z-index: 1; pointer-events: none; }
+.grid-canvas { position: absolute; top: 0; left: 0; display: block; pointer-events: auto; outline: none; }
+.grid-shell .inline-editor { position: absolute; inset: auto; z-index: 30; }
 
 .grid-corner {
   position: sticky; top: 0; left: 0; z-index: 30;
@@ -458,15 +462,18 @@ td.cell.has-b-edge { overflow: visible; }
 
 /* Draw-border cursor modes */
 .grid-container.border-mode-pencil,
-.grid-container.border-mode-pencil td.cell {
+.grid-container.border-mode-pencil td.cell,
+.grid-container.border-mode-pencil .grid-canvas {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%230F7643' stroke-width='2'%3E%3Cpath d='M3 21l4.5-1 11-11-3.5-3.5-11 11z' fill='%23E6F4EC'/%3E%3Cpath d='M13.5 6.5l3.5 3.5'/%3E%3C/svg%3E") 2 20, crosshair !important;
 }
 .grid-container.border-mode-grid,
-.grid-container.border-mode-grid td.cell {
+.grid-container.border-mode-grid td.cell,
+.grid-container.border-mode-grid .grid-canvas {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='%232563EB' stroke-width='1.8'%3E%3Crect x='2' y='2' width='12' height='12' fill='%23DBEAFE'/%3E%3Cpath d='M8 2v12M2 8h12'/%3E%3Cpath d='M12 22l2.5-.6 5.5-5.5-1.9-1.9-5.5 5.5z' fill='%23FFFFFF' stroke='%230F7643'/%3E%3C/svg%3E") 2 20, cell !important;
 }
 .grid-container.border-mode-eraser,
-.grid-container.border-mode-eraser td.cell {
+.grid-container.border-mode-eraser td.cell,
+.grid-container.border-mode-eraser .grid-canvas {
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%23DC2626' stroke-width='2'%3E%3Cpath d='M6 20h14'/%3E%3Cpath d='M4 14l9-9 5 5-9 9H5z' fill='%23FEE2E2'/%3E%3C/svg%3E") 4 18, not-allowed !important;
 }
 .draw-mode-badge {
