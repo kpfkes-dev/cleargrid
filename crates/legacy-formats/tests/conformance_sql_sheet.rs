@@ -359,3 +359,70 @@ fn sql_reads_real_parquet_codecs_types_and_joins() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sql_csv_supports_multiline_quoted_fields_and_preserves_leading_zeros() {
+    let csv = "\
+code,note,qty,price,zero,neg_zero,frac
+007,\"line1\nline2\",42,3.14,0,-0.0,0.5
+0123,\"quoted \"\"a\"\"\nb\",7,0.25,00,-007,100
+";
+    // In-memory CSV parser
+    let tbl = SqlTable::from_csv("items", csv).unwrap();
+    assert_eq!(tbl.row_count(), 2);
+    assert_eq!(
+        tbl.rows()[0],
+        vec![
+            CellValue::Text("007".into()),
+            CellValue::Text("line1\nline2".into()),
+            CellValue::Number(42.0),
+            CellValue::Number(3.14),
+            CellValue::Number(0.0),
+            CellValue::Number(0.0),
+            CellValue::Number(0.5),
+        ]
+    );
+    assert_eq!(
+        tbl.rows()[1],
+        vec![
+            CellValue::Text("0123".into()),
+            CellValue::Text("quoted \"a\"\nb".into()),
+            CellValue::Number(7.0),
+            CellValue::Number(0.25),
+            CellValue::Text("00".into()),
+            CellValue::Text("-007".into()),
+            CellValue::Number(100.0),
+        ]
+    );
+
+    // SQL query over the parsed table
+    let res = execute_sql(
+        &tbl,
+        "SELECT code, note, qty, price FROM items WHERE code = '007'",
+    )
+    .unwrap();
+    assert_eq!(res.row_count(), 1);
+    assert_eq!(res.rows[0][0], CellValue::Text("007".into()));
+    assert_eq!(res.rows[0][1], CellValue::Text("line1\nline2".into()));
+    assert_eq!(res.rows[0][2], CellValue::Number(42.0));
+    assert_eq!(res.rows[0][3], CellValue::Number(3.14));
+
+    // Delimiter detection with semicolon + quoted newline
+    let semi_csv = "code;note\n007;\"line1\nline2\"\n";
+    assert_eq!(legacy_formats::detect_delimiter(semi_csv), ';');
+    let semi_tbl = SqlTable::from_csv("semi", semi_csv).unwrap();
+    assert_eq!(semi_tbl.row_count(), 1);
+    assert_eq!(semi_tbl.rows()[0][0], CellValue::Text("007".into()));
+    assert_eq!(semi_tbl.rows()[0][1], CellValue::Text("line1\nline2".into()));
+
+    // Streaming file parser (from_csv_file)
+    let dir = std::env::temp_dir().join(format!("cleargrid_sql_ml_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("multiline.csv");
+    std::fs::write(&path, csv).unwrap();
+    let file_tbl = SqlTable::from_csv_file("items_file", &path).unwrap();
+    assert_eq!(file_tbl.row_count(), 2);
+    assert_eq!(file_tbl.rows()[0], tbl.rows()[0]);
+    assert_eq!(file_tbl.rows()[1], tbl.rows()[1]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

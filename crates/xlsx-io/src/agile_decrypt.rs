@@ -19,9 +19,108 @@ type Aes256CbcDec = cbc::Decryptor<Aes256>;
 const VERIFIER_HASH_INPUT_KEY: [u8; 8] = [0xFE, 0xA7, 0xD2, 0x76, 0x3B, 0x4B, 0x9E, 0x79];
 const VERIFIER_HASH_VALUE_KEY: [u8; 8] = [0xD7, 0xAA, 0x0F, 0x6D, 0x30, 0x61, 0x34, 0x4E];
 const KEY_VALUE_KEY: [u8; 8] = [0x14, 0x6E, 0x0B, 0xE7, 0xAB, 0xAC, 0xD0, 0xD6];
+/// `[MS-OFFCRYPTO]` §2.3.4.14.1 block keys for `<dataIntegrity>` HMAC verification.
+const HMAC_KEY_BLOCK_KEY: [u8; 8] = [0x5F, 0xB2, 0xAD, 0x01, 0x0C, 0xB9, 0xE1, 0xF6];
+const HMAC_VALUE_BLOCK_KEY: [u8; 8] = [0xA0, 0x67, 0x7F, 0x02, 0xB2, 0x2C, 0x84, 0x33];
 const SEGMENT_SIZE: usize = 4096;
+const SHA512_BLOCK_SIZE: usize = 128;
+const SHA512_DIGEST_SIZE: usize = 64;
 /// Upper bound on Agile Encryption `spinCount` to prevent CPU-exhaustion DoS on crafted files.
 pub const MAX_AGILE_SPIN_COUNT: u32 = 1_000_000;
+
+/// Computes RFC 2104 HMAC-SHA512 using `sha2::Sha512`.
+pub fn hmac_sha512(key: &[u8], data: &[u8]) -> [u8; SHA512_DIGEST_SIZE] {
+    let mut key_block = [0u8; SHA512_BLOCK_SIZE];
+    if key.len() > SHA512_BLOCK_SIZE {
+        let hashed = Sha512::digest(key);
+        key_block[..SHA512_DIGEST_SIZE].copy_from_slice(&hashed);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; SHA512_BLOCK_SIZE];
+    let mut opad = [0x5Cu8; SHA512_BLOCK_SIZE];
+    for i in 0..SHA512_BLOCK_SIZE {
+        ipad[i] ^= key_block[i];
+        opad[i] ^= key_block[i];
+    }
+    let mut inner = Sha512::new();
+    inner.update(ipad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha512::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    let outer_hash = outer.finalize();
+    let mut out = [0u8; SHA512_DIGEST_SIZE];
+    out.copy_from_slice(&outer_hash);
+    out
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn data_integrity_iv(key_data_salt: &[u8], block_key: &[u8]) -> [u8; 16] {
+    let mut h = Sha512::new();
+    h.update(key_data_salt);
+    h.update(block_key);
+    let digest = h.finalize();
+    let mut iv = [0u8; 16];
+    iv.copy_from_slice(&digest[..16]);
+    iv
+}
+
+fn extract_xml_attr(attrs: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=\"");
+    let pos = attrs.find(&needle)?;
+    let val_rest = &attrs[pos + needle.len()..];
+    let val_end = val_rest.find('"')?;
+    Some(val_rest[..val_end].to_owned())
+}
+
+fn extract_data_integrity(encryption_info_xml: &str) -> Result<Option<(Vec<u8>, Vec<u8>)>, PackageError> {
+    let Some(pos) = encryption_info_xml.find("<dataIntegrity") else {
+        return Ok(None);
+    };
+    let rest = &encryption_info_xml[pos..];
+    let after_name = rest.as_bytes().get(14).copied().unwrap_or(0);
+    if after_name != b' ' && after_name != b'\t' && after_name != b'\r' && after_name != b'\n' && after_name != b'>' && after_name != b'/' {
+        return Ok(None);
+    }
+    let end = rest
+        .find('>')
+        .ok_or_else(|| PackageError::CorruptZip("unterminated <dataIntegrity>".to_owned()))?;
+    let attrs = &rest[..end];
+    let enc_hk_b64 = extract_xml_attr(attrs, "encryptedHmacKey")
+        .ok_or_else(|| PackageError::CorruptZip("missing dataIntegrity encryptedHmacKey".to_owned()))?;
+    let enc_hv_b64 = extract_xml_attr(attrs, "encryptedHmacValue")
+        .ok_or_else(|| PackageError::CorruptZip("missing dataIntegrity encryptedHmacValue".to_owned()))?;
+    let enc_hk = B64
+        .decode(&enc_hk_b64)
+        .map_err(|_| PackageError::CorruptZip("invalid base64 encryptedHmacKey".to_owned()))?;
+    let enc_hv = B64
+        .decode(&enc_hv_b64)
+        .map_err(|_| PackageError::CorruptZip("invalid base64 encryptedHmacValue".to_owned()))?;
+    if enc_hk.len() < SHA512_DIGEST_SIZE || enc_hk.len() % 16 != 0 {
+        return Err(PackageError::CorruptZip(
+            "invalid dataIntegrity encryptedHmacKey length".to_owned(),
+        ));
+    }
+    if enc_hv.len() < SHA512_DIGEST_SIZE || enc_hv.len() % 16 != 0 {
+        return Err(PackageError::CorruptZip(
+            "invalid dataIntegrity encryptedHmacValue length".to_owned(),
+        ));
+    }
+    Ok(Some((enc_hk, enc_hv)))
+}
 
 /// Encodes a password as UTF-16LE bytes per `[MS-OFFCRYPTO]` §2.3.4.11.
 pub fn encode_password_utf16le(password: &str) -> Vec<u8> {
@@ -218,6 +317,23 @@ pub fn decrypt_agile_xlsx(cfb_bytes: &[u8], password: &str) -> Result<Vec<u8>, P
     if pkg_raw.len() < 8 {
         return Err(PackageError::CorruptZip("EncryptedPackage too short".to_owned()));
     }
+
+    // Verify [MS-OFFCRYPTO] §2.3.4.14 dataIntegrity HMAC over EncryptedPackage when present.
+    if let Some((enc_hmac_key, enc_hmac_val)) = extract_data_integrity(xml)? {
+        let iv_hk = data_integrity_iv(&key_data_salt, &HMAC_KEY_BLOCK_KEY);
+        let iv_hv = data_integrity_iv(&key_data_salt, &HMAC_VALUE_BLOCK_KEY);
+        let hmac_key_buf = aes256_cbc_decrypt(pkg_key, &iv_hk, &enc_hmac_key)?;
+        let expected_hmac_buf = aes256_cbc_decrypt(pkg_key, &iv_hv, &enc_hmac_val)?;
+        let hmac_key = &hmac_key_buf[..SHA512_DIGEST_SIZE];
+        let expected_hmac = &expected_hmac_buf[..SHA512_DIGEST_SIZE];
+        let computed_hmac = hmac_sha512(hmac_key, &pkg_raw);
+        if !ct_eq(&computed_hmac, expected_hmac) {
+            return Err(PackageError::CorruptZip(
+                "Agile dataIntegrity HMAC verification failed".to_owned(),
+            ));
+        }
+    }
+
     let plain_len = u64::from_le_bytes(pkg_raw[0..8].try_into().unwrap()) as usize;
     let cipher = &pkg_raw[8..];
     let mut plain = Vec::with_capacity(cipher.len());

@@ -37,10 +37,51 @@ pub fn detect_encoding(bytes: &[u8]) -> DetectedEncoding {
     }
 }
 
+/// Splits a CSV sample into up to `max_records` logical records, keeping newlines inside quoted spans intact.
+fn sample_csv_records(sample: &str, max_records: usize) -> Vec<String> {
+    let mut records = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = sample.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            cur.push(c);
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    cur.push(chars.next().unwrap());
+                } else {
+                    in_quotes = false;
+                }
+            }
+        } else if c == '"' {
+            in_quotes = true;
+            cur.push(c);
+        } else if c == '\r' || c == '\n' {
+            if c == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            if !cur.trim().is_empty() {
+                records.push(std::mem::take(&mut cur));
+                if records.len() >= max_records {
+                    return records;
+                }
+            } else {
+                cur.clear();
+            }
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.trim().is_empty() && records.len() < max_records {
+        records.push(cur);
+    }
+    records
+}
+
 /// Auto-detects the most consistent delimiter (`,`, `;`, `\t`, `|`) outside quoted spans.
 pub fn detect_delimiter(sample: &str) -> char {
     let candidates = [',', ';', '\t', '|'];
-    let lines: Vec<&str> = sample.lines().filter(|l| !l.trim().is_empty()).take(20).collect();
+    let lines = sample_csv_records(sample, 20);
     if lines.is_empty() {
         return ',';
     }
@@ -164,7 +205,15 @@ pub fn parse_fixed_width(input: &str, widths: &[usize]) -> Vec<Vec<String>> {
         .collect()
 }
 
+fn has_leading_zero_number(s: &str) -> bool {
+    let digits = s.strip_prefix(['+', '-']).unwrap_or(s);
+    let bytes = digits.as_bytes();
+    bytes.len() >= 2 && bytes[0] == b'0' && bytes[1].is_ascii_digit()
+}
+
 /// Infers typed `CellValue` from a raw CSV field string.
+/// Preserves identifiers with leading zeros (e.g. `007`, `0123`) as text
+/// while keeping standard numbers (`0`, `-0.0`, `0.5`, `42`, `3.14`) numeric.
 pub fn infer_csv_value(raw: &str) -> CellValue {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -175,6 +224,9 @@ pub fn infer_csv_value(raw: &str) -> CellValue {
     }
     if trimmed.eq_ignore_ascii_case("FALSE") {
         return CellValue::Bool(false);
+    }
+    if has_leading_zero_number(trimmed) {
+        return CellValue::Text(raw.to_owned());
     }
     if let Ok(n) = trimmed.parse::<f64>() {
         if n.is_finite() {

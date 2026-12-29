@@ -783,7 +783,21 @@ fn eval_array_lambda_hof(
             let r_val = eval_arg(&args[0]);
             let c_val = eval_arg(&args[1]);
             let (rows, cols) = match (as_number(&r_val), as_number(&c_val)) {
-                (Ok(r), Ok(c)) if r >= 1.0 && c >= 1.0 => (r.trunc() as usize, c.trunc() as usize),
+                (Ok(r), Ok(c)) if r.is_finite() && c.is_finite() && r >= 1.0 && c >= 1.0 => {
+                    let rt = r.trunc();
+                    let ct = c.trunc();
+                    if rt > calc_graph::MAX_ARRAY_CELLS as f64
+                        || ct > calc_graph::MAX_ARRAY_CELLS as f64
+                    {
+                        return CellValue::Error(CellError::Num);
+                    }
+                    let rows = rt as usize;
+                    let cols = ct as usize;
+                    if rows.checked_mul(cols).is_none_or(|n| n > calc_graph::MAX_ARRAY_CELLS) {
+                        return CellValue::Error(CellError::Num);
+                    }
+                    (rows, cols)
+                }
                 _ => return CellValue::Error(CellError::Value),
             };
             let mut out = Vec::with_capacity(rows * cols);

@@ -436,8 +436,34 @@ pub fn dispatch_with_date_system(
             }
         }
         "RANDARRAY" => {
-            let r = args.first().and_then(|v| as_number(v).ok()).unwrap_or(1.0).max(1.0) as usize;
-            let c = args.get(1).and_then(|v| as_number(v).ok()).unwrap_or(1.0).max(1.0) as usize;
+            let r_f = match args.first() {
+                None | Some(CellValue::Empty) => 1.0,
+                Some(v) => match as_number(v) {
+                    Ok(n) => n,
+                    Err(e) => return Some(CellValue::Error(e)),
+                },
+            };
+            let c_f = match args.get(1) {
+                None | Some(CellValue::Empty) => 1.0,
+                Some(v) => match as_number(v) {
+                    Ok(n) => n,
+                    Err(e) => return Some(CellValue::Error(e)),
+                },
+            };
+            if !r_f.is_finite() || !c_f.is_finite() || r_f < 1.0 || c_f < 1.0 {
+                return Some(CellValue::Error(CellError::Value));
+            }
+            let rt = r_f.trunc();
+            let ct = c_f.trunc();
+            if rt > calc_graph::MAX_ARRAY_CELLS as f64 || ct > calc_graph::MAX_ARRAY_CELLS as f64 {
+                return Some(CellValue::Error(CellError::Num));
+            }
+            let r = rt as usize;
+            let c = ct as usize;
+            let total = match r.checked_mul(c) {
+                Some(n) if n <= calc_graph::MAX_ARRAY_CELLS => n,
+                _ => return Some(CellValue::Error(CellError::Num)),
+            };
             let min = args.get(2).and_then(|v| as_number(v).ok()).unwrap_or(0.0);
             let max = args.get(3).and_then(|v| as_number(v).ok()).unwrap_or(1.0);
             let whole = args.get(4).and_then(|v| as_bool(v).ok()).unwrap_or(false);
@@ -445,10 +471,10 @@ pub fn dispatch_with_date_system(
                 CellValue::Error(CellError::Value)
             } else if crate::helpers::is_deterministic_mode() {
                 let mid = if whole { ((min + max) * 0.5).floor() } else { (min + max) * 0.5 };
-                CellValue::Array { rows: r, cols: c, values: vec![CellValue::number(mid); r * c] }
+                CellValue::Array { rows: r, cols: c, values: vec![CellValue::number(mid); total] }
             } else {
-                let mut values = Vec::with_capacity(r * c);
-                for _ in 0..(r * c) {
+                let mut values = Vec::with_capacity(total);
+                for _ in 0..total {
                     let u = next_rand_f64();
                     let v = if whole {
                         (min + (u * (max - min + 1.0)).floor()).min(max)
@@ -854,18 +880,78 @@ fn eval_networkdays(args: &[CellValue], intl: bool, date_1904: bool) -> CellValu
     CellValue::number(sign * days as f64)
 }
 
+fn count_non_weekend_in_direction(
+    start: i64,
+    end: i64,
+    step: i64,
+    weekend_mask: &[bool; 7],
+    work_per_week: i128,
+    date_1904: bool,
+) -> i128 {
+    let delta = (i128::from(end) - i128::from(start)).abs();
+    let full_weeks = delta / 7;
+    let rem = delta % 7;
+    let mut count = full_weeks * work_per_week;
+    let start_wd = weekday_mon0(start, date_1904) as i64;
+    for k in 1..=rem {
+        let wd = (start_wd + step * (k as i64)).rem_euclid(7) as usize;
+        if !weekend_mask[wd] {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn advance_workdays_no_holidays(
+    start: i64,
+    n: i128,
+    step: i64,
+    weekend_mask: &[bool; 7],
+    work_per_week: i128,
+    date_1904: bool,
+) -> Option<i128> {
+    let full_weeks = (n - 1) / work_per_week;
+    let mut rem = n - full_weeks * work_per_week;
+    let mut cur = i128::from(start).checked_add(i128::from(step).checked_mul(full_weeks.checked_mul(7)?)?)?;
+    let start_wd = weekday_mon0(start, date_1904) as i64;
+    let mut offset = 0i64;
+    while rem > 0 {
+        offset += step;
+        let wd = (start_wd + offset).rem_euclid(7) as usize;
+        if !weekend_mask[wd] {
+            rem -= 1;
+        }
+    }
+    cur = cur.checked_add(i128::from(offset))?;
+    Some(cur)
+}
+
 fn eval_workday(args: &[CellValue], intl: bool, date_1904: bool) -> CellValue {
+    // Excel valid serial date range: 1900-01-01..=9999-12-31 (1904: shifted by -1462).
+    const MAX_SERIAL_1900: i128 = 2_958_465;
+    let max_serial: i128 = if date_1904 { MAX_SERIAL_1900 - 1462 } else { MAX_SERIAL_1900 };
+
     if args.len() < 2 {
         return CellValue::Error(CellError::Value);
     }
-    let start_serial = match as_number(&args[0]) {
-        Ok(v) => v.floor() as i64,
+    let start_f = match as_number(&args[0]) {
+        Ok(v) if v.is_finite() => v.floor(),
+        Ok(_) => return CellValue::Error(CellError::Num),
         Err(e) => return CellValue::Error(e),
     };
-    let mut left = match as_number(&args[1]) {
-        Ok(v) => v.trunc() as i64,
+    let days_f = match as_number(&args[1]) {
+        Ok(v) if v.is_finite() => v.trunc(),
+        Ok(_) => return CellValue::Error(CellError::Num),
         Err(e) => return CellValue::Error(e),
     };
+    if start_f < 0.0 || start_f > max_serial as f64 {
+        return CellValue::Error(CellError::Num);
+    }
+    let start_serial = start_f as i64;
+    if days_f.abs() > max_serial as f64 {
+        return CellValue::Error(CellError::Num);
+    }
+    let days = days_f as i64;
     let (weekend_mask, holidays) = if intl {
         let mask = match parse_weekend_mask(args.get(2)) {
             Ok(m) => m,
@@ -883,13 +969,65 @@ fn eval_workday(args: &[CellValue], intl: bool, date_1904: bool) -> CellValue {
         };
         ([false, false, false, false, false, true, true], hol)
     };
-    let mut cur = start_serial;
-    let step = if left >= 0 { 1 } else { -1 };
-    while left != 0 {
-        cur += step;
-        if !weekend_mask[weekday_mon0(cur, date_1904)] && !holidays.contains(&cur) {
-            left -= step;
+    let work_per_week = weekend_mask.iter().filter(|&&w| !w).count() as i128;
+    if work_per_week == 0 {
+        return CellValue::Error(CellError::Value);
+    }
+    if days == 0 {
+        return CellValue::number(start_serial as f64);
+    }
+    let step = if days > 0 { 1i64 } else { -1i64 };
+    let target = i128::from(days).abs();
+
+    // Quick lower-bound overflow check before inspecting holidays.
+    let min_cal_days = ((target - 1) / work_per_week) * 7 + 1;
+    let min_end = i128::from(start_serial) + i128::from(step) * min_cal_days;
+    if min_end < 0 || min_end > max_serial {
+        return CellValue::Error(CellError::Num);
+    }
+
+    let mut relevant: Vec<i64> = holidays
+        .into_iter()
+        .filter(|&h| {
+            let in_dir = if step > 0 { h > start_serial } else { h < start_serial };
+            in_dir && !weekend_mask[weekday_mon0(h, date_1904)]
+        })
+        .collect();
+    if step > 0 {
+        relevant.sort_unstable();
+    } else {
+        relevant.sort_unstable_by(|a, b| b.cmp(a));
+    }
+    relevant.dedup();
+
+    let mut needed = target;
+    for (skipped, h) in relevant.into_iter().enumerate() {
+        let nw = count_non_weekend_in_direction(
+            start_serial,
+            h,
+            step,
+            &weekend_mask,
+            work_per_week,
+            date_1904,
+        );
+        if nw - 1 - (skipped as i128) >= target {
+            break;
         }
+        needed += 1;
+    }
+
+    let Some(cur) = advance_workdays_no_holidays(
+        start_serial,
+        needed,
+        step,
+        &weekend_mask,
+        work_per_week,
+        date_1904,
+    ) else {
+        return CellValue::Error(CellError::Num);
+    };
+    if cur < 0 || cur > max_serial {
+        return CellValue::Error(CellError::Num);
     }
     CellValue::number(cur as f64)
 }

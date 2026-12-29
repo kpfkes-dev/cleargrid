@@ -19,7 +19,7 @@ use std::path::Path;
 use engine_core::{CellCoord, CellValue, Col0, Row0};
 use xlsx_io::{SheetModel, WorkbookPackage};
 
-use crate::csv::{detect_delimiter, infer_csv_value, parse_csv_line};
+use crate::csv::{detect_delimiter, infer_csv_value, parse_csv};
 
 /// Errors produced by the native SQL sheet engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,16 +181,17 @@ impl SqlTable {
         if is_parquet_magic(csv.as_bytes()) {
             return Err(SqlError::ParquetRequiresPlugin);
         }
-        let delim = detect_delimiter(csv);
-        let mut lines = csv.lines().filter(|l| !l.trim().is_empty());
-        let Some(header_line) = lines.next() else {
+        let clean = csv.strip_prefix('\u{feff}').unwrap_or(csv);
+        let delim = detect_delimiter(clean);
+        let mut parsed = parse_csv(clean, delim)
+            .into_iter()
+            .filter(|r| r.iter().any(|f| !f.trim().is_empty()));
+        let Some(columns) = parsed.next() else {
             return Err(SqlError::Syntax("empty CSV input".to_owned()));
         };
-        let columns = parse_csv_line(header_line, delim);
         let col_count = columns.len();
         let mut rows = Vec::new();
-        for line in lines {
-            let fields = parse_csv_line(line, delim);
+        for fields in parsed {
             let mut row = Vec::with_capacity(col_count);
             for i in 0..col_count {
                 row.push(fields.get(i).map_or(CellValue::Empty, |f| infer_csv_value(f)));
@@ -223,16 +224,13 @@ impl SqlTable {
         // Re-open so BufReader starts at byte 0 cleanly without needing Seek.
         let file = File::open(path).map_err(|e| SqlError::Io(e.to_string()))?;
         let mut reader = BufReader::new(file);
-        let mut first_line = String::new();
-        let n = reader
-            .read_line(&mut first_line)
-            .map_err(|e| SqlError::Io(e.to_string()))?;
-        if n == 0 {
+        let mut first_rec = String::new();
+        if !read_csv_record(&mut reader, &mut first_rec)? {
             return Err(SqlError::Syntax("empty CSV file".to_owned()));
         }
-        let header_clean = first_line
+        let header_clean = first_rec
             .strip_prefix('\u{feff}')
-            .unwrap_or(&first_line)
+            .unwrap_or(&first_rec)
             .trim_end_matches(['\r', '\n']);
         let is_tsv = path
             .extension()
@@ -243,23 +241,29 @@ impl SqlTable {
         } else {
             detect_delimiter(header_clean)
         };
-        let columns = parse_csv_line(header_clean, delim);
+        let columns = parse_csv(header_clean, delim)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
         let col_count = columns.len();
         let mut rows = Vec::new();
         let mut buf = String::new();
-        while reader
-            .read_line(&mut buf)
-            .map_err(|e| SqlError::Io(e.to_string()))?
-            > 0
-        {
+        while read_csv_record(&mut reader, &mut buf)? {
             let trimmed = buf.trim_end_matches(['\r', '\n']);
             if !trimmed.trim().is_empty() {
-                let fields = parse_csv_line(trimmed, delim);
-                let mut row = Vec::with_capacity(col_count);
-                for i in 0..col_count {
-                    row.push(fields.get(i).map_or(CellValue::Empty, |f| infer_csv_value(f)));
+                if let Some(fields) = parse_csv(trimmed, delim).into_iter().next() {
+                    if fields.iter().any(|f| !f.trim().is_empty()) {
+                        let mut row = Vec::with_capacity(col_count);
+                        for i in 0..col_count {
+                            row.push(
+                                fields
+                                    .get(i)
+                                    .map_or(CellValue::Empty, |f| infer_csv_value(f)),
+                            );
+                        }
+                        rows.push(row);
+                    }
                 }
-                rows.push(row);
             }
             buf.clear();
         }
@@ -344,6 +348,26 @@ impl SqlTable {
 
     pub fn rows(&self) -> &[Vec<CellValue>] {
         &self.rows
+    }
+}
+
+fn read_csv_record(reader: &mut impl BufRead, buf: &mut String) -> Result<bool, SqlError> {
+    buf.clear();
+    let mut read_any = false;
+    let mut quote_count = 0usize;
+    loop {
+        let start = buf.len();
+        let n = reader
+            .read_line(buf)
+            .map_err(|e| SqlError::Io(e.to_string()))?;
+        if n == 0 {
+            return Ok(read_any);
+        }
+        read_any = true;
+        quote_count += buf[start..].bytes().filter(|&b| b == b'"').count();
+        if quote_count % 2 == 0 {
+            return Ok(true);
+        }
     }
 }
 

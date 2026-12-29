@@ -14,14 +14,16 @@ use crate::ooxml::{
 use crate::security::{validate_xml_safety, xml_escape, xml_unescape, PackageError};
 
 use super::xml_utils::{
-    extract_all_text, extract_attr, extract_element, find_tag_end, tag_local_of_element,
-    top_level_elements, SharedStringEntry,
+    extract_all_text, extract_attr, extract_element, find_close_tag, find_tag_end,
+    strip_xml_comments, tag_local_of_element, top_level_elements, unwrap_xml_text,
+    SharedStringEntry,
 };
 
 pub(super) fn parse_shared_strings_rich(xml: &str) -> Result<Vec<SharedStringEntry>, PackageError> {
     validate_xml_safety(xml)?;
+    let xml = strip_xml_comments(xml);
     let mut out = Vec::new();
-    let mut rest = xml;
+    let mut rest = xml.as_ref();
     while let Some(pos) = rest.find("<si") {
         let after = &rest[pos + 3..];
         let first = after.chars().next().unwrap_or(' ');
@@ -79,15 +81,13 @@ pub(super) fn extract_raw_formula(body: &str) -> Option<String> {
 }
 
 pub(super) fn formula_text_from_raw(raw: &str) -> Option<String> {
-    if raw[..raw.find('>')? + 1].trim_end().ends_with("/>") {
+    let gt = find_tag_end(raw, 0)?;
+    if raw[..=gt].trim_end().ends_with("/>") {
         return None;
     }
-    let gt = raw.find('>')?;
-    let end = raw.rfind("</f>")?;
-    if end <= gt {
-        return None;
-    }
-    Some(xml_unescape(&raw[gt + 1..end]))
+    let body = &raw[gt + 1..];
+    let end = find_close_tag(body, "</f>")?;
+    Some(unwrap_xml_text(&body[..end]))
 }
 
 pub(super) fn formula_has_attrs(raw: &str) -> bool {
@@ -207,6 +207,8 @@ pub(super) fn parse_comments_xml(xml: &str, sheet: &mut SheetModel) {
     if validate_xml_safety(xml).is_err() {
         return;
     }
+    let xml = strip_xml_comments(xml);
+    let xml = xml.as_ref();
     let mut authors = Vec::new();
     let mut a_rest = xml;
     while let Some(pos) = a_rest.find("<author>") {
@@ -676,6 +678,8 @@ pub(super) fn parse_sheet_xml(
     preserve_drawing: bool,
     sheet: &mut SheetModel,
 ) -> Result<(), PackageError> {
+    let xml = strip_xml_comments(xml);
+    let xml = xml.as_ref();
     if let Some(p_pos) = xml.find("<pane ") {
         if let Some(end) = xml[p_pos..].find("/>") {
             let tag = &xml[p_pos..p_pos + end + 2];
@@ -770,30 +774,6 @@ pub(super) fn parse_sheet_xml(
         cf_rest = &after[close_pos + "</conditionalFormatting>".len()..];
     }
 
-    let mut row_rest = xml;
-    while let Some(pos) = row_rest.find("<row ") {
-        let end = match row_rest[pos..].find('>') {
-            Some(e) => e,
-            None => break,
-        };
-        let tag = &row_rest[pos..pos + end + 1];
-        if let Some(r_s) = extract_attr(tag, "r") {
-            if let Ok(r) = r_s.parse::<u32>() {
-                if extract_attr(tag, "hidden").as_deref() == Some("1") {
-                    sheet.hidden_rows.push(r);
-                }
-                if let Some(ht_s) = extract_attr(tag, "ht") {
-                    if let Ok(ht) = ht_s.parse::<f64>() {
-                        if ht > 0.0 {
-                            sheet.row_heights.insert(r, ht);
-                        }
-                    }
-                }
-            }
-        }
-        row_rest = &row_rest[pos + end + 1..];
-    }
-
     let mut m_rest = xml;
     while let Some(pos) = m_rest.find("<mergeCell ") {
         let end = match m_rest[pos..].find("/>") {
@@ -829,158 +809,264 @@ pub(super) fn parse_sheet_xml(
         }
     }
 
+    // Locate <sheetData>...</sheetData> (fall back to full xml only when absent).
+    let sheet_data_slice: Option<&str> = {
+        let mut search = 0usize;
+        let mut found: Option<Option<&str>> = None;
+        while let Some(off) = xml[search..].find("<sheetData") {
+            let start = search + off;
+            let after = &xml[start + 10..];
+            let first = after.chars().next().unwrap_or(' ');
+            if first != '>' && first != '/' && !first.is_ascii_whitespace() {
+                search = start + 10;
+                continue;
+            }
+            let Some(tag_end) = find_tag_end(xml, start) else {
+                break;
+            };
+            if xml[start..=tag_end].trim_end().ends_with("/>") {
+                found = Some(None);
+            } else if let Some(close) = find_close_tag(&xml[tag_end + 1..], "</sheetData>") {
+                found = Some(Some(&xml[tag_end + 1..tag_end + 1 + close]));
+            } else {
+                found = Some(Some(&xml[tag_end + 1..]));
+            }
+            break;
+        }
+        match found {
+            Some(inner) => inner,
+            None => Some(xml),
+        }
+    };
+
     let mut shared_masters: BTreeMap<usize, (CellCoord, String)> = BTreeMap::new();
-    let mut c_rest = xml;
-    while let Some(pos) = c_rest.find("<c ") {
-        let open_end = c_rest[pos..]
-            .find('>')
-            .ok_or_else(|| PackageError::CorruptXml("unclosed <c>".to_owned()))?;
-        let tag = &c_rest[pos..pos + open_end + 1];
-        if tag.ends_with("/>") {
-            if let Some(r_ref) = extract_attr(tag, "r") {
-                if let Ok(a1) = parse_a1_ref(&r_ref) {
+    if let Some(mut row_rest) = sheet_data_slice {
+        let mut next_row = 1u32;
+        while let Some(r_pos) = find_open_tag(row_rest, "row") {
+            let r_open_end = find_tag_end(row_rest, r_pos)
+                .ok_or_else(|| PackageError::CorruptXml("unclosed <row>".to_owned()))?;
+            let r_tag = &row_rest[r_pos..=r_open_end];
+            let cur_row = extract_attr(r_tag, "r")
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .filter(|&r| r >= 1)
+                .unwrap_or(next_row);
+            next_row = cur_row.saturating_add(1);
+
+            if extract_attr(r_tag, "hidden").as_deref() == Some("1") {
+                sheet.hidden_rows.push(cur_row);
+            }
+            if let Some(ht_s) = extract_attr(r_tag, "ht") {
+                if let Ok(ht) = ht_s.parse::<f64>() {
+                    if ht > 0.0 {
+                        sheet.row_heights.insert(cur_row, ht);
+                    }
+                }
+            }
+
+            if r_tag.trim_end().ends_with("/>") {
+                row_rest = &row_rest[r_open_end + 1..];
+                continue;
+            }
+            let r_body_start = r_open_end + 1;
+            let r_close = find_close_tag(&row_rest[r_body_start..], "</row>")
+                .ok_or_else(|| PackageError::CorruptXml("missing </row>".to_owned()))?;
+            let mut c_rest = &row_rest[r_body_start..r_body_start + r_close];
+            let mut next_col = 1u32;
+
+            while let Some(pos) = find_open_tag(c_rest, "c") {
+                let open_end = find_tag_end(c_rest, pos)
+                    .ok_or_else(|| PackageError::CorruptXml("unclosed <c>".to_owned()))?;
+                let tag = &c_rest[pos..=open_end];
+                let coord_opt = match extract_attr(tag, "r") {
+                    Some(r_ref) if !r_ref.trim().is_empty() => match parse_a1_ref(&r_ref) {
+                        Ok(a1) => {
+                            next_col = a1.coord.col.get().saturating_add(1);
+                            Some(a1.coord)
+                        }
+                        Err(_) => {
+                            next_col = next_col.saturating_add(1);
+                            None
+                        }
+                    },
+                    _ => {
+                        let c = next_col;
+                        next_col = next_col.saturating_add(1);
+                        CellCoord::new(cur_row, c).ok()
+                    }
+                };
+
+                if tag.trim_end().ends_with("/>") {
+                    if let Some(coord) = coord_opt {
+                        if let Some(s_attr) =
+                            extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok())
+                        {
+                            if s_attr > 0 {
+                                if let Some(spec) = cell_xfs.get(s_attr) {
+                                    if !spec.is_default() {
+                                        sheet.cell_styles.insert(coord, spec.clone());
+                                    }
+                                }
+                            }
+                        }
+                        if let Some(cm) = extract_attr(tag, "cm") {
+                            sheet.cell_cm.insert(coord, cm);
+                        }
+                    }
+                    c_rest = &c_rest[open_end + 1..];
+                    continue;
+                }
+
+                let body_start = open_end + 1;
+                let close = find_close_tag(&c_rest[body_start..], "</c>")
+                    .ok_or_else(|| PackageError::CorruptXml("missing </c>".to_owned()))?;
+                let body = &c_rest[body_start..body_start + close];
+
+                if let Some(coord) = coord_opt {
                     if let Some(s_attr) =
                         extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok())
                     {
                         if s_attr > 0 {
                             if let Some(spec) = cell_xfs.get(s_attr) {
                                 if !spec.is_default() {
-                                    sheet.cell_styles.insert(a1.coord, spec.clone());
+                                    sheet.cell_styles.insert(coord, spec.clone());
                                 }
                             }
                         }
                     }
                     if let Some(cm) = extract_attr(tag, "cm") {
-                        sheet.cell_cm.insert(a1.coord, cm);
+                        sheet.cell_cm.insert(coord, cm);
                     }
-                }
-            }
-            c_rest = &c_rest[pos + open_end + 1..];
-            continue;
-        }
-        let body_start = pos + open_end + 1;
-        let close = c_rest[body_start..]
-            .find("</c>")
-            .ok_or_else(|| PackageError::CorruptXml("missing </c>".to_owned()))?;
-        let body = &c_rest[body_start..body_start + close];
-
-        if let Some(r_ref) = extract_attr(tag, "r") {
-            if let Ok(a1) = parse_a1_ref(&r_ref) {
-                if let Some(s_attr) = extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok())
-                {
-                    if s_attr > 0 {
-                        if let Some(spec) = cell_xfs.get(s_attr) {
-                            if !spec.is_default() {
-                                sheet.cell_styles.insert(a1.coord, spec.clone());
-                            }
+                    let raw_f = extract_raw_formula(body);
+                    let mut formula: Option<String> = None;
+                    let mut shared_child_formula: Option<String> = None;
+                    if let Some(raw) = &raw_f {
+                        if formula_has_attrs(raw) {
+                            sheet.formula_xml.insert(coord, raw.clone());
                         }
-                    }
-                }
-                if let Some(cm) = extract_attr(tag, "cm") {
-                    sheet.cell_cm.insert(a1.coord, cm);
-                }
-                let raw_f = extract_raw_formula(body);
-                let mut formula: Option<String> = None;
-                let mut shared_child_formula: Option<String> = None;
-                if let Some(raw) = &raw_f {
-                    if formula_has_attrs(raw) {
-                        sheet.formula_xml.insert(a1.coord, raw.clone());
-                    }
-                    let is_shared = extract_attr(raw, "t").as_deref() == Some("shared");
-                    let txt = formula_text_from_raw(raw);
-                    if is_shared {
-                        if let Some(si) =
-                            extract_attr(raw, "si").and_then(|s| s.parse::<usize>().ok())
-                        {
-                            if let Some(text) = txt {
-                                if !text.is_empty() {
-                                    shared_masters
-                                        .insert(si, (a1.coord, text.clone()));
-                                    formula = Some(text);
+                        let is_shared = extract_attr(raw, "t").as_deref() == Some("shared");
+                        let txt = formula_text_from_raw(raw);
+                        if is_shared {
+                            if let Some(si) =
+                                extract_attr(raw, "si").and_then(|s| s.parse::<usize>().ok())
+                            {
+                                if let Some(text) = txt {
+                                    if !text.is_empty() {
+                                        shared_masters.insert(si, (coord, text.clone()));
+                                        formula = Some(text);
+                                    } else if let Some((mcoord, mtext)) = shared_masters.get(&si) {
+                                        let drow =
+                                            i64::from(coord.row.get()) - i64::from(mcoord.row.get());
+                                        let dcol =
+                                            i64::from(coord.col.get()) - i64::from(mcoord.col.get());
+                                        shared_child_formula =
+                                            Some(shift_shared_formula_refs(mtext, drow, dcol));
+                                    }
                                 } else if let Some((mcoord, mtext)) = shared_masters.get(&si) {
-                                    let drow = i64::from(a1.coord.row.get()) - i64::from(mcoord.row.get());
-                                    let dcol = i64::from(a1.coord.col.get()) - i64::from(mcoord.col.get());
+                                    let drow =
+                                        i64::from(coord.row.get()) - i64::from(mcoord.row.get());
+                                    let dcol =
+                                        i64::from(coord.col.get()) - i64::from(mcoord.col.get());
                                     shared_child_formula =
                                         Some(shift_shared_formula_refs(mtext, drow, dcol));
                                 }
-                            } else if let Some((mcoord, mtext)) = shared_masters.get(&si) {
-                                let drow = i64::from(a1.coord.row.get()) - i64::from(mcoord.row.get());
-                                let dcol = i64::from(a1.coord.col.get()) - i64::from(mcoord.col.get());
-                                shared_child_formula =
-                                    Some(shift_shared_formula_refs(mtext, drow, dcol));
+                            } else {
+                                formula = txt;
                             }
                         } else {
                             formula = txt;
                         }
-                    } else {
-                        formula = txt;
                     }
-                }
-                if let Some(text) = shared_child_formula {
-                    sheet.shared_formulas.insert(a1.coord, text);
-                }
-                let t_attr = extract_attr(tag, "t");
-                let val = match t_attr.as_deref() {
-                    Some("b") => {
-                        let v = extract_element(body, "v").unwrap_or_default();
-                        CellValue::Bool(v == "1" || v.eq_ignore_ascii_case("true"))
+                    if let Some(text) = shared_child_formula {
+                        sheet.shared_formulas.insert(coord, text);
                     }
-                    Some("e") => {
-                        let v = extract_element(body, "v").unwrap_or_default();
-                        parse_error_code(&v)
-                            .map(CellValue::Error)
-                            .unwrap_or(CellValue::Error(CellError::Value))
-                    }
-                    Some("s") => {
-                        let idx = extract_element(body, "v")
-                            .and_then(|v| v.trim().parse::<usize>().ok());
-                        match idx.and_then(|i| shared_strings.get(i)) {
-                            Some(entry) => {
-                                if entry.rich {
-                                    sheet.rich_strings.insert(a1.coord, entry.raw.clone());
-                                }
-                                CellValue::Text(entry.text.clone())
-                            }
-                            None => CellValue::Error(CellError::Ref),
+                    let t_attr = extract_attr(tag, "t");
+                    let val = match t_attr.as_deref() {
+                        Some("b") => {
+                            let v = extract_element(body, "v")
+                                .map(|s| unwrap_xml_text(&s))
+                                .unwrap_or_default();
+                            let vt = v.trim();
+                            CellValue::Bool(vt == "1" || vt.eq_ignore_ascii_case("true"))
                         }
-                    }
-                    Some("inlineStr") => {
-                        let v = extract_all_text(body);
-                        CellValue::Text(v)
-                    }
-                    Some("str") => {
-                        let v = extract_element(body, "v")
-                            .map(|s| xml_unescape(&s))
-                            .unwrap_or_default();
-                        CellValue::Text(v)
-                    }
-                    Some("d") => {
-                        let v = extract_element(body, "v").unwrap_or_default();
-                        parse_iso8601_date_to_serial(&v, date_system)
-                            .map(CellValue::number)
-                            .unwrap_or(CellValue::Empty)
-                    }
-                    _ => match extract_element(body, "v") {
-                        Some(v) => v
-                            .parse::<f64>()
-                            .map(CellValue::number)
-                            .unwrap_or(CellValue::Empty),
-                        None => CellValue::Empty,
-                    },
-                };
-                sheet.cells.insert(
-                    a1.coord,
-                    CellEntry {
-                        value: val,
-                        formula,
-                    },
-                );
+                        Some("e") => {
+                            let v = extract_element(body, "v")
+                                .map(|s| unwrap_xml_text(&s))
+                                .unwrap_or_default();
+                            parse_error_code(v.trim())
+                                .map(CellValue::Error)
+                                .unwrap_or(CellValue::Error(CellError::Value))
+                        }
+                        Some("s") => {
+                            let idx = extract_element(body, "v")
+                                .and_then(|v| unwrap_xml_text(&v).trim().parse::<usize>().ok());
+                            match idx.and_then(|i| shared_strings.get(i)) {
+                                Some(entry) => {
+                                    if entry.rich {
+                                        sheet.rich_strings.insert(coord, entry.raw.clone());
+                                    }
+                                    CellValue::Text(entry.text.clone())
+                                }
+                                None => CellValue::Error(CellError::Ref),
+                            }
+                        }
+                        Some("inlineStr") => {
+                            let v = extract_all_text(body);
+                            CellValue::Text(v)
+                        }
+                        Some("str") => {
+                            let v = extract_element(body, "v")
+                                .map(|s| unwrap_xml_text(&s))
+                                .unwrap_or_default();
+                            CellValue::Text(v)
+                        }
+                        Some("d") => {
+                            let v = extract_element(body, "v")
+                                .map(|s| unwrap_xml_text(&s))
+                                .unwrap_or_default();
+                            parse_iso8601_date_to_serial(&v, date_system)
+                                .map(CellValue::number)
+                                .unwrap_or(CellValue::Empty)
+                        }
+                        _ => match extract_element(body, "v") {
+                            Some(v) => unwrap_xml_text(&v)
+                                .trim()
+                                .parse::<f64>()
+                                .map(CellValue::number)
+                                .unwrap_or(CellValue::Empty),
+                            None => CellValue::Empty,
+                        },
+                    };
+                    sheet.cells.insert(
+                        coord,
+                        CellEntry {
+                            value: val,
+                            formula,
+                        },
+                    );
+                }
+                c_rest = &c_rest[body_start + close + 4..];
             }
+
+            row_rest = &row_rest[r_body_start + r_close + 6..];
         }
-        c_rest = &c_rest[body_start + close + 4..];
     }
 
     Ok(())
+}
+
+fn find_open_tag(s: &str, name: &str) -> Option<usize> {
+    let needle = format!("<{name}");
+    let mut search = 0usize;
+    while let Some(off) = s[search..].find(&needle) {
+        let start = search + off;
+        let after = &s[start + needle.len()..];
+        let first = after.chars().next().unwrap_or(' ');
+        if first == '>' || first == '/' || first.is_ascii_whitespace() {
+            return Some(start);
+        }
+        search = start + needle.len();
+    }
+    None
 }
 
 

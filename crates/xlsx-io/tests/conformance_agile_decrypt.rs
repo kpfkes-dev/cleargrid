@@ -6,6 +6,7 @@ use base64::Engine;
 use cbc::cipher::{block_padding::NoPadding, BlockEncryptMut, KeyIvInit};
 use sha2::{Digest, Sha512};
 use xlsx_io::{decrypt_agile_xlsx, derive_agile_key, segment_iv};
+use xlsx_io::agile_decrypt::hmac_sha512;
 
 type Aes256CbcEnc = cbc::Encryptor<Aes256>;
 
@@ -205,4 +206,130 @@ fn write_file_atomic_creates_overwrites_and_cleans_temp() {
     assert_eq!(entries, vec!["book.xlsx"]);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn build_synthetic_agile_cfb_with_integrity(
+    payload: &[u8],
+    password: &str,
+    tamper_pkg: bool,
+    tamper_hmac: bool,
+) -> Vec<u8> {
+    let key_data_salt: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    let pw_salt: [u8; 16] = [16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
+    let spin_count = 100u32;
+    let pkg_key: [u8; 32] = [0x42; 32];
+    let vhi: [u8; 16] = [0xAB; 16];
+    let vhv = Sha512::digest(vhi);
+    let hmac_key: [u8; 64] = [0x77; 64];
+
+    let k_vhi = derive_agile_key(
+        password,
+        &pw_salt,
+        spin_count,
+        &[0xFE, 0xA7, 0xD2, 0x76, 0x3B, 0x4B, 0x9E, 0x79],
+        32,
+    );
+    let k_vhv = derive_agile_key(
+        password,
+        &pw_salt,
+        spin_count,
+        &[0xD7, 0xAA, 0x0F, 0x6D, 0x30, 0x61, 0x34, 0x4E],
+        32,
+    );
+    let k_kv = derive_agile_key(
+        password,
+        &pw_salt,
+        spin_count,
+        &[0x14, 0x6E, 0x0B, 0xE7, 0xAB, 0xAC, 0xD0, 0xD6],
+        32,
+    );
+
+    let enc_vhi = aes256_cbc_encrypt(&k_vhi, &pw_salt, &vhi);
+    let enc_vhv = aes256_cbc_encrypt(&k_vhv, &pw_salt, &vhv);
+    let enc_kv = aes256_cbc_encrypt(&k_kv, &pw_salt, &pkg_key);
+
+    let mut enc_pkg = Vec::new();
+    enc_pkg.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    for (seg_idx, chunk) in payload.chunks(4096).enumerate() {
+        let iv = segment_iv(&key_data_salt, seg_idx as u32, 16);
+        let c = aes256_cbc_encrypt(&pkg_key, &iv, chunk);
+        enc_pkg.extend_from_slice(&c);
+    }
+
+    let mut hmac_val = hmac_sha512(&hmac_key, &enc_pkg);
+    if tamper_hmac {
+        hmac_val[0] ^= 0xFF;
+    }
+
+    let mut iv_hk_hash = Sha512::new();
+    iv_hk_hash.update(key_data_salt);
+    iv_hk_hash.update([0x5F, 0xB2, 0xAD, 0x01, 0x0C, 0xB9, 0xE1, 0xF6]);
+    let iv_hk = &iv_hk_hash.finalize()[..16];
+
+    let mut iv_hv_hash = Sha512::new();
+    iv_hv_hash.update(key_data_salt);
+    iv_hv_hash.update([0xA0, 0x67, 0x7F, 0x02, 0xB2, 0x2C, 0x84, 0x33]);
+    let iv_hv = &iv_hv_hash.finalize()[..16];
+
+    let enc_hk = aes256_cbc_encrypt(&pkg_key, iv_hk, &hmac_key);
+    let enc_hv = aes256_cbc_encrypt(&pkg_key, iv_hv, &hmac_val);
+
+    if tamper_pkg {
+        let last = enc_pkg.len() - 1;
+        enc_pkg[last] ^= 0x01;
+    }
+
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<encryption xmlns="http://schemas.microsoft.com/office/2006/encryption" xmlns:p="http://schemas.microsoft.com/office/2006/keyEncryptor/password">
+  <keyData saltSize="16" blockSize="16" keyBits="256" hashSize="64" cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="SHA512" saltValue="{kd_salt}"/>
+  <dataIntegrity encryptedHmacKey="{ehk}" encryptedHmacValue="{ehv}"/>
+  <keyEncryptors>
+    <keyEncryptor uri="http://schemas.microsoft.com/office/2006/keyEncryptor/password">
+      <p:encryptedKey spinCount="{spin}" saltSize="16" blockSize="16" keyBits="256" hashSize="64" cipherAlgorithm="AES" cipherChaining="ChainingModeCBC" hashAlgorithm="SHA512" saltValue="{pw_s}" encryptedVerifierHashInput="{vhi}" encryptedVerifierHashValue="{vhv}" encryptedKeyValue="{kv}"/>
+    </keyEncryptor>
+  </keyEncryptors>
+</encryption>"#,
+        kd_salt = B64.encode(key_data_salt),
+        ehk = B64.encode(enc_hk),
+        ehv = B64.encode(enc_hv),
+        spin = spin_count,
+        pw_s = B64.encode(pw_salt),
+        vhi = B64.encode(enc_vhi),
+        vhv = B64.encode(enc_vhv),
+        kv = B64.encode(enc_kv),
+    );
+
+    let mut enc_info = Vec::new();
+    enc_info.extend_from_slice(&4u16.to_le_bytes());
+    enc_info.extend_from_slice(&4u16.to_le_bytes());
+    enc_info.extend_from_slice(&0x40u32.to_le_bytes());
+    enc_info.extend_from_slice(xml.as_bytes());
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut comp = cfb::CompoundFile::create(&mut cursor).unwrap();
+        comp.create_stream("/EncryptionInfo").unwrap().write_all(&enc_info).unwrap();
+        comp.create_stream("/EncryptedPackage").unwrap().write_all(&enc_pkg).unwrap();
+        comp.flush().unwrap();
+    }
+    cursor.into_inner()
+}
+
+#[test]
+fn agile_decrypt_verifies_data_integrity_hmac() {
+    let payload = b"PK\x03\x04hello-agile-hmac-verified-payload!";
+
+    let valid_cfb = build_synthetic_agile_cfb_with_integrity(payload, "Secret!42", false, false);
+    assert_eq!(decrypt_agile_xlsx(&valid_cfb, "Secret!42").unwrap(), payload);
+
+    // Flipping a byte in EncryptedPackage must fail HMAC verification.
+    let tampered_pkg = build_synthetic_agile_cfb_with_integrity(payload, "Secret!42", true, false);
+    let err = decrypt_agile_xlsx(&tampered_pkg, "Secret!42").unwrap_err();
+    assert!(format!("{err:?}").contains("HMAC"), "unexpected error: {err:?}");
+
+    // Flipping a byte in the stored HMAC value must fail HMAC verification.
+    let tampered_hmac = build_synthetic_agile_cfb_with_integrity(payload, "Secret!42", false, true);
+    let err = decrypt_agile_xlsx(&tampered_hmac, "Secret!42").unwrap_err();
+    assert!(format!("{err:?}").contains("HMAC"), "unexpected error: {err:?}");
 }
