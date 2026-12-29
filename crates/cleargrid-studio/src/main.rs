@@ -1020,4 +1020,224 @@ mod tests {
         let names: Vec<&str> = ch.series.iter().map(|s| s.name.as_str()).collect();
         assert_eq!(names, vec!["Q1 Actual", "Q2 Actual"]);
     }
+
+    #[test]
+    fn autofilter_type_aware_conditions_clear_and_undo() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("data.filter_toggle", json!({})).unwrap();
+        let snap0 = st.snapshot();
+        let seg_col = snap0.filter_columns.iter().find(|f| f.col == 0).unwrap();
+        let plan_col = snap0.filter_columns.iter().find(|f| f.col == 1).unwrap();
+        assert_eq!(seg_col.data_type, "text");
+        assert_eq!(plan_col.data_type, "number");
+        assert!(!seg_col.active);
+        assert!(!plan_col.active);
+
+        // Text filter: contains "e"
+        st.dispatch("data.filter_apply", json!({
+            "col": 0,
+            "condition": { "op": "contains", "value": "ent", "value2": "" }
+        })).unwrap();
+        let snap1 = st.snapshot();
+        assert!(snap1.filter_columns.iter().find(|f| f.col == 0).unwrap().active);
+        // "Enterprise" (row 1) matches; "Mid-Market" (row 2) is hidden
+        assert!(!snap1.hidden_rows.contains(&1));
+        assert!(snap1.hidden_rows.contains(&2));
+
+        // Clear filter restores all rows
+        st.dispatch("data.filter_clear", json!({ "col": 0 })).unwrap();
+        let snap2 = st.snapshot();
+        assert!(!snap2.filter_columns.iter().find(|f| f.col == 0).unwrap().active);
+        assert!(snap2.hidden_rows.is_empty());
+
+        // Undo brings back the filter
+        st.dispatch("home.undo", json!({})).unwrap();
+        let snap3 = st.snapshot();
+        assert!(snap3.filter_columns.iter().find(|f| f.col == 0).unwrap().active);
+        assert!(snap3.hidden_rows.contains(&2));
+
+        // Number filter: >= 100
+        st.dispatch("data.filter_clear", json!({})).unwrap();
+        st.dispatch("data.filter_apply", json!({
+            "col": 1,
+            "condition": { "op": "gte", "value": "100", "value2": "" }
+        })).unwrap();
+        let snap4 = st.snapshot();
+        assert!(snap4.filter_columns.iter().find(|f| f.col == 1).unwrap().active);
+        assert!(!snap4.hidden_rows.contains(&1)); // 100
+        assert!(snap4.hidden_rows.contains(&4)); // 65
+
+        // Undo clears numeric filter
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert!(st.snapshot().hidden_rows.is_empty());
+    }
+
+    #[test]
+    fn data_validation_reject_clear_all_undo_and_xlsx_roundtrip() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("cell.select", json!({ "row": 1, "col": 5, "rowEnd": 3, "colEnd": 5 })).unwrap();
+        st.dispatch("data.validation_set", json!({
+            "kind": "list",
+            "formula1": "Approved,Pending,Review",
+            "showDropdown": true,
+            "errorMessage": "Pick a valid status"
+        })).unwrap();
+
+        // Valid value succeeds
+        let ok_res = st.dispatch("cell.set", json!({ "row": 1, "col": 5, "value": "Approved" })).unwrap();
+        assert!(ok_res.ok);
+
+        // Invalid value returns structured validationError without mutating cell
+        let bad_res = st.dispatch("cell.set", json!({ "row": 1, "col": 5, "value": "Invalid" })).unwrap();
+        assert!(!bad_res.ok);
+        assert_eq!(
+            bad_res.data.as_ref().and_then(|d| d.pointer("/validationError/previous")).and_then(|v| v.as_str()),
+            Some("Approved")
+        );
+        assert_eq!(st.active_extra().raw_cells.get(&(1, 5)).map(String::as_str), Some("Approved"));
+
+        // Whole number rule rejects floats
+        st.dispatch("cell.select", json!({ "row": 1, "col": 6 })).unwrap();
+        st.dispatch("data.validation_set", json!({
+            "kind": "whole",
+            "operator": "between",
+            "formula1": "1",
+            "formula2": "10"
+        })).unwrap();
+        assert!(!st.dispatch("cell.set", json!({ "row": 1, "col": 6, "value": "3.5" })).unwrap().ok);
+        assert!(st.dispatch("cell.set", json!({ "row": 1, "col": 6, "value": "7" })).unwrap().ok);
+
+        // XLSX round-trip preserves DV rules
+        let path = std::env::temp_dir().join("cleargrid_studio_dv_rt.xlsx").to_string_lossy().to_string();
+        st.save_path(&path).unwrap();
+        let mut st2 = StudioState::new_demo();
+        st2.open_path(&path).unwrap();
+        assert_eq!(st2.snapshot().data_validations.len(), 2);
+        let _ = std::fs::remove_file(&path);
+
+        // Clear All removes rule and arrow; Undo restores both
+        st.dispatch("cell.select", json!({ "row": 1, "col": 5 })).unwrap();
+        st.dispatch("home.clear_all", json!({})).unwrap();
+        assert!(st.dispatch("cell.set", json!({ "row": 1, "col": 5, "value": "Anything" })).unwrap().ok);
+        // Undo the "Anything" edit, then undo clear_all -> DV rule & restriction return!
+        st.dispatch("home.undo", json!({})).unwrap();
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert!(!st.dispatch("cell.set", json!({ "row": 1, "col": 5, "value": "Anything" })).unwrap().ok);
+    }
+
+    #[test]
+    fn paste_special_transpose_values_operation_and_single_cell_fill() {
+        let mut st = StudioState::new_demo();
+        // Set 2x2 block with formula at A11:B12
+        st.dispatch("cell.set", json!({ "row": 10, "col": 0, "value": "10" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 10, "col": 1, "value": "20" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 11, "col": 0, "value": "30" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 11, "col": 1, "value": "=A11+B11" })).unwrap();
+
+        // Transpose into D11:E12
+        st.dispatch("cell.select", json!({ "row": 10, "col": 0, "rowEnd": 11, "colEnd": 1 })).unwrap();
+        st.dispatch("home.copy", json!({})).unwrap();
+        st.dispatch("cell.select", json!({ "row": 10, "col": 3 })).unwrap();
+        st.dispatch("home.paste_transpose", json!({})).unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(10, 4)).map(String::as_str), Some("30"));
+        assert_eq!(st.active_extra().raw_cells.get(&(11, 3)).map(String::as_str), Some("20"));
+
+        // Values only + Add operation
+        st.dispatch("cell.select", json!({ "row": 11, "col": 1 })).unwrap();
+        st.dispatch("home.copy", json!({})).unwrap();
+        st.dispatch("cell.set", json!({ "row": 14, "col": 0, "value": "5" })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 14, "col": 0 })).unwrap();
+        st.dispatch("home.paste_values", json!({})).unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(14, 0)).map(String::as_str), Some("30"));
+
+        st.dispatch("cell.set", json!({ "row": 14, "col": 1, "value": "100" })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 14, "col": 1 })).unwrap();
+        st.dispatch("home.paste", json!({ "mode": "values", "operation": "add" })).unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(14, 1)).map(String::as_str), Some("130"));
+
+        // Single copied cell formula replicated into a 3-row selection with relative shifts
+        st.dispatch("cell.set", json!({ "row": 19, "col": 0, "value": "1" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 20, "col": 0, "value": "2" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 21, "col": 0, "value": "3" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 19, "col": 1, "value": "=A20*10" })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 19, "col": 1 })).unwrap();
+        st.dispatch("home.copy", json!({})).unwrap();
+        st.dispatch("cell.select", json!({ "row": 19, "col": 2, "rowEnd": 21, "colEnd": 2 })).unwrap();
+        st.dispatch("home.paste", json!({})).unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(19, 2)).map(String::as_str), Some("=B20*10"));
+        assert_eq!(st.active_extra().raw_cells.get(&(20, 2)).map(String::as_str), Some("=B21*10"));
+        assert_eq!(st.active_extra().raw_cells.get(&(21, 2)).map(String::as_str), Some("=B22*10"));
+
+        // Undo reverts entire paste
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(21, 2)), None);
+    }
+
+    #[test]
+    fn format_cells_border_8edge_alignment_fill_and_protection_roundtrip() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("cell.select", json!({ "row": 1, "col": 1, "rowEnd": 2, "colEnd": 2 })).unwrap();
+        st.dispatch("home.apply_format", json!({
+            "hAlign": "center",
+            "vAlign": "bottom",
+            "indent": 2,
+            "wrap": true,
+            "shrinkToFit": true,
+            "textRotation": 45,
+            "readingOrder": "rtl",
+            "underlineStyle": "double",
+            "superscript": true,
+            "patternType": "stripe_dd",
+            "patternColor": "#0F7643",
+            "locked": false,
+            "hiddenFormula": true,
+            "borderEdges": {
+                "t": { "style": "thick", "color": "#0F7643" },
+                "mh": { "style": "dashed", "color": "#475569" },
+                "b": { "style": "double", "color": "#0F7643" },
+                "l": { "style": "thin", "color": "#334155" },
+                "mv": { "style": "dotted", "color": "#64748B" },
+                "r": { "style": "thin", "color": "#334155" },
+                "dd": { "style": "hair", "color": "#DC2626" }
+            }
+        })).unwrap();
+
+        let snap = st.snapshot();
+        let b2 = snap.cells.iter().find(|c| c.addr == "B2").unwrap();
+        assert_eq!(b2.text_rotation, 45);
+        assert_eq!(b2.indent, 2);
+        assert!(b2.shrink_to_fit);
+        assert_eq!(b2.reading_order, "rtl");
+        assert_eq!(b2.underline_style, "double");
+        assert!(b2.superscript);
+        assert_eq!(b2.pattern_type, "stripe_dd");
+        assert_eq!(b2.pattern_color, "#0F7643");
+        assert!(!b2.locked);
+        assert!(b2.hidden_formula);
+        assert!(b2.border.contains("t=thick@#0F7643"));
+        assert!(b2.border.contains("b=dashed@#475569"));
+        assert!(b2.border.contains("r=dotted@#64748B"));
+        assert!(b2.border.contains("dd=hair@#DC2626"));
+
+        // Protection honors locked=false & hiddenFormula=true
+        st.dispatch("cell.set", json!({ "row": 1, "col": 1, "value": "=10+20" })).unwrap();
+        st.dispatch("review.protect_toggle", json!({})).unwrap();
+        // Unlocked B2 remains editable
+        assert!(st.dispatch("cell.set", json!({ "row": 1, "col": 1, "value": "=15+25" })).unwrap().ok);
+        // Formula bar hides formula when protected + hiddenFormula
+        st.dispatch("cell.select", json!({ "row": 1, "col": 1 })).unwrap();
+        assert_eq!(st.snapshot().active_formula, "");
+        assert_eq!(st.snapshot().active_display, "$40.00");
+        // Locked A1 remains rejected
+        assert!(st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "Blocked" })).is_err());
+
+        // Border survives XLSX save/load round-trip
+        let path = std::env::temp_dir().join("cleargrid_studio_fmt_wave2_rt.xlsx").to_string_lossy().to_string();
+        st.save_path(&path).unwrap();
+        let mut st2 = StudioState::new_demo();
+        st2.open_path(&path).unwrap();
+        let b2_rt = st2.snapshot().cells.into_iter().find(|c| c.addr == "B2").unwrap();
+        assert!(b2_rt.border.contains("dd=hair@#DC2626"));
+        let _ = std::fs::remove_file(&path);
+    }
 }

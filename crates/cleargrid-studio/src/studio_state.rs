@@ -30,16 +30,26 @@ pub struct CellMeta {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    pub underline_style: String,
     pub strikethrough: bool,
+    pub superscript: bool,
+    pub subscript: bool,
     pub font_family: String,
     pub font_size: u16,
     pub fg_color: String,
     pub bg_color: String,
+    pub pattern_type: String,
+    pub pattern_color: String,
     pub h_align: String,
     pub v_align: String,
     pub wrap: bool,
+    pub shrink_to_fit: bool,
+    pub text_rotation: i16,
+    pub reading_order: String,
     pub indent: u8,
     pub border: String,
+    pub locked: bool,
+    pub hidden_formula: bool,
     pub num_fmt: String,
     pub custom_fmt: String,
     pub comment: Option<String>,
@@ -55,16 +65,26 @@ impl Default for CellMeta {
             bold: false,
             italic: false,
             underline: false,
+            underline_style: "none".to_owned(),
             strikethrough: false,
+            superscript: false,
+            subscript: false,
             font_family: "Inter".to_owned(),
             font_size: 11,
             fg_color: String::new(),
             bg_color: String::new(),
+            pattern_type: "none".to_owned(),
+            pattern_color: String::new(),
             h_align: "auto".to_owned(),
             v_align: "middle".to_owned(),
             wrap: false,
+            shrink_to_fit: false,
+            text_rotation: 0,
+            reading_order: "context".to_owned(),
             indent: 0,
             border: "none".to_owned(),
+            locked: true,
+            hidden_formula: false,
             num_fmt: "general".to_owned(),
             custom_fmt: String::new(),
             comment: None,
@@ -93,6 +113,8 @@ pub struct SheetExtra {
     pub freeze_cols: u32,
     pub filter_range: Option<(u32, u32, u32, u32)>,
     pub filter_hidden: BTreeMap<u32, BTreeSet<String>>,
+    pub filter_conditions: BTreeMap<u32, FilterConditionDto>,
+    pub data_validations: Vec<DataValidationDto>,
     pub merged: Vec<(u32, u32, u32, u32)>,
     pub cond_rules: Vec<CondRuleDto>,
     pub charts: Vec<ChartSpecInternal>,
@@ -128,6 +150,8 @@ impl Default for SheetExtra {
             freeze_cols: 0,
             filter_range: None,
             filter_hidden: BTreeMap::new(),
+            filter_conditions: BTreeMap::new(),
+            data_validations: Vec::new(),
             merged: Vec::new(),
             cond_rules: Vec::new(),
             charts: Vec::new(),
@@ -176,6 +200,11 @@ pub struct ClipboardCell {
     pub dc: u32,
     pub raw: String,
     pub display: String,
+    pub num_val: Option<f64>,
+    pub source_sheet: String,
+    pub source_r: u32,
+    pub source_c: u32,
+    pub source_col_w: Option<u32>,
     pub meta: CellMeta,
 }
 
@@ -2215,6 +2244,16 @@ impl StudioState {
                 eval_us: ex.eval_us.get(&rc).copied(),
                 has_risk: risk_map.get(&addr).cloned(),
                 spill_origin: spill_iter.get(&rc).map(|&(or, oc)| addr_a1(or, oc)),
+                underline_style: m.underline_style,
+                superscript: m.superscript,
+                subscript: m.subscript,
+                text_rotation: m.text_rotation,
+                shrink_to_fit: m.shrink_to_fit,
+                reading_order: m.reading_order,
+                pattern_type: m.pattern_type,
+                pattern_color: m.pattern_color,
+                locked: m.locked,
+                hidden_formula: m.hidden_formula,
             });
         }
 
@@ -2247,15 +2286,59 @@ impl StudioState {
             for col in fc0..=fc1 {
                 let label = ex.raw_cells.get(&(fr0, col)).cloned().unwrap_or_else(|| col_to_letters(col));
                 let mut uniq = BTreeSet::new();
+                let mut num_vals: Vec<f64> = Vec::new();
+                let mut text_count = 0usize;
                 for row in (fr0 + 1)..=fr1 {
-                    let (disp, _, _, _) = self.format_display(&sheet_name, (row, col));
-                    uniq.insert(disp);
+                    let (disp, kind, _, _) = self.format_display(&sheet_name, (row, col));
+                    uniq.insert(disp.clone());
+                    if !disp.trim().is_empty() {
+                        if let Some(CellValue::Number(n)) = cache.and_then(|cm| cm.get(&(row, col))) {
+                            if n.is_finite() {
+                                num_vals.push(*n);
+                            }
+                        } else if kind == "number" {
+                            if let Some(n) = parse_numeric_text(&disp) {
+                                num_vals.push(n);
+                            }
+                        } else if let Some(n) = parse_numeric_text(&disp) {
+                            num_vals.push(n);
+                        } else {
+                            text_count += 1;
+                        }
+                    }
                 }
+                let data_type = if !num_vals.is_empty() && text_count == 0 {
+                    "number".to_owned()
+                } else {
+                    "text".to_owned()
+                };
+                let avg = if num_vals.is_empty() {
+                    0.0
+                } else {
+                    num_vals.iter().sum::<f64>() / num_vals.len() as f64
+                };
+                let top10_cutoff = if num_vals.is_empty() {
+                    f64::INFINITY
+                } else {
+                    let mut sorted = num_vals.clone();
+                    sorted.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+                    let k = 10usize.min(sorted.len());
+                    sorted[k - 1]
+                };
                 let hidden = ex.filter_hidden.get(&col).cloned().unwrap_or_default();
+                let condition = ex.filter_conditions.get(&col).cloned();
+                let active = !hidden.is_empty() || condition.is_some();
                 for row in (fr0 + 1)..=fr1 {
                     let (disp, _, _, _) = self.format_display(&sheet_name, (row, col));
                     if hidden.contains(&disp) {
                         hidden_rows.insert(row);
+                        continue;
+                    }
+                    if let Some(cond) = &condition {
+                        let cv = cache.and_then(|cm| cm.get(&(row, col)));
+                        if !matches_filter_condition(cond, cv, &disp, avg, top10_cutoff) {
+                            hidden_rows.insert(row);
+                        }
                     }
                 }
                 filter_columns.push(FilterColumnDto {
@@ -2263,6 +2346,9 @@ impl StudioState {
                     label,
                     unique_values: uniq.into_iter().collect(),
                     hidden_values: hidden.into_iter().collect(),
+                    data_type,
+                    active,
+                    condition,
                 });
             }
         }
@@ -2294,7 +2380,9 @@ impl StudioState {
         });
 
         let (r0, c0, r1, c1) = self.selection_bounds();
-        let active_formula = ex
+        let active_meta = ex.meta.get(&(self.active_row, self.active_col));
+        let is_hidden_formula = ex.protected && active_meta.map(|m| m.hidden_formula).unwrap_or(false);
+        let active_raw = ex
             .raw_cells
             .get(&(self.active_row, self.active_col))
             .cloned()
@@ -2304,6 +2392,11 @@ impl StudioState {
                     .and_then(|o| ex.raw_cells.get(o).cloned())
             })
             .unwrap_or_default();
+        let active_formula = if is_hidden_formula && active_raw.starts_with('=') {
+            String::new()
+        } else {
+            active_raw
+        };
         let (active_display, _, _, _) = self.format_display(&sheet_name, (self.active_row, self.active_col));
 
         let loc = self.locale_spec();
@@ -2340,6 +2433,7 @@ impl StudioState {
             freeze_cols: ex.freeze_cols,
             filter_range: ex.filter_range.map(|(a, b, c, d)| range_a1(a, b, c, d)),
             filter_columns,
+            data_validations: ex.data_validations.clone(),
             charts,
             cond_rules: ex.cond_rules.clone(),
             comments,
@@ -2404,13 +2498,36 @@ impl StudioState {
                 msg = format!("Selected {}", range_a1(self.sel_r0, self.sel_c0, self.sel_r1, self.sel_c1));
             }
             "cell.set" => {
-                if self.active_extra().protected {
-                    return Err("Sheet is protected. Unprotect before editing.".to_owned());
-                }
                 let r = payload.get("row").and_then(Value::as_u64).unwrap_or(self.active_row as u64) as u32;
                 let c = payload.get("col").and_then(Value::as_u64).unwrap_or(self.active_col as u64) as u32;
+                let is_locked = self.active_extra().meta.get(&(r, c)).map(|m| m.locked).unwrap_or(true);
+                if self.active_extra().protected && is_locked {
+                    return Err("Sheet is protected. Unprotect before editing.".to_owned());
+                }
                 let val = payload.get("value").and_then(Value::as_str).unwrap_or("").to_owned();
                 let prev = self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default();
+                let bypass = payload.get("bypassValidation").and_then(Value::as_bool).unwrap_or(false);
+                if !bypass && prev != val {
+                    let sheet = self.active_sheet.clone();
+                    if let Err((rule, reason)) = self.validate_cell_value(&sheet, r, c, &val) {
+                        return Ok(CommandResultDto {
+                            ok: false,
+                            message: reason.clone(),
+                            snapshot: self.snapshot(),
+                            data: Some(json!({
+                                "validationError": {
+                                    "row": r,
+                                    "col": c,
+                                    "addr": addr_a1(r, c),
+                                    "attempted": val,
+                                    "previous": prev,
+                                    "rule": rule,
+                                    "message": reason,
+                                }
+                            })),
+                        });
+                    }
+                }
                 if prev != val {
                     self.push_undo();
                     if val.is_empty() {
@@ -2595,9 +2712,25 @@ impl StudioState {
                     for c in c0..=c1 {
                         let raw = self.extras.get(&sheet).and_then(|e| e.raw_cells.get(&(r, c))).cloned().unwrap_or_default();
                         let (display, _, _, _) = self.format_display(&sheet, (r, c));
+                        let num_val = match self.calc_cache.get(&sheet).and_then(|m| m.get(&(r, c))) {
+                            Some(CellValue::Number(n)) if n.is_finite() => Some(*n),
+                            _ => None,
+                        };
+                        let source_col_w = self.extras.get(&sheet).and_then(|e| e.col_widths.get(&c).copied());
                         let meta = self.extras.get(&sheet).and_then(|e| e.meta.get(&(r, c))).cloned().unwrap_or_default();
                         row_cols.push(display.replace(['\t', '\r', '\n'], " "));
-                        buf.push(ClipboardCell { dr: r - r0, dc: c - c0, raw, display, meta });
+                        buf.push(ClipboardCell {
+                            dr: r - r0,
+                            dc: c - c0,
+                            raw,
+                            display,
+                            num_val,
+                            source_sheet: sheet.clone(),
+                            source_r: r,
+                            source_c: c,
+                            source_col_w,
+                            meta,
+                        });
                         if is_cut {
                             self.active_extra_mut().raw_cells.remove(&(r, c));
                         }
@@ -2621,9 +2754,22 @@ impl StudioState {
                     data: Some(json!({ "tsv": tsv })),
                 });
             }
-            "home.paste" | "home.paste_values" | "home.paste_formulas" | "home.paste_format" | "home.paste_transpose" => {
+            "home.paste"
+            | "home.paste_values"
+            | "home.paste_values_numfmt"
+            | "home.paste_values_source_fmt"
+            | "home.paste_formulas"
+            | "home.paste_formulas_numfmt"
+            | "home.paste_keep_source_fmt"
+            | "home.paste_no_borders"
+            | "home.paste_keep_col_widths"
+            | "home.paste_format"
+            | "home.paste_link"
+            | "home.paste_transpose" => {
                 let (tr, tc) = (self.active_row, self.active_col);
+                let (sr0, sc0, sr1, sc1) = self.selection_bounds();
                 let skip_blanks = payload.get("skipBlanks").and_then(Value::as_bool).unwrap_or(false);
+                let operation = payload.get("operation").and_then(Value::as_str).unwrap_or("none");
                 let mode = payload.get("mode").and_then(Value::as_str).unwrap_or(cmd);
                 let transpose = mode == "home.paste_transpose" || mode == "transpose" || payload.get("transpose").and_then(Value::as_bool).unwrap_or(false);
                 if let Some(ext_raw) = payload.get("externalText").and_then(Value::as_str) {
@@ -2688,49 +2834,168 @@ impl StudioState {
                     return Ok(CommandResultDto { ok: true, message: "Clipboard is empty".to_owned(), snapshot: self.snapshot(), data: None });
                 }
                 self.push_undo();
-                let drow = tr as i64 - self.clip_origin.0 as i64;
-                let dcol = tc as i64 - self.clip_origin.1 as i64;
                 let items = self.clipboard.clone();
                 let is_cut = self.clip_is_cut;
-                for item in &items {
+                let active_sheet = self.active_sheet.clone();
+                let origin = self.clip_origin;
+                // Replicate single copied cell across an entire multi-cell selection with relative ref shift.
+                let targets: Vec<(&ClipboardCell, u32, u32)> = if items.len() == 1 && (sr1 > sr0 || sc1 > sc0) {
+                    let single = &items[0];
+                    let mut list = Vec::new();
+                    for nr in sr0..=sr1 {
+                        for nc in sc0..=sc1 {
+                            list.push((single, nr, nc));
+                        }
+                    }
+                    list
+                } else {
+                    items
+                        .iter()
+                        .map(|item| {
+                            let (nr, nc) = if transpose {
+                                (tr + item.dc, tc + item.dr)
+                            } else {
+                                (tr + item.dr, tc + item.dc)
+                            };
+                            (item, nr, nc)
+                        })
+                        .collect()
+                };
+                let norm_mode = match mode {
+                    "home.paste_values" | "values" => "values",
+                    "home.paste_values_numfmt" | "values_numfmt" => "values_numfmt",
+                    "home.paste_values_source_fmt" | "values_source_fmt" => "values_source_fmt",
+                    "home.paste_formulas" | "formulas" => "formulas",
+                    "home.paste_formulas_numfmt" | "formulas_numfmt" => "formulas_numfmt",
+                    "home.paste_keep_source_fmt" | "keep_source_fmt" => "keep_source_fmt",
+                    "home.paste_no_borders" | "no_borders" => "no_borders",
+                    "home.paste_keep_col_widths" | "keep_col_widths" => "keep_col_widths",
+                    "home.paste_format" | "format" => "format",
+                    "home.paste_link" | "link" => "link",
+                    _ => "all",
+                };
+                let single_fill = items.len() == 1 && (sr1 > sr0 || sc1 > sc0);
+                for (item, nr, nc) in targets {
                     if skip_blanks && item.raw.is_empty() {
                         continue;
                     }
-                    let (nr, nc) = if transpose { (tr + item.dc, tc + item.dr) } else { (tr + item.dr, tc + item.dc) };
-                    match mode {
-                        "home.paste_values" | "values" => {
-                            if item.display.is_empty() {
-                                self.active_extra_mut().raw_cells.remove(&(nr, nc));
-                            } else {
-                                self.active_extra_mut().raw_cells.insert((nr, nc), item.display.clone());
-                            }
+                    let (drow, dcol) = if single_fill {
+                        (nr as i64 - origin.0 as i64, nc as i64 - origin.1 as i64)
+                    } else {
+                        (tr as i64 - origin.0 as i64, tc as i64 - origin.1 as i64)
+                    };
+                    let val_str = || -> String {
+                        if let Some(n) = item.num_val {
+                            format_plain_number(n)
+                        } else {
+                            item.display.clone()
                         }
-                        "home.paste_format" | "format" => {
+                    };
+                    let formula_str = || -> String {
+                        if !is_cut && item.raw.starts_with('=') {
+                            shift_formula_refs(&item.raw, drow, dcol)
+                        } else {
+                            item.raw.clone()
+                        }
+                    };
+                    let apply_op = |state: &StudioState, nr: u32, nc: u32, src_num: Option<f64>| -> Option<String> {
+                        if operation == "none" {
+                            return None;
+                        }
+                        let s = src_num?;
+                        let dst = match state.calc_cache.get(&active_sheet).and_then(|m| m.get(&(nr, nc))) {
+                            Some(CellValue::Number(n)) if n.is_finite() => *n,
+                            _ => state
+                                .extras
+                                .get(&active_sheet)
+                                .and_then(|e| e.raw_cells.get(&(nr, nc)))
+                                .and_then(|r| parse_numeric_text(r))
+                                .unwrap_or(0.0),
+                        };
+                        let out = match operation {
+                            "add" => dst + s,
+                            "sub" => dst - s,
+                            "mul" => dst * s,
+                            "div" => {
+                                if s.abs() < 1e-15 {
+                                    return Some("#DIV/0!".to_owned());
+                                }
+                                dst / s
+                            }
+                            _ => return None,
+                        };
+                        Some(format_plain_number(out))
+                    };
+                    let write_raw = |st: &mut StudioState, r: u32, c: u32, val: String| {
+                        if val.is_empty() {
+                            st.active_extra_mut().raw_cells.remove(&(r, c));
+                        } else {
+                            st.active_extra_mut().raw_cells.insert((r, c), val);
+                        }
+                    };
+                    match norm_mode {
+                        "values" => {
+                            let val = apply_op(self, nr, nc, item.num_val).unwrap_or_else(val_str);
+                            write_raw(self, nr, nc, val);
+                        }
+                        "values_numfmt" => {
+                            let val = apply_op(self, nr, nc, item.num_val).unwrap_or_else(val_str);
+                            write_raw(self, nr, nc, val);
+                            let m = self.active_extra_mut().meta.entry((nr, nc)).or_default();
+                            m.num_fmt = item.meta.num_fmt.clone();
+                            m.custom_fmt = item.meta.custom_fmt.clone();
+                        }
+                        "values_source_fmt" => {
+                            let val = apply_op(self, nr, nc, item.num_val).unwrap_or_else(val_str);
+                            write_raw(self, nr, nc, val);
                             self.active_extra_mut().meta.insert((nr, nc), item.meta.clone());
                         }
-                        "home.paste_formulas" | "formulas" => {
-                            let val = if !is_cut && item.raw.starts_with('=') {
-                                shift_formula_refs(&item.raw, drow, dcol)
-                            } else {
-                                item.raw.clone()
-                            };
-                            if val.is_empty() {
-                                self.active_extra_mut().raw_cells.remove(&(nr, nc));
-                            } else {
-                                self.active_extra_mut().raw_cells.insert((nr, nc), val);
+                        "format" => {
+                            self.active_extra_mut().meta.insert((nr, nc), item.meta.clone());
+                        }
+                        "formulas" => {
+                            let val = apply_op(self, nr, nc, item.num_val).unwrap_or_else(formula_str);
+                            write_raw(self, nr, nc, val);
+                        }
+                        "formulas_numfmt" => {
+                            let val = apply_op(self, nr, nc, item.num_val).unwrap_or_else(formula_str);
+                            write_raw(self, nr, nc, val);
+                            let m = self.active_extra_mut().meta.entry((nr, nc)).or_default();
+                            m.num_fmt = item.meta.num_fmt.clone();
+                            m.custom_fmt = item.meta.custom_fmt.clone();
+                        }
+                        "no_borders" => {
+                            let val = apply_op(self, nr, nc, item.num_val).unwrap_or_else(formula_str);
+                            write_raw(self, nr, nc, val);
+                            let mut m = item.meta.clone();
+                            m.border = "none".to_owned();
+                            self.active_extra_mut().meta.insert((nr, nc), m);
+                        }
+                        "keep_col_widths" => {
+                            let val = apply_op(self, nr, nc, item.num_val).unwrap_or_else(formula_str);
+                            write_raw(self, nr, nc, val);
+                            self.active_extra_mut().meta.insert((nr, nc), item.meta.clone());
+                            if let Some(w) = item.source_col_w {
+                                self.active_extra_mut().col_widths.insert(nc, w);
                             }
                         }
-                        _ => {
-                            let val = if !is_cut && item.raw.starts_with('=') {
-                                shift_formula_refs(&item.raw, drow, dcol)
+                        "link" => {
+                            let src_ref = addr_a1(item.source_r, item.source_c);
+                            let formula = if item.source_sheet != active_sheet {
+                                let sn = if item.source_sheet.contains(' ') {
+                                    format!("'{}'", item.source_sheet.replace('\'', "''"))
+                                } else {
+                                    item.source_sheet.clone()
+                                };
+                                format!("={sn}!{src_ref}")
                             } else {
-                                item.raw.clone()
+                                format!("={src_ref}")
                             };
-                            if val.is_empty() {
-                                self.active_extra_mut().raw_cells.remove(&(nr, nc));
-                            } else {
-                                self.active_extra_mut().raw_cells.insert((nr, nc), val);
-                            }
+                            write_raw(self, nr, nc, formula);
+                        }
+                        _ => {
+                            let val = apply_op(self, nr, nc, item.num_val).unwrap_or_else(formula_str);
+                            write_raw(self, nr, nc, val);
                             self.active_extra_mut().meta.insert((nr, nc), item.meta.clone());
                         }
                     }
@@ -3179,6 +3444,10 @@ impl StudioState {
                         }
                     }
                 }
+                if cmd == "home.clear_all" {
+                    clear_dv_for_bounds(&mut ex.data_validations, r0, c0, r1, c1);
+                    ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
+                }
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Cleared {}", range_a1(r0, c0, r1, c1));
@@ -3353,6 +3622,7 @@ impl StudioState {
             }
             "home.apply_format" => {
                 self.push_undo();
+                let (r0, c0, r1, c1) = self.selection_bounds();
                 self.apply_to_selection(|m| {
                     if let Some(v) = payload.get("numFmt").and_then(Value::as_str) { m.num_fmt = v.to_owned(); }
                     if let Some(v) = payload.get("customFmt").and_then(Value::as_str) { m.custom_fmt = v.to_owned(); }
@@ -3360,17 +3630,81 @@ impl StudioState {
                     if let Some(v) = payload.get("fontSize").and_then(Value::as_u64) { m.font_size = v.clamp(6, 72) as u16; }
                     if let Some(v) = payload.get("bold").and_then(Value::as_bool) { m.bold = v; }
                     if let Some(v) = payload.get("italic").and_then(Value::as_bool) { m.italic = v; }
-                    if let Some(v) = payload.get("underline").and_then(Value::as_bool) { m.underline = v; }
+                    if let Some(v) = payload.get("underline").and_then(Value::as_bool) {
+                        m.underline = v;
+                        if !v {
+                            m.underline_style = "none".to_owned();
+                        } else if m.underline_style == "none" {
+                            m.underline_style = "single".to_owned();
+                        }
+                    }
+                    if let Some(v) = payload.get("underlineStyle").and_then(Value::as_str) {
+                        m.underline_style = v.to_owned();
+                        m.underline = v != "none" && !v.is_empty();
+                    }
                     if let Some(v) = payload.get("strikethrough").and_then(Value::as_bool) { m.strikethrough = v; }
+                    if let Some(v) = payload.get("superscript").and_then(Value::as_bool) { m.superscript = v; if v { m.subscript = false; } }
+                    if let Some(v) = payload.get("subscript").and_then(Value::as_bool) { m.subscript = v; if v { m.superscript = false; } }
                     if let Some(v) = payload.get("fgColor").and_then(Value::as_str) { m.fg_color = v.to_owned(); }
                     if let Some(v) = payload.get("bgColor").and_then(Value::as_str) { m.bg_color = v.to_owned(); }
+                    if let Some(v) = payload.get("patternType").and_then(Value::as_str) { m.pattern_type = v.to_owned(); }
+                    if let Some(v) = payload.get("patternColor").and_then(Value::as_str) { m.pattern_color = v.to_owned(); }
                     if let Some(v) = payload.get("hAlign").and_then(Value::as_str) { m.h_align = v.to_owned(); }
                     if let Some(v) = payload.get("vAlign").and_then(Value::as_str) { m.v_align = v.to_owned(); }
                     if let Some(v) = payload.get("wrap").and_then(Value::as_bool) { m.wrap = v; }
+                    if let Some(v) = payload.get("shrinkToFit").and_then(Value::as_bool) { m.shrink_to_fit = v; }
+                    if let Some(v) = payload.get("indent").and_then(Value::as_u64) { m.indent = v.min(15) as u8; }
+                    if let Some(v) = payload.get("textRotation").and_then(Value::as_i64) { m.text_rotation = v.clamp(-90, 90) as i16; }
+                    if let Some(v) = payload.get("readingOrder").and_then(Value::as_str) { m.reading_order = v.to_owned(); }
                     if let Some(v) = payload.get("border").and_then(Value::as_str) { m.border = v.to_owned(); }
+                    if let Some(v) = payload.get("locked").and_then(Value::as_bool) { m.locked = v; }
+                    if let Some(v) = payload.get("hiddenFormula").and_then(Value::as_bool) { m.hidden_formula = v; }
                 });
+                if let Some(be) = payload.get("borderEdges").and_then(Value::as_object) {
+                    let parse_edge = |key: &str| -> Option<BorderEdge> {
+                        let obj = be.get(key)?.as_object()?;
+                        let st = obj.get("style")?.as_str()?;
+                        if st.is_empty() || st == "none" {
+                            return None;
+                        }
+                        let col = obj.get("color").and_then(Value::as_str).unwrap_or("");
+                        Some(BorderEdge {
+                            style: st.to_owned(),
+                            color: normalize_border_color(col),
+                        })
+                    };
+                    let t_e = parse_edge("t");
+                    let mh_e = parse_edge("mh");
+                    let b_e = parse_edge("b");
+                    let l_e = parse_edge("l");
+                    let mv_e = parse_edge("mv");
+                    let r_e = parse_edge("r");
+                    let dd_e = parse_edge("dd");
+                    let du_e = parse_edge("du");
+                    let ex = self.active_extra_mut();
+                    for r in r0..=r1 {
+                        for c in c0..=c1 {
+                            let m = ex.meta.entry((r, c)).or_default();
+                            let mut full = BorderFull::default();
+                            if r == r0 { full.t = t_e.clone(); } else { full.t = mh_e.clone(); }
+                            if r == r1 { full.b = b_e.clone(); } else { full.b = mh_e.clone(); }
+                            if c == c0 { full.l = l_e.clone(); } else { full.l = mv_e.clone(); }
+                            if c == c1 { full.r = r_e.clone(); } else { full.r = mv_e.clone(); }
+                            full.dd = dd_e.clone();
+                            full.du = du_e.clone();
+                            m.border = format_border_full(&full);
+                        }
+                    }
+                }
+                if let Some(merge_opt) = payload.get("mergeCells").and_then(Value::as_bool) {
+                    let ex = self.active_extra_mut();
+                    ex.merged.retain(|&(a, b, c, d)| !(a <= r1 && c >= r0 && b <= c1 && d >= c0));
+                    if merge_opt && (r0 != r1 || c0 != c1) {
+                        ex.merged.push((r0, c0, r1, c1));
+                    }
+                }
                 self.dirty = true;
-                msg = format!("Applied Format Cells to {}", range_a1(self.sel_r0, self.sel_c0, self.sel_r1, self.sel_c1));
+                msg = format!("Applied Format Cells to {}", range_a1(r0, c0, r1, c1));
             }
 
             // === INSERT ===
@@ -3716,8 +4050,15 @@ impl StudioState {
             "data.sort_asc" | "data.sort_desc" => {
                 let asc = cmd == "data.sort_asc";
                 let (r0, c0, r1, c1) = self.selection_bounds();
-                let bounds = if r0 == r1 && c0 == c1 { self.detect_table_bounds() } else { (r0, c0, r1, c1) };
-                let sort_col = self.active_col.clamp(bounds.1, bounds.3);
+                let bounds = if let Some(fr) = self.active_extra().filter_range {
+                    fr
+                } else if r0 == r1 && c0 == c1 {
+                    self.detect_table_bounds()
+                } else {
+                    (r0, c0, r1, c1)
+                };
+                let requested_col = payload.get("col").and_then(Value::as_u64).map(|v| v as u32).unwrap_or(self.active_col);
+                let sort_col = requested_col.clamp(bounds.1, bounds.3);
                 self.push_undo();
                 let sheet = self.active_sheet.clone();
                 let mut rows_data: Vec<(String, f64, Vec<(String, CellMeta)>)> = Vec::new();
@@ -3761,33 +4102,116 @@ impl StudioState {
                 msg = format!("Sorted {} {}", col_to_letters(sort_col), if asc { "Aв†’Z" } else { "Zв†’A" });
             }
             "data.filter_toggle" => {
+                self.push_undo();
                 if self.active_extra().filter_range.is_some() {
                     self.active_extra_mut().filter_range = None;
                     self.active_extra_mut().filter_hidden.clear();
+                    self.active_extra_mut().filter_conditions.clear();
                     msg = "AutoFilter turned OFF".to_owned();
                 } else {
                     let b = self.detect_table_bounds();
                     self.active_extra_mut().filter_range = Some(b);
                     msg = format!("AutoFilter enabled on {}", range_a1(b.0, b.1, b.2, b.3));
                 }
+                self.dirty = true;
             }
             "data.filter_apply" => {
                 let col = payload.get("col").and_then(Value::as_u64).unwrap_or(0) as u32;
-                let hidden: BTreeSet<String> = payload
-                    .get("hidden")
-                    .and_then(Value::as_array)
-                    .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                    .unwrap_or_default();
-                if hidden.is_empty() {
+                let clear = payload.get("clear").and_then(Value::as_bool).unwrap_or(false);
+                self.push_undo();
+                if clear {
                     self.active_extra_mut().filter_hidden.remove(&col);
+                    self.active_extra_mut().filter_conditions.remove(&col);
+                    msg = format!("Cleared filter on column {}", col_to_letters(col));
                 } else {
-                    self.active_extra_mut().filter_hidden.insert(col, hidden);
+                    if let Some(arr) = payload.get("hidden").and_then(Value::as_array) {
+                        let hidden: BTreeSet<String> = arr.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+                        if hidden.is_empty() {
+                            self.active_extra_mut().filter_hidden.remove(&col);
+                        } else {
+                            self.active_extra_mut().filter_hidden.insert(col, hidden);
+                        }
+                    }
+                    if let Some(cond_val) = payload.get("condition") {
+                        if cond_val.is_null() {
+                            self.active_extra_mut().filter_conditions.remove(&col);
+                        } else if let Ok(cond) = serde_json::from_value::<FilterConditionDto>(cond_val.clone()) {
+                            self.active_extra_mut().filter_conditions.insert(col, cond);
+                        }
+                    }
+                    msg = format!("Updated filter on column {}", col_to_letters(col));
                 }
-                msg = format!("Updated filter on column {}", col_to_letters(col));
+                self.dirty = true;
             }
             "data.filter_clear" => {
-                self.active_extra_mut().filter_hidden.clear();
-                msg = "Cleared column filters".to_owned();
+                self.push_undo();
+                if let Some(col) = payload.get("col").and_then(Value::as_u64).map(|v| v as u32) {
+                    self.active_extra_mut().filter_hidden.remove(&col);
+                    self.active_extra_mut().filter_conditions.remove(&col);
+                    msg = format!("Cleared filter on column {}", col_to_letters(col));
+                } else {
+                    self.active_extra_mut().filter_hidden.clear();
+                    self.active_extra_mut().filter_conditions.clear();
+                    msg = "Cleared column filters".to_owned();
+                }
+                self.dirty = true;
+            }
+            "data.validation_set" => {
+                let (r0, c0, r1, c1) = self.selection_bounds();
+                let range = payload
+                    .get("range")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| range_a1(r0, c0, r1, c1));
+                let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("list").to_owned();
+                let operator = payload.get("operator").and_then(Value::as_str).unwrap_or("between").to_owned();
+                let formula1 = payload.get("formula1").and_then(Value::as_str).unwrap_or("").to_owned();
+                let formula2 = payload.get("formula2").and_then(Value::as_str).unwrap_or("").to_owned();
+                let show_dropdown = payload.get("showDropdown").and_then(Value::as_bool).unwrap_or(true);
+                let error_title = payload.get("errorTitle").and_then(Value::as_str).unwrap_or("").to_owned();
+                let error_message = payload.get("errorMessage").and_then(Value::as_str).unwrap_or("").to_owned();
+                let allow_blank = payload.get("allowBlank").and_then(Value::as_bool).unwrap_or(true);
+                if let Some((nr0, nc0, nr1, nc1)) = parse_range(&range) {
+                    self.push_undo();
+                    let ex = self.active_extra_mut();
+                    clear_dv_for_bounds(&mut ex.data_validations, nr0, nc0, nr1, nc1);
+                    ex.data_validations.push(DataValidationDto {
+                        range: range_a1(nr0, nc0, nr1, nc1),
+                        kind: kind.clone(),
+                        operator,
+                        formula1,
+                        formula2,
+                        show_dropdown,
+                        error_title,
+                        error_message,
+                        allow_blank,
+                    });
+                    ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
+                    self.dirty = true;
+                    msg = format!("Set {} validation on {}", kind, range_a1(nr0, nc0, nr1, nc1));
+                } else {
+                    return Err(format!("Invalid validation range: {}", range));
+                }
+            }
+            "data.validation_clear" => {
+                let (r0, c0, r1, c1) = self.selection_bounds();
+                let range = payload
+                    .get("range")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| range_a1(r0, c0, r1, c1));
+                if let Some((nr0, nc0, nr1, nc1)) = parse_range(&range) {
+                    self.push_undo();
+                    let ex = self.active_extra_mut();
+                    clear_dv_for_bounds(&mut ex.data_validations, nr0, nc0, nr1, nc1);
+                    ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
+                    self.dirty = true;
+                    msg = format!("Cleared validation on {}", range_a1(nr0, nc0, nr1, nc1));
+                } else {
+                    return Err(format!("Invalid validation range: {}", range));
+                }
             }
             "data.dedupe" => {
                 let (r0, c0, r1, c1) = self.selection_bounds();
@@ -4319,6 +4743,114 @@ impl StudioState {
             snapshot: self.snapshot(),
             data: extra_data,
         })
+    }
+
+    fn validate_cell_value(
+        &self,
+        sheet: &str,
+        r: u32,
+        c: u32,
+        val: &str,
+    ) -> Result<(), (DataValidationDto, String)> {
+        let Some(ex) = self.extras.get(sheet) else {
+            return Ok(());
+        };
+        if val.is_empty() || val.starts_with('=') {
+            return Ok(());
+        }
+        let matching = ex.data_validations.iter().find(|dv| {
+            parse_range(&dv.range)
+                .map(|(r0, c0, r1, c1)| r >= r0 && r <= r1 && c >= c0 && c <= c1)
+                .unwrap_or(false)
+        });
+        let Some(rule) = matching else {
+            return Ok(());
+        };
+        let default_err = |msg: String| Err((rule.clone(), if rule.error_message.is_empty() { msg } else { rule.error_message.clone() }));
+        match rule.kind.as_str() {
+            "list" => {
+                let items = self.resolve_dv_list_items(sheet, &rule.formula1);
+                if items.is_empty() || items.iter().any(|it| it == val) {
+                    Ok(())
+                } else {
+                    default_err(format!("Value must be one of: {}", items.join(", ")))
+                }
+            }
+            "whole" => {
+                let trimmed = val.trim();
+                let Ok(n) = trimmed.parse::<i64>() else {
+                    return default_err("Value must be a whole number.".to_owned());
+                };
+                if check_dv_operator(n as f64, &rule.operator, &rule.formula1, &rule.formula2) {
+                    Ok(())
+                } else {
+                    default_err(format!("Whole number must be {} {}{}.", rule.operator.replace('_', " "), rule.formula1, if matches!(rule.operator.as_str(), "between" | "not_between") { format!(" and {}", rule.formula2) } else { String::new() }))
+                }
+            }
+            "decimal" => {
+                let Some(n) = parse_numeric_text(val) else {
+                    return default_err("Value must be a decimal number.".to_owned());
+                };
+                if check_dv_operator(n, &rule.operator, &rule.formula1, &rule.formula2) {
+                    Ok(())
+                } else {
+                    default_err(format!("Number must be {} {}{}.", rule.operator.replace('_', " "), rule.formula1, if matches!(rule.operator.as_str(), "between" | "not_between") { format!(" and {}", rule.formula2) } else { String::new() }))
+                }
+            }
+            "date" => {
+                let Some(d) = parse_date_like_to_ord(val) else {
+                    return default_err("Value must be a valid date (YYYY-MM-DD).".to_owned());
+                };
+                let f1 = parse_date_like_to_ord(&rule.formula1).map(|x| x as f64);
+                let f2 = parse_date_like_to_ord(&rule.formula2).map(|x| x as f64);
+                if check_dv_operator_nums(d as f64, &rule.operator, f1, f2) {
+                    Ok(())
+                } else {
+                    default_err(format!("Date must be {} {}{}.", rule.operator.replace('_', " "), rule.formula1, if matches!(rule.operator.as_str(), "between" | "not_between") { format!(" and {}", rule.formula2) } else { String::new() }))
+                }
+            }
+            "text_length" => {
+                let len = val.chars().count() as f64;
+                if check_dv_operator(len, &rule.operator, &rule.formula1, &rule.formula2) {
+                    Ok(())
+                } else {
+                    default_err(format!("Text length must be {} {}{}.", rule.operator.replace('_', " "), rule.formula1, if matches!(rule.operator.as_str(), "between" | "not_between") { format!(" and {}", rule.formula2) } else { String::new() }))
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn resolve_dv_list_items(&self, sheet: &str, formula1: &str) -> Vec<String> {
+        let trimmed = formula1.trim().trim_matches('"');
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        if let Some((r0, c0, r1, c1)) = parse_range(trimmed) {
+            if let Some(ex) = self.extras.get(sheet) {
+                let mut out = Vec::new();
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        let (disp, _, _, _) = self.format_display(sheet, (r, c));
+                        if !disp.is_empty() {
+                            out.push(disp);
+                        } else if let Some(raw) = ex.raw_cells.get(&(r, c)) {
+                            if !raw.is_empty() {
+                                out.push(raw.clone());
+                            }
+                        }
+                    }
+                }
+                if !out.is_empty() {
+                    return out;
+                }
+            }
+        }
+        trimmed
+            .split(',')
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .collect()
     }
 
     fn apply_to_selection(&mut self, mut f: impl FnMut(&mut CellMeta)) {
@@ -5161,7 +5693,8 @@ impl StudioState {
                 charts,
                 row_heights: ex.pkg_row_heights_pt.clone(),
                 sheet_protection_xml: ex.pkg_sheet_protection_xml.clone(),
-                data_validations_xml: ex.pkg_data_validations_xml.clone(),
+                data_validations_xml: serialize_data_validations_xml(&ex.data_validations)
+                    .or_else(|| ex.pkg_data_validations_xml.clone()),
                 hyperlinks_xml: ex.pkg_hyperlinks_xml.clone(),
                 table_parts_xml: ex.pkg_table_parts_xml.clone(),
                 extra_sheet_xml: ex.pkg_extra_sheet_xml.clone(),
@@ -5230,6 +5763,9 @@ impl StudioState {
             ex.pkg_row_heights_pt = sh.row_heights.clone();
             ex.pkg_sheet_protection_xml = sh.sheet_protection_xml.clone();
             ex.pkg_data_validations_xml = sh.data_validations_xml.clone();
+            if let Some(xml) = &sh.data_validations_xml {
+                ex.data_validations = parse_data_validations_xml(xml);
+            }
             ex.pkg_hyperlinks_xml = sh.hyperlinks_xml.clone();
             ex.pkg_table_parts_xml = sh.table_parts_xml.clone();
             ex.pkg_extra_sheet_xml = sh.extra_sheet_xml.clone();
@@ -6017,4 +6553,323 @@ fn format_border_key(t: u8, r: u8, b: u8, l: u8) -> String {
             if out.len() == 2 { "none".to_owned() } else { out }
         }
     }
+}
+
+fn parse_numeric_text(s: &str) -> Option<f64> {
+    let clean = s
+        .trim()
+        .trim_start_matches('$')
+        .trim_end_matches('%')
+        .replace(',', "")
+        .replace(' ', "");
+    if clean.is_empty() {
+        return None;
+    }
+    let n = clean.parse::<f64>().ok()?;
+    if n.is_finite() { Some(n) } else { None }
+}
+
+fn format_plain_number(n: f64) -> String {
+    if !n.is_finite() {
+        return "#NUM!".to_owned();
+    }
+    let v = if n == 0.0 { 0.0 } else { n };
+    if (v - v.round()).abs() < 1e-12 && v.abs() < 1e15 {
+        format!("{:.0}", v.round())
+    } else {
+        let s = format!("{:.12}", v);
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+fn matches_filter_condition(
+    cond: &FilterConditionDto,
+    val_opt: Option<&CellValue>,
+    display: &str,
+    avg: f64,
+    top10_cutoff: f64,
+) -> bool {
+    let op = cond.op.as_str();
+    let d_low = display.to_lowercase();
+    let v_low = cond.value.to_lowercase();
+    let num = match val_opt {
+        Some(CellValue::Number(n)) if n.is_finite() => Some(*n),
+        _ => parse_numeric_text(display),
+    };
+    match op {
+        "eq" => {
+            if let (Some(a), Some(b)) = (num, parse_numeric_text(&cond.value)) {
+                (a - b).abs() < 1e-9
+            } else {
+                d_low == v_low
+            }
+        }
+        "neq" => {
+            if let (Some(a), Some(b)) = (num, parse_numeric_text(&cond.value)) {
+                (a - b).abs() >= 1e-9
+            } else {
+                d_low != v_low
+            }
+        }
+        "begins" => d_low.starts_with(&v_low),
+        "ends" => d_low.ends_with(&v_low),
+        "contains" => d_low.contains(&v_low),
+        "not_contains" => !d_low.contains(&v_low),
+        "gt" => match (num, parse_numeric_text(&cond.value)) {
+            (Some(a), Some(b)) => a > b,
+            _ => false,
+        },
+        "gte" => match (num, parse_numeric_text(&cond.value)) {
+            (Some(a), Some(b)) => a >= b,
+            _ => false,
+        },
+        "lt" => match (num, parse_numeric_text(&cond.value)) {
+            (Some(a), Some(b)) => a < b,
+            _ => false,
+        },
+        "lte" => match (num, parse_numeric_text(&cond.value)) {
+            (Some(a), Some(b)) => a <= b,
+            _ => false,
+        },
+        "between" => match (num, parse_numeric_text(&cond.value), parse_numeric_text(&cond.value2)) {
+            (Some(x), Some(a), Some(b)) => {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                x >= lo && x <= hi
+            }
+            _ => false,
+        },
+        "top10" => num.map(|x| x >= top10_cutoff - 1e-12).unwrap_or(false),
+        "above_avg" => num.map(|x| x > avg).unwrap_or(false),
+        "below_avg" => num.map(|x| x < avg).unwrap_or(false),
+        _ => true,
+    }
+}
+
+fn check_dv_operator(x: f64, operator: &str, f1: &str, f2: &str) -> bool {
+    check_dv_operator_nums(x, operator, parse_numeric_text(f1), parse_numeric_text(f2))
+}
+
+fn check_dv_operator_nums(x: f64, operator: &str, f1: Option<f64>, f2: Option<f64>) -> bool {
+    match operator {
+        "between" => match (f1, f2) {
+            (Some(a), Some(b)) => {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                x >= lo && x <= hi
+            }
+            (Some(a), None) => x >= a,
+            _ => true,
+        },
+        "not_between" => match (f1, f2) {
+            (Some(a), Some(b)) => {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                x < lo || x > hi
+            }
+            _ => true,
+        },
+        "equal" => f1.map(|a| (x - a).abs() < 1e-9).unwrap_or(true),
+        "not_equal" => f1.map(|a| (x - a).abs() >= 1e-9).unwrap_or(true),
+        "greater_than" => f1.map(|a| x > a).unwrap_or(true),
+        "less_than" => f1.map(|a| x < a).unwrap_or(true),
+        "greater_or_equal" => f1.map(|a| x >= a).unwrap_or(true),
+        "less_or_equal" => f1.map(|a| x <= a).unwrap_or(true),
+        _ => true,
+    }
+}
+
+fn parse_date_like_to_ord(s: &str) -> Option<i64> {
+    let t = s.trim();
+    if let Ok(n) = t.parse::<i64>() {
+        return Some(n);
+    }
+    let parts: Vec<&str> = t.split(['-', '/', '.']).collect();
+    if parts.len() == 3 {
+        let (y, m, d) = if parts[0].len() == 4 {
+            (parts[0].parse::<i64>().ok()?, parts[1].parse::<u32>().ok()?, parts[2].parse::<u32>().ok()?)
+        } else {
+            (parts[2].parse::<i64>().ok()?, parts[0].parse::<u32>().ok()?, parts[1].parse::<u32>().ok()?)
+        };
+        if (1..=12).contains(&m) && (1..=31).contains(&d) {
+            return Some(y * 10000 + (m as i64) * 100 + (d as i64));
+        }
+    }
+    None
+}
+
+fn clear_dv_for_bounds(rules: &mut Vec<DataValidationDto>, r0: u32, c0: u32, r1: u32, c1: u32) {
+    let mut updated = Vec::new();
+    for rule in rules.drain(..) {
+        let Some((a, b, c, d)) = parse_range(&rule.range) else {
+            continue;
+        };
+        let overlaps = a <= r1 && c >= r0 && b <= c1 && d >= c0;
+        if !overlaps {
+            updated.push(rule);
+            continue;
+        }
+        // If fully contained, drop completely.
+        if a >= r0 && c <= r1 && b >= c0 && d <= c1 {
+            continue;
+        }
+        // Otherwise split remaining sub-rectangles cleanly (top/bottom/left/right strips).
+        if a < r0 {
+            let mut r = rule.clone();
+            r.range = range_a1(a, b, r0 - 1, d);
+            updated.push(r);
+        }
+        if c > r1 {
+            let mut r = rule.clone();
+            r.range = range_a1(r1 + 1, b, c, d);
+            updated.push(r);
+        }
+        let mid_r0 = a.max(r0);
+        let mid_r1 = c.min(r1);
+        if b < c0 {
+            let mut r = rule.clone();
+            r.range = range_a1(mid_r0, b, mid_r1, c0 - 1);
+            updated.push(r);
+        }
+        if d > c1 {
+            let mut r = rule.clone();
+            r.range = range_a1(mid_r0, c1 + 1, mid_r1, d);
+            updated.push(r);
+        }
+    }
+    *rules = updated;
+}
+
+fn xml_esc_attr(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn xml_unesc(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+fn serialize_data_validations_xml(rules: &[DataValidationDto]) -> Option<String> {
+    if rules.is_empty() {
+        return None;
+    }
+    let mut xml = format!("<dataValidations count=\"{}\">", rules.len());
+    for r in rules {
+        let typ = match r.kind.as_str() {
+            "whole" => "whole",
+            "decimal" => "decimal",
+            "date" => "date",
+            "text_length" => "textLength",
+            _ => "list",
+        };
+        let op = match r.operator.as_str() {
+            "not_between" => "notBetween",
+            "equal" => "equal",
+            "not_equal" => "notEqual",
+            "greater_than" => "greaterThan",
+            "less_than" => "lessThan",
+            "greater_or_equal" => "greaterThanOrEqual",
+            "less_or_equal" => "lessThanOrEqual",
+            _ => "between",
+        };
+        let blank = if r.allow_blank { "1" } else { "0" };
+        let show_dd = if r.show_dropdown { "0" } else { "1" }; // OOXML inverted: showDropDown="1" hides it
+        xml.push_str(&format!(
+            "<dataValidation type=\"{typ}\" operator=\"{op}\" allowBlank=\"{blank}\" showDropDown=\"{show_dd}\" showErrorMessage=\"1\" errorTitle=\"{}\" error=\"{}\" sqref=\"{}\">",
+            xml_esc_attr(&r.error_title),
+            xml_esc_attr(&r.error_message),
+            xml_esc_attr(&r.range),
+        ));
+        let f1 = if typ == "list" && !r.formula1.starts_with('"') && !r.formula1.contains(':') {
+            format!("\"{}\"", r.formula1)
+        } else {
+            r.formula1.clone()
+        };
+        if !f1.is_empty() {
+            xml.push_str(&format!("<formula1>{}</formula1>", xml_esc_attr(&f1)));
+        }
+        if !r.formula2.is_empty() {
+            xml.push_str(&format!("<formula2>{}</formula2>", xml_esc_attr(&r.formula2)));
+        }
+        xml.push_str("</dataValidation>");
+    }
+    xml.push_str("</dataValidations>");
+    Some(xml)
+}
+
+fn extract_tag_text(raw: &str, tag: &str) -> Option<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let s = raw.find(&open)? + open.len();
+    let e = raw[s..].find(&close)? + s;
+    Some(xml_unesc(&raw[s..e]))
+}
+
+fn parse_data_validations_xml(xml: &str) -> Vec<DataValidationDto> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while let Some(off) = xml[pos..].find("<dataValidation ") {
+        let start = pos + off;
+        let end = match xml[start..].find("</dataValidation>") {
+            Some(e) => start + e + "</dataValidation>".len(),
+            None => match xml[start..].find("/>") {
+                Some(e) => start + e + 2,
+                None => break,
+            },
+        };
+        let chunk = &xml[start..end];
+        let kind = match extract_xml_attr(chunk, "type").as_deref() {
+            Some("whole") => "whole",
+            Some("decimal") => "decimal",
+            Some("date") => "date",
+            Some("textLength") => "text_length",
+            _ => "list",
+        }
+        .to_owned();
+        let operator = match extract_xml_attr(chunk, "operator").as_deref() {
+            Some("notBetween") => "not_between",
+            Some("equal") => "equal",
+            Some("notEqual") => "not_equal",
+            Some("greaterThan") => "greater_than",
+            Some("lessThan") => "less_than",
+            Some("greaterThanOrEqual") => "greater_or_equal",
+            Some("lessThanOrEqual") => "less_or_equal",
+            _ => "between",
+        }
+        .to_owned();
+        let range = extract_xml_attr(chunk, "sqref").unwrap_or_default();
+        if !range.is_empty() {
+            let show_dropdown = extract_xml_attr(chunk, "showDropDown")
+                .map(|v| v != "1" && !v.eq_ignore_ascii_case("true"))
+                .unwrap_or(true);
+            let allow_blank = extract_xml_attr(chunk, "allowBlank")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(true);
+            let formula1 = extract_tag_text(chunk, "formula1")
+                .map(|s| s.trim_matches('"').to_owned())
+                .unwrap_or_default();
+            let formula2 = extract_tag_text(chunk, "formula2").unwrap_or_default();
+            let error_title = extract_xml_attr(chunk, "errorTitle")
+                .map(|s| xml_unesc(&s))
+                .unwrap_or_default();
+            let error_message = extract_xml_attr(chunk, "error")
+                .map(|s| xml_unesc(&s))
+                .unwrap_or_default();
+            out.push(DataValidationDto {
+                range,
+                kind,
+                operator,
+                formula1,
+                formula2,
+                show_dropdown,
+                error_title,
+                error_message,
+                allow_blank,
+            });
+        }
+        pos = end;
+    }
+    out
 }
