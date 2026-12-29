@@ -12,7 +12,8 @@ use agent_bridge::{BridgeSession, PermissionMode, SandboxPolicy, UdfRegistry};
 use auditing_views::{audit_workbook_risk, xray_trace_formula, RiskReport, RiskSheetInput};
 use calc_graph::{CalcConfig, CalcEngine, CellKey, FunctionHandler};
 use engine_core::{
-    col_index_to_label, CellCoord, CellValue, Command, CommandHistory, DateSystem, Workbook,
+    col_index_to_label, CellCoord, CellRange1, CellValue, Col1, Command, CommandHistory,
+    DateSystem, Row1, Workbook,
 };
 use functions_core::{eval_with_core_functions, CoreFunctions};
 use xlsx_io::{
@@ -993,7 +994,7 @@ impl DesktopModel {
             self.raw_cells.keys().copied().collect();
         if let Some(sheet) = self.workbook.sheet(self.sheet_idx) {
             for (coord, _) in sheet.iter_cells() {
-                keys.insert((coord.row, coord.col));
+                keys.insert((coord.row.get(), coord.col.get()));
             }
         }
         for (r, c) in keys {
@@ -1449,7 +1450,7 @@ impl DesktopModel {
                 for ch in preview_changes {
                     if let Ok(a1) = engine_core::parse_a1_ref(&ch.cell_ref) {
                         let raw = ch.after.unwrap_or_default();
-                        self.set_cell_raw(a1.coord.row, a1.coord.col, &raw);
+                        self.set_cell_raw(a1.coord.row.get(), a1.coord.col.get(), &raw);
                     }
                 }
                 self.active_branch = None;
@@ -1537,11 +1538,11 @@ impl DesktopModel {
                 } else {
                     format_cell_value(&entry.value)
                 };
-                self.apply_raw_no_history(coord.row, coord.col, &raw);
+                self.apply_raw_no_history(coord.row.get(), coord.col.get(), &raw);
             }
             for cm in &sh.comments {
                 if let Ok(a1) = engine_core::parse_a1_ref(&cm.cell) {
-                    self.comments.insert((a1.coord.row, a1.coord.col), cm.text.clone());
+                    self.comments.insert((a1.coord.row.get(), a1.coord.col.get()), cm.text.clone());
                 }
             }
             for rule in &sh.cond_rules {
@@ -1578,7 +1579,12 @@ impl DesktopModel {
                     id,
                     ch.title.clone(),
                     ch.chart_type,
-                    (ch.r0, ch.c0, ch.r1, ch.c1),
+                    (
+                        ch.range.start_row.get(),
+                        ch.range.start_col.get(),
+                        ch.range.end_row.get(),
+                        ch.range.end_col.get(),
+                    ),
                 );
                 sc.pos = egui::Pos2::new(ch.pos_x, ch.pos_y);
                 sc.size = egui::Vec2::new(ch.width, ch.height);
@@ -1647,13 +1653,14 @@ impl DesktopModel {
             });
         }
         for ch in &self.sheet_charts {
+            let sr = Row1::new(ch.bounds.0).unwrap_or(Row1::MIN);
+            let sc = Col1::new(ch.bounds.1).unwrap_or(Col1::MIN);
+            let er = Row1::new(ch.bounds.2).unwrap_or(sr);
+            let ec = Col1::new(ch.bounds.3).unwrap_or(sc);
             sh.charts.push(SheetChartSpec {
                 title: ch.title.clone(),
                 chart_type: ch.chart_type,
-                r0: ch.bounds.0,
-                c0: ch.bounds.1,
-                r1: ch.bounds.2,
-                c1: ch.bounds.3,
+                range: CellRange1::new(sr, sc, er, ec),
                 pos_x: ch.pos.x,
                 pos_y: ch.pos.y,
                 width: ch.size.x,
@@ -2013,10 +2020,10 @@ fn parse_range_bounds(sqref: &str) -> Option<(u32, u32, u32, u32)> {
     let ra = engine_core::parse_a1_ref(a).ok()?;
     let rb = engine_core::parse_a1_ref(b).ok()?;
     Some((
-        ra.coord.row.min(rb.coord.row),
-        ra.coord.col.min(rb.coord.col),
-        ra.coord.row.max(rb.coord.row),
-        ra.coord.col.max(rb.coord.col),
+        ra.coord.row.get().min(rb.coord.row.get()),
+        ra.coord.col.get().min(rb.coord.col.get()),
+        ra.coord.row.get().max(rb.coord.row.get()),
+        ra.coord.col.get().max(rb.coord.col.get()),
     ))
 }
 

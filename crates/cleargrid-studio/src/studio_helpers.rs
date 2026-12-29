@@ -462,7 +462,7 @@ pub fn parse_error(s: &str) -> Option<CellError> {
 
 #[allow(dead_code)]
 pub fn coord_to_a1(c: CellCoord) -> String {
-    addr_a1(c.row, c.col)
+    addr_a1(c.row0().get(), c.col0().get())
 }
 
 pub fn cond_bar_fraction(val: f64, min_v: f64, max_v: f64) -> f32 {

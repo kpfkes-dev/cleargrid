@@ -459,13 +459,16 @@ mod tests {
             author: "Reviewer".into(),
             text: "Check".into(),
         });
+        use engine_core::{CellRange1, Col1, Row1};
         sh.charts.push(SheetChartSpec {
             title: "Two Series".into(),
             chart_type: 0,
-            r0: 1,
-            c0: 2,
-            r1: 2,
-            c1: 2,
+            range: CellRange1::new(
+                Row1::new(1).unwrap(),
+                Col1::new(2).unwrap(),
+                Row1::new(2).unwrap(),
+                Col1::new(2).unwrap(),
+            ),
             pos_x: 74.0,
             pos_y: 40.0,
             width: 400.0,
@@ -476,17 +479,21 @@ mod tests {
             vec![
                 ChartSeriesSpec {
                     title: "Plan".into(),
-                    r0: 1,
-                    c0: 2,
-                    r1: 2,
-                    c1: 2,
+                    range: CellRange1::new(
+                        Row1::new(1).unwrap(),
+                        Col1::new(2).unwrap(),
+                        Row1::new(2).unwrap(),
+                        Col1::new(2).unwrap(),
+                    ),
                 },
                 ChartSeriesSpec {
                     title: "Actual".into(),
-                    r0: 1,
-                    c0: 3,
-                    r1: 2,
-                    c1: 3,
+                    range: CellRange1::new(
+                        Row1::new(1).unwrap(),
+                        Col1::new(3).unwrap(),
+                        Row1::new(2).unwrap(),
+                        Col1::new(3).unwrap(),
+                    ),
                 },
             ],
         );
@@ -494,10 +501,12 @@ mod tests {
         sh.charts.push(SheetChartSpec {
             title: "Absolute".into(),
             chart_type: 1,
-            r0: 1,
-            c0: 2,
-            r1: 2,
-            c1: 2,
+            range: CellRange1::new(
+                Row1::new(1).unwrap(),
+                Col1::new(2).unwrap(),
+                Row1::new(2).unwrap(),
+                Col1::new(2).unwrap(),
+            ),
             pos_x: 200.0,
             pos_y: 100.0,
             width: 300.0,
@@ -978,7 +987,7 @@ mod tests {
 
     #[test]
     fn chart_range_preserves_headers_and_categories_on_xlsx_import() {
-        use engine_core::{parse_a1_ref, CellValue, DateSystem};
+        use engine_core::{parse_a1_ref, CellRange1, CellValue, Col1, DateSystem, Row1};
         use xlsx_io::{
             PackageKind, SheetChartSpec, SheetModel, WorkbookPackage,
         };
@@ -993,14 +1002,16 @@ mod tests {
         sh.set_cell(parse_a1_ref("A8").unwrap().coord, CellValue::Text("Core EU".into()), None);
         sh.set_cell(parse_a1_ref("B8").unwrap().coord, CellValue::Number(80.0), None);
         sh.set_cell(parse_a1_ref("C8").unwrap().coord, CellValue::Number(95.0), None);
-        // SheetChartSpec stores 1-based Excel coordinates ($A$6:$C$8).
+        // SheetChartSpec stores typed 1-based Excel coordinates ($A$6:$C$8).
         sh.charts.push(SheetChartSpec {
             title: "Quarterly Revenue".into(),
             chart_type: 0,
-            r0: 6,
-            c0: 1,
-            r1: 8,
-            c1: 3,
+            range: CellRange1::new(
+                Row1::new(6).unwrap(),
+                Col1::new(1).unwrap(),
+                Row1::new(8).unwrap(),
+                Col1::new(3).unwrap(),
+            ),
             pos_x: 10.0,
             pos_y: 200.0,
             width: 400.0,

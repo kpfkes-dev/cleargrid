@@ -1,5 +1,9 @@
 #![forbid(unsafe_code)]
 
+use std::fmt;
+use std::num::NonZeroU32;
+use std::ops::Range;
+
 use crate::error::CellError;
 
 /// Maximum 1-based row index (`1..=1_048_576`).
@@ -7,23 +11,351 @@ pub const MAX_ROWS: u32 = 1_048_576;
 /// Maximum 1-based column index (`1..=16_384`, `XFD`).
 pub const MAX_COLS: u32 = 16_384;
 
+/// Validated 1-based Excel/OOXML row index (`1..=MAX_ROWS`).
+///
+/// Backed by a private [`NonZeroU32`] so `0` is unrepresentable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Row1(NonZeroU32);
+
+impl Row1 {
+    pub const MIN: Self = match NonZeroU32::new(1) {
+        Some(v) => Self(v),
+        None => panic!("1 is non-zero"),
+    };
+    pub const MAX: Self = match NonZeroU32::new(MAX_ROWS) {
+        Some(v) => Self(v),
+        None => panic!("MAX_ROWS is non-zero"),
+    };
+
+    pub const fn new(row: u32) -> Result<Self, CellError> {
+        if row > MAX_ROWS {
+            return Err(CellError::Ref);
+        }
+        match NonZeroU32::new(row) {
+            Some(v) => Ok(Self(v)),
+            None => Err(CellError::Ref),
+        }
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// Converts to a 0-based row index.
+    ///
+    /// Infallible because `Row1` guarantees `1..=MAX_ROWS`, so `row - 1` cannot
+    /// underflow and always lies in `0..MAX_ROWS`.
+    pub const fn to_zero_based(self) -> Row0 {
+        Row0(self.0.get() - 1)
+    }
+}
+
+impl fmt::Display for Row1 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl TryFrom<u32> for Row1 {
+    type Error = CellError;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<Row1> for u32 {
+    fn from(value: Row1) -> Self {
+        value.get()
+    }
+}
+
+impl From<Row1> for Row0 {
+    fn from(value: Row1) -> Self {
+        value.to_zero_based()
+    }
+}
+
+impl TryFrom<Row0> for Row1 {
+    type Error = CellError;
+
+    fn try_from(value: Row0) -> Result<Self, Self::Error> {
+        value.to_one_based()
+    }
+}
+
+/// Validated 0-based internal grid/UI row index (`0..MAX_ROWS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Row0(u32);
+
+impl Row0 {
+    pub const MIN: Self = Self(0);
+    pub const MAX: Self = Self(MAX_ROWS - 1);
+
+    pub const fn new(row: u32) -> Result<Self, CellError> {
+        if row >= MAX_ROWS {
+            return Err(CellError::Ref);
+        }
+        Ok(Self(row))
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    pub const fn to_one_based(self) -> Result<Row1, CellError> {
+        match self.0.checked_add(1) {
+            Some(v) => Row1::new(v),
+            None => Err(CellError::Ref),
+        }
+    }
+}
+
+impl fmt::Display for Row0 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl TryFrom<u32> for Row0 {
+    type Error = CellError;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<Row0> for u32 {
+    fn from(value: Row0) -> Self {
+        value.get()
+    }
+}
+
+/// Validated 1-based Excel/OOXML column index (`1..=MAX_COLS`).
+///
+/// Backed by a private [`NonZeroU32`] so `0` is unrepresentable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Col1(NonZeroU32);
+
+impl Col1 {
+    pub const MIN: Self = match NonZeroU32::new(1) {
+        Some(v) => Self(v),
+        None => panic!("1 is non-zero"),
+    };
+    pub const MAX: Self = match NonZeroU32::new(MAX_COLS) {
+        Some(v) => Self(v),
+        None => panic!("MAX_COLS is non-zero"),
+    };
+
+    pub const fn new(col: u32) -> Result<Self, CellError> {
+        if col > MAX_COLS {
+            return Err(CellError::Ref);
+        }
+        match NonZeroU32::new(col) {
+            Some(v) => Ok(Self(v)),
+            None => Err(CellError::Ref),
+        }
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+
+    /// Converts to a 0-based column index.
+    ///
+    /// Infallible because `Col1` guarantees `1..=MAX_COLS`, so `col - 1` cannot
+    /// underflow and always lies in `0..MAX_COLS`.
+    pub const fn to_zero_based(self) -> Col0 {
+        Col0(self.0.get() - 1)
+    }
+}
+
+impl fmt::Display for Col1 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl TryFrom<u32> for Col1 {
+    type Error = CellError;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<Col1> for u32 {
+    fn from(value: Col1) -> Self {
+        value.get()
+    }
+}
+
+impl From<Col1> for Col0 {
+    fn from(value: Col1) -> Self {
+        value.to_zero_based()
+    }
+}
+
+impl TryFrom<Col0> for Col1 {
+    type Error = CellError;
+
+    fn try_from(value: Col0) -> Result<Self, Self::Error> {
+        value.to_one_based()
+    }
+}
+
+/// Validated 0-based internal grid/UI column index (`0..MAX_COLS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Col0(u32);
+
+impl Col0 {
+    pub const MIN: Self = Self(0);
+    pub const MAX: Self = Self(MAX_COLS - 1);
+
+    pub const fn new(col: u32) -> Result<Self, CellError> {
+        if col >= MAX_COLS {
+            return Err(CellError::Ref);
+        }
+        Ok(Self(col))
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    pub const fn to_one_based(self) -> Result<Col1, CellError> {
+        match self.0.checked_add(1) {
+            Some(v) => Col1::new(v),
+            None => Err(CellError::Ref),
+        }
+    }
+}
+
+impl fmt::Display for Col0 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl TryFrom<u32> for Col0 {
+    type Error = CellError;
+
+    fn try_from(value: u32) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<Col0> for u32 {
+    fn from(value: Col0) -> Self {
+        value.get()
+    }
+}
+
+/// Inclusive 1-based rectangular cell range (`start_row..=end_row`, `start_col..=end_col`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CellRange1 {
+    pub start_row: Row1,
+    pub start_col: Col1,
+    pub end_row: Row1,
+    pub end_col: Col1,
+}
+
+impl CellRange1 {
+    pub const fn new(start_row: Row1, start_col: Col1, end_row: Row1, end_col: Col1) -> Self {
+        Self {
+            start_row,
+            start_col,
+            end_row,
+            end_col,
+        }
+    }
+
+    /// Normalizes corners so `start_* <= end_*`.
+    pub fn normalized(self) -> Self {
+        Self {
+            start_row: self.start_row.min(self.end_row),
+            start_col: self.start_col.min(self.end_col),
+            end_row: self.start_row.max(self.end_row),
+            end_col: self.start_col.max(self.end_col),
+        }
+    }
+
+    /// Returns the inclusive 0-based row bounds `(start, end)` after normalizing corners.
+    pub fn row_bounds_0_inclusive(self) -> (Row0, Row0) {
+        let n = self.normalized();
+        (n.start_row.to_zero_based(), n.end_row.to_zero_based())
+    }
+
+    /// Returns the inclusive 0-based column bounds `(start, end)` after normalizing corners.
+    pub fn col_bounds_0_inclusive(self) -> (Col0, Col0) {
+        let n = self.normalized();
+        (n.start_col.to_zero_based(), n.end_col.to_zero_based())
+    }
+
+    /// Returns the half-open (exclusive end) 0-based row index range after normalizing corners.
+    pub fn row_range_0_exclusive(self) -> Range<u32> {
+        let n = self.normalized();
+        n.start_row.to_zero_based().get()..n.end_row.get()
+    }
+
+    /// Returns the half-open (exclusive end) 0-based column index range after normalizing corners.
+    pub fn col_range_0_exclusive(self) -> Range<u32> {
+        let n = self.normalized();
+        n.start_col.to_zero_based().get()..n.end_col.get()
+    }
+
+    pub fn row_count(self) -> u32 {
+        let n = self.normalized();
+        n.end_row.get() - n.start_row.get() + 1
+    }
+
+    pub fn col_count(self) -> u32 {
+        let n = self.normalized();
+        n.end_col.get() - n.start_col.get() + 1
+    }
+}
+
 /// Validated 1-based cell coordinate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CellCoord {
-    pub row: u32,
-    pub col: u32,
+    pub row: Row1,
+    pub col: Col1,
 }
 
 impl CellCoord {
     pub fn new(row: u32, col: u32) -> Result<Self, CellError> {
-        if row == 0 || row > MAX_ROWS || col == 0 || col > MAX_COLS {
-            return Err(CellError::Ref);
-        }
-        Ok(Self { row, col })
+        Ok(Self {
+            row: Row1::new(row)?,
+            col: Col1::new(col)?,
+        })
+    }
+
+    pub const fn from_typed(row: Row1, col: Col1) -> Self {
+        Self { row, col }
+    }
+
+    pub const fn from_zero_based(row: Row0, col: Col0) -> Result<Self, CellError> {
+        let r = match row.to_one_based() {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        let c = match col.to_one_based() {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        };
+        Ok(Self { row: r, col: c })
+    }
+
+    pub const fn row0(self) -> Row0 {
+        self.row.to_zero_based()
+    }
+
+    pub const fn col0(self) -> Col0 {
+        self.col.to_zero_based()
     }
 
     pub fn format_a1(self) -> String {
-        let col_str = col_index_to_label(self.col).unwrap_or_default();
+        let col_str = col_index_to_label(self.col.get()).unwrap_or_default();
         format!("{col_str}{}", self.row)
     }
 
@@ -52,7 +384,7 @@ impl A1Ref {
     pub fn format(self) -> String {
         let col_prefix = if self.abs_col { "$" } else { "" };
         let row_prefix = if self.abs_row { "$" } else { "" };
-        let col_str = col_index_to_label(self.coord.col).unwrap_or_default();
+        let col_str = col_index_to_label(self.coord.col.get()).unwrap_or_default();
         format!("{col_prefix}{col_str}{row_prefix}{}", self.coord.row)
     }
 }
@@ -230,13 +562,13 @@ pub fn resolve_r1c1_ref(raw: &str, origin: CellCoord) -> Result<CellCoord, CellE
         return Err(CellError::Ref);
     }
     i += 1;
-    let row = parse_r1c1_axis(bytes, &mut i, origin.row, MAX_ROWS)?;
+    let row = parse_r1c1_axis(bytes, &mut i, origin.row.get(), MAX_ROWS)?;
 
     if i >= bytes.len() || !bytes[i].eq_ignore_ascii_case(&b'C') {
         return Err(CellError::Ref);
     }
     i += 1;
-    let col = parse_r1c1_axis(bytes, &mut i, origin.col, MAX_COLS)?;
+    let col = parse_r1c1_axis(bytes, &mut i, origin.col.get(), MAX_COLS)?;
 
     if i != bytes.len() {
         return Err(CellError::Ref);
@@ -341,4 +673,89 @@ fn needs_sheet_quoting(name: &str) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_col_zero_and_upper_bounds() {
+        assert_eq!(Row1::new(0), Err(CellError::Ref));
+        assert_eq!(Col1::new(0), Err(CellError::Ref));
+        assert_eq!(Row1::try_from(0u32), Err(CellError::Ref));
+        assert_eq!(Col1::try_from(0u32), Err(CellError::Ref));
+
+        assert_eq!(Row1::new(MAX_ROWS + 1), Err(CellError::Ref));
+        assert_eq!(Col1::new(MAX_COLS + 1), Err(CellError::Ref));
+        assert_eq!(Row0::new(MAX_ROWS), Err(CellError::Ref));
+        assert_eq!(Col0::new(MAX_COLS), Err(CellError::Ref));
+
+        assert_eq!(Row1::new(1).unwrap().get(), 1);
+        assert_eq!(Row1::new(MAX_ROWS).unwrap().get(), MAX_ROWS);
+        assert_eq!(Col1::new(1).unwrap().get(), 1);
+        assert_eq!(Col1::new(MAX_COLS).unwrap().get(), MAX_COLS);
+        assert_eq!(Row0::new(0).unwrap().get(), 0);
+        assert_eq!(Row0::new(MAX_ROWS - 1).unwrap().get(), MAX_ROWS - 1);
+        assert_eq!(Col0::new(0).unwrap().get(), 0);
+        assert_eq!(Col0::new(MAX_COLS - 1).unwrap().get(), MAX_COLS - 1);
+        assert_eq!(std::mem::size_of::<Option<Row1>>(), std::mem::size_of::<u32>());
+        assert_eq!(std::mem::size_of::<Option<Col1>>(), std::mem::size_of::<u32>());
+    }
+
+    #[test]
+    fn row_col_conversions_roundtrip() {
+        let r1 = Row1::new(1).unwrap();
+        let r0: Row0 = r1.into();
+        assert_eq!(r0.get(), 0);
+        assert_eq!(Row1::try_from(r0), Ok(r1));
+
+        let rmax = Row1::MAX;
+        assert_eq!(Row0::from(rmax), Row0::MAX);
+        assert_eq!(Row1::try_from(Row0::MAX), Ok(rmax));
+
+        let c1 = Col1::new(1).unwrap();
+        let c0: Col0 = c1.into();
+        assert_eq!(c0.get(), 0);
+        assert_eq!(Col1::try_from(c0), Ok(c1));
+
+        let cmax = Col1::MAX;
+        assert_eq!(Col0::from(cmax), Col0::MAX);
+        assert_eq!(Col1::try_from(Col0::MAX), Ok(cmax));
+
+        let coord = CellCoord::from_zero_based(r0, c0).unwrap();
+        assert_eq!(coord.format_a1(), "A1");
+        assert_eq!(coord.row0(), r0);
+        assert_eq!(coord.col0(), c0);
+    }
+
+    #[test]
+    fn cell_range1_inclusive_and_exclusive_bounds() {
+        // $A$6:$C$8 (1-based inclusive) == rows 5..=7 / 5..8, cols 0..=2 / 0..3 (0-based).
+        let r = CellRange1::new(
+            Row1::new(8).unwrap(),
+            Col1::new(3).unwrap(),
+            Row1::new(6).unwrap(),
+            Col1::new(1).unwrap(),
+        );
+        assert_eq!(
+            r.row_bounds_0_inclusive(),
+            (Row0::new(5).unwrap(), Row0::new(7).unwrap())
+        );
+        assert_eq!(
+            r.col_bounds_0_inclusive(),
+            (Col0::new(0).unwrap(), Col0::new(2).unwrap())
+        );
+        assert_eq!(r.row_range_0_exclusive(), 5..8);
+        assert_eq!(r.col_range_0_exclusive(), 0..3);
+        assert_eq!(r.row_count(), 3);
+        assert_eq!(r.col_count(), 3);
+
+        // Upper boundary single-cell range: exclusive end equals MAX_ROWS without overflow.
+        let last = CellRange1::new(Row1::MAX, Col1::MAX, Row1::MAX, Col1::MAX);
+        assert_eq!(last.row_range_0_exclusive(), (MAX_ROWS - 1)..MAX_ROWS);
+        assert_eq!(last.col_range_0_exclusive(), (MAX_COLS - 1)..MAX_COLS);
+        assert_eq!(last.row_count(), 1);
+        assert_eq!(last.col_count(), 1);
+    }
 }

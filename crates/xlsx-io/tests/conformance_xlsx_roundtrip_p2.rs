@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use engine_core::{CellCoord, CellValue, DateSystem};
+use engine_core::{CellCoord, CellRange1, CellValue, Col1, DateSystem, Row1};
 use xlsx_io::{
     read_package, write_package, PackageKind, SheetChartSpec, SheetComment, SheetCondRule,
     SheetModel, WorkbookPackage, ZipLimits,
@@ -46,10 +46,12 @@ fn roundtrip_comments_cf_charts_col_widths_freeze_and_autofilter() {
     sh.charts.push(SheetChartSpec {
         title: "Regional Sales".to_owned(),
         chart_type: 0,
-        r0: 2,
-        c0: 2,
-        r1: 3,
-        c1: 2,
+        range: CellRange1::new(
+            Row1::new(2).unwrap(),
+            Col1::new(2).unwrap(),
+            Row1::new(3).unwrap(),
+            Col1::new(2).unwrap(),
+        ),
         pos_x: 300.0,
         pos_y: 40.0,
         width: 320.0,
@@ -80,7 +82,15 @@ fn roundtrip_comments_cf_charts_col_widths_freeze_and_autofilter() {
     assert_eq!(r.charts.len(), 1);
     assert_eq!(r.charts[0].title, "Regional Sales");
     assert_eq!(r.charts[0].chart_type, 0);
-    assert_eq!((r.charts[0].r0, r.charts[0].c0, r.charts[0].r1, r.charts[0].c1), (2, 2, 3, 2));
+    assert_eq!(
+        (
+            r.charts[0].range.start_row.get(),
+            r.charts[0].range.start_col.get(),
+            r.charts[0].range.end_row.get(),
+            r.charts[0].range.end_col.get(),
+        ),
+        (2, 2, 3, 2)
+    );
 
     if let Ok(export_path) = std::env::var("CLEARGRID_EXCEL_SMOKE_OUT") {
         std::fs::write(&export_path, &bytes).expect("write smoke xlsx");

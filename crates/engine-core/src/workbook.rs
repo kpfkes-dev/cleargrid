@@ -52,8 +52,8 @@ impl Sheet {
     }
 
     fn tile_key(coord: CellCoord) -> ((u32, u32), (u8, u8)) {
-        let r0 = coord.row - 1;
-        let c0 = coord.col - 1;
+        let r0 = coord.row0().get();
+        let c0 = coord.col0().get();
         (
             (r0 / TILE_ROWS, c0 / TILE_COLS),
             ((r0 % TILE_ROWS) as u8, (c0 % TILE_COLS) as u8),
@@ -158,8 +158,10 @@ pub fn is_valid_defined_name(name: &str) -> bool {
     if parse_a1_ref(name).is_ok() {
         return false;
     }
-    if resolve_r1c1_ref(name, CellCoord { row: 1, col: 1 }).is_ok() {
-        return false;
+    if let Ok(origin) = CellCoord::new(1, 1) {
+        if resolve_r1c1_ref(name, origin).is_ok() {
+            return false;
+        }
     }
     true
 }

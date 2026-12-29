@@ -499,8 +499,8 @@ impl CalcEngine {
     }
 
     fn apply_spill(&mut self, anchor: CellKey, rows: usize, cols: usize, values: Vec<CellValue>) {
-        let end_row = anchor.coord.row as usize + rows - 1;
-        let end_col = anchor.coord.col as usize + cols - 1;
+        let end_row = anchor.coord.row.get() as usize + rows - 1;
+        let end_col = anchor.coord.col.get() as usize + cols - 1;
         if end_row > MAX_ROWS as usize || end_col > MAX_COLS as usize {
             self.spill_blocked.insert(anchor);
             if let Some(sheet) = self.workbook.sheet_mut(anchor.sheet) {
@@ -515,7 +515,7 @@ impl CalcEngine {
                 if r == 0 && c == 0 {
                     continue;
                 }
-                let coord = match CellCoord::new(anchor.coord.row + r as u32, anchor.coord.col + c as u32) {
+                let coord = match CellCoord::new(anchor.coord.row.get() + r as u32, anchor.coord.col.get() + c as u32) {
                     Ok(v) => v,
                     Err(_) => {
                         self.spill_blocked.insert(anchor);
@@ -541,9 +541,11 @@ impl CalcEngine {
                 for c in 0..cols {
                     let idx = r * cols + c;
                     let v = values.get(idx).cloned().unwrap_or(CellValue::Empty);
-                    let coord = CellCoord {
-                        row: anchor.coord.row + r as u32,
-                        col: anchor.coord.col + c as u32,
+                    let Ok(coord) = CellCoord::new(
+                        anchor.coord.row.get() + r as u32,
+                        anchor.coord.col.get() + c as u32,
+                    ) else {
+                        continue;
                     };
                     sheet.set(coord, v);
                     if !(r == 0 && c == 0) {

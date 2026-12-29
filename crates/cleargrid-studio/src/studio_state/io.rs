@@ -195,8 +195,10 @@ impl StudioState {
                 } else {
                     (None, parse_raw_to_cell_value(raw))
                 };
-                if let Ok(coord) = CellCoord::new(r + 1, c + 1) {
-                    cells.insert(coord, CellEntry { value: cached, formula });
+                if let (Ok(r0), Ok(c0)) = (Row0::new(r), Col0::new(c)) {
+                    if let Ok(coord) = CellCoord::from_zero_based(r0, c0) {
+                        cells.insert(coord, CellEntry { value: cached, formula });
+                    }
                 }
             }
             let comments: Vec<SheetComment> = ex
@@ -225,6 +227,10 @@ impl StudioState {
                 .iter()
                 .map(|ch| {
                     let b = parse_range(&ch.range).unwrap_or((0, 0, 6, 2));
+                    let sr = Row0::new(b.0).and_then(Row1::try_from).unwrap_or(Row1::MIN);
+                    let sc = Col0::new(b.1).and_then(Col1::try_from).unwrap_or(Col1::MIN);
+                    let er = Row0::new(b.2).and_then(Row1::try_from).unwrap_or(sr);
+                    let ec = Col0::new(b.3).and_then(Col1::try_from).unwrap_or(sc);
                     SheetChartSpec {
                         title: ch.title.clone(),
                         chart_type: match ch.chart_type.as_str() {
@@ -232,10 +238,7 @@ impl StudioState {
                             "pie" => 2,
                             _ => 0,
                         },
-                        r0: b.0 + 1,
-                        c0: b.1 + 1,
-                        r1: b.2 + 1,
-                        c1: b.3 + 1,
+                        range: CellRange1::new(sr, sc, er, ec),
                         pos_x: ch.x,
                         pos_y: ch.y,
                         width: ch.w,
@@ -246,7 +249,10 @@ impl StudioState {
             let col_widths: BTreeMap<u32, f64> = ex
                 .col_widths
                 .iter()
-                .map(|(&c, &w)| (c + 1, w as f64 / 7.5))
+                .filter_map(|(&c, &w)| {
+                    let c1 = Col1::try_from(Col0::new(c).ok()?).ok()?;
+                    Some((c1.get(), w as f64 / 7.5))
+                })
                 .collect();
             let mut cell_styles = BTreeMap::new();
             for (&(r, c), m) in &ex.meta {
@@ -287,8 +293,10 @@ impl StudioState {
                     wrap: m.wrap,
                 };
                 if !spec.is_default() {
-                    if let Ok(coord) = CellCoord::new(r + 1, c + 1) {
-                        cell_styles.insert(coord, spec);
+                    if let (Ok(r0), Ok(c0)) = (Row0::new(r), Col0::new(c)) {
+                        if let Ok(coord) = CellCoord::from_zero_based(r0, c0) {
+                            cell_styles.insert(coord, spec);
+                        }
                     }
                 }
             }
@@ -403,12 +411,12 @@ impl StudioState {
                     cell_value_to_string(&entry.value)
                 };
                 if !raw.is_empty() {
-                    ex.raw_cells.insert((coord.row.saturating_sub(1), coord.col.saturating_sub(1)), raw);
+                    ex.raw_cells.insert((coord.row0().get(), coord.col0().get()), raw);
                 }
             }
             for (coord, st) in &sh.cell_styles {
-                let r = coord.row.saturating_sub(1);
-                let c = coord.col.saturating_sub(1);
+                let r = coord.row0().get();
+                let c = coord.col0().get();
                 let m = ex.meta.entry((r, c)).or_default();
                 if !st.num_fmt.is_empty() {
                     match st.num_fmt.as_str() {
@@ -485,17 +493,14 @@ impl StudioState {
                     2 => "pie",
                     _ => "bar",
                 };
+                let (sr0, er0) = ch.range.row_bounds_0_inclusive();
+                let (sc0, ec0) = ch.range.col_bounds_0_inclusive();
                 ex.charts.push(ChartSpecInternal {
                     id: (i + 1) as u32,
                     title: ch.title.clone(),
                     subtitle: sh.name.clone(),
                     chart_type: ctype.to_owned(),
-                    range: range_a1(
-                        ch.r0.saturating_sub(1),
-                        ch.c0.saturating_sub(1),
-                        ch.r1.saturating_sub(1),
-                        ch.c1.saturating_sub(1),
-                    ),
+                    range: range_a1(sr0.get(), sc0.get(), er0.get(), ec0.get()),
                     x: ch.pos_x,
                     y: ch.pos_y,
                     w: ch.width.max(260.0),
@@ -503,8 +508,10 @@ impl StudioState {
                 });
             }
             for (&c1, &w) in &sh.col_widths {
-                let c0 = c1.saturating_sub(1);
-                ex.col_widths.insert(c0, (w * 7.5).round().clamp(40.0, 480.0) as u32);
+                if let Ok(col1) = Col1::new(c1) {
+                    let c0 = Col0::from(col1).get();
+                    ex.col_widths.insert(c0, (w * 7.5).round().clamp(40.0, 480.0) as u32);
+                }
             }
             ex.filter_range = sh.auto_filter.as_deref().and_then(parse_range);
             ex.freeze_rows = sh.freeze_rows;

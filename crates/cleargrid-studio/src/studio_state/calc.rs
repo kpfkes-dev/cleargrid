@@ -63,8 +63,8 @@ impl<'a> EvalContext for CalcCtx<'a> {
         let Some(sheet_name) = self.state.sheets_order.get(sheet) else {
             return CellValue::Empty;
         };
-        let r0 = coord.row.saturating_sub(1);
-        let c0 = coord.col.saturating_sub(1);
+        let r0 = coord.row0().get();
+        let c0 = coord.col0().get();
         if let Some(cached) = self
             .state
             .calc_cache
@@ -196,9 +196,7 @@ impl StudioState {
         match expr {
             formula_parser::Expr::CellRef { sheet, cell } => {
                 if let Some(si) = self.resolve_sheet_prefix_idx(sheet, active_sheet) {
-                    if cell.coord.row > 0 && cell.coord.col > 0 {
-                        out.insert((si, (cell.coord.row - 1, cell.coord.col - 1)));
-                    }
+                    out.insert((si, (cell.coord.row0().get(), cell.coord.col0().get())));
                 }
             }
             formula_parser::Expr::Binary { op, left, right } => {
@@ -216,27 +214,25 @@ impl StudioState {
                     {
                         if let Some(si) = self.resolve_sheet_prefix_idx(ls, active_sheet) {
                             let _ = rs;
-                            if lc.coord.row > 0
-                                && lc.coord.col > 0
-                                && rc.coord.row > 0
-                                && rc.coord.col > 0
-                            {
-                                let r0 = (lc.coord.row - 1).min(rc.coord.row - 1);
-                                let r1 = (lc.coord.row - 1).max(rc.coord.row - 1);
-                                let c0 = (lc.coord.col - 1).min(rc.coord.col - 1);
-                                let c1 = (lc.coord.col - 1).max(rc.coord.col - 1);
-                                let cells = (i64::from(r1) - i64::from(r0) + 1)
-                                    * (i64::from(c1) - i64::from(c0) + 1);
-                                if cells <= 50_000 {
-                                    for r in r0..=r1 {
-                                        for c in c0..=c1 {
-                                            out.insert((si, (r, c)));
-                                        }
+                            let range = CellRange1::new(
+                                lc.coord.row,
+                                lc.coord.col,
+                                rc.coord.row,
+                                rc.coord.col,
+                            );
+                            let (r0, r1) = range.row_bounds_0_inclusive();
+                            let (c0, c1) = range.col_bounds_0_inclusive();
+                            let cells =
+                                i64::from(range.row_count()) * i64::from(range.col_count());
+                            if cells <= 50_000 {
+                                for r in r0.get()..=r1.get() {
+                                    for c in c0.get()..=c1.get() {
+                                        out.insert((si, (r, c)));
                                     }
-                                } else {
-                                    out.insert((si, (r0, c0)));
-                                    out.insert((si, (r1, c1)));
                                 }
+                            } else {
+                                out.insert((si, (r0.get(), c0.get())));
+                                out.insert((si, (r1.get(), c1.get())));
                             }
                         }
                     }
