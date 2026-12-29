@@ -8,7 +8,7 @@ use engine_core::{
 };
 
 use crate::security::{validate_xml_safety, xml_escape, xml_unescape, PackageError, ZipLimits};
-use crate::zip_store::{read_zip_store, write_zip_store};
+use crate::zip_store::{read_zip_store, write_zip_deflate};
 
 pub const CT_XLSX: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
@@ -836,7 +836,7 @@ fn write_package_legacy(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> 
         parts.insert(format!("xl/worksheets/sheet{}.xml", i + 1), s_xml.into_bytes());
     }
 
-    write_zip_store(&parts)
+    write_zip_deflate(&parts)
 }
 
 #[allow(dead_code)]

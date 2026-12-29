@@ -1,4 +1,5 @@
 use super::*;
+use xlsx_io::{xml_escape, xml_unescape};
 
 impl StudioState {
     pub(super) fn validate_cell_value(
@@ -322,18 +323,75 @@ pub(super) fn clear_dv_for_bounds(rules: &mut Vec<DataValidationDto>, r0: u32, c
     *rules = updated;
 }
 
-pub(super) fn xml_esc_attr(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+fn is_list_formula_or_ref(s: &str) -> bool {
+    let t = s.trim();
+    if t.is_empty() || t.starts_with('"') {
+        return true;
+    }
+    if t.starts_with('=')
+        || t.contains(':')
+        || t.contains('!')
+        || t.contains('(')
+        || t.contains('$')
+        || t.contains('+')
+    {
+        return true;
+    }
+    !t.contains(',') && !t.chars().any(char::is_whitespace)
 }
 
-pub(super) fn xml_unesc(s: &str) -> String {
-    s.replace("&quot;", "\"")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
+fn find_tag_end(s: &str, start: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = start;
+    let mut quote = 0u8;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if quote != 0 {
+            if b == quote {
+                quote = 0;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = b;
+        } else if b == b'>' {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn local_tag_name(name: &str) -> &str {
+    name.rsplit(':').next().unwrap_or(name)
+}
+
+fn find_open_tag_by_local_name(xml: &str, from: usize, local: &str) -> Option<(usize, usize, String, bool)> {
+    let bytes = xml.as_bytes();
+    let mut i = from;
+    while let Some(off) = xml[i..].find('<') {
+        let start = i + off;
+        let next = bytes.get(start + 1).copied()?;
+        if next == b'/' || next == b'?' || next == b'!' {
+            i = start + 1;
+            continue;
+        }
+        let name_start = start + 1;
+        let mut name_end = name_start;
+        while name_end < bytes.len()
+            && !bytes[name_end].is_ascii_whitespace()
+            && bytes[name_end] != b'>'
+            && bytes[name_end] != b'/'
+        {
+            name_end += 1;
+        }
+        let full_name = &xml[name_start..name_end];
+        if local_tag_name(full_name) == local {
+            let tag_end = find_tag_end(xml, start)?;
+            let self_closing = xml[name_end..tag_end].trim_end().ends_with('/');
+            return Some((start, tag_end, full_name.to_owned(), self_closing));
+        }
+        i = name_end.max(start + 1);
+    }
+    None
 }
 
 pub(super) fn serialize_data_validations_xml(rules: &[DataValidationDto]) -> Option<String> {
@@ -363,20 +421,20 @@ pub(super) fn serialize_data_validations_xml(rules: &[DataValidationDto]) -> Opt
         let show_dd = if r.show_dropdown { "0" } else { "1" }; // OOXML inverted: showDropDown="1" hides it
         xml.push_str(&format!(
             "<dataValidation type=\"{typ}\" operator=\"{op}\" allowBlank=\"{blank}\" showDropDown=\"{show_dd}\" showErrorMessage=\"1\" errorTitle=\"{}\" error=\"{}\" sqref=\"{}\">",
-            xml_esc_attr(&r.error_title),
-            xml_esc_attr(&r.error_message),
-            xml_esc_attr(&r.range),
+            xml_escape(&r.error_title),
+            xml_escape(&r.error_message),
+            xml_escape(&r.range),
         ));
-        let f1 = if typ == "list" && !r.formula1.starts_with('"') && !r.formula1.contains(':') {
+        let f1 = if typ == "list" && !is_list_formula_or_ref(&r.formula1) {
             format!("\"{}\"", r.formula1)
         } else {
             r.formula1.clone()
         };
         if !f1.is_empty() {
-            xml.push_str(&format!("<formula1>{}</formula1>", xml_esc_attr(&f1)));
+            xml.push_str(&format!("<formula1>{}</formula1>", xml_escape(&f1)));
         }
         if !r.formula2.is_empty() {
-            xml.push_str(&format!("<formula2>{}</formula2>", xml_esc_attr(&r.formula2)));
+            xml.push_str(&format!("<formula2>{}</formula2>", xml_escape(&r.formula2)));
         }
         xml.push_str("</dataValidation>");
     }
@@ -385,27 +443,34 @@ pub(super) fn serialize_data_validations_xml(rules: &[DataValidationDto]) -> Opt
 }
 
 pub(super) fn extract_tag_text(raw: &str, tag: &str) -> Option<String> {
-    let open = format!("<{tag}>");
-    let close = format!("</{tag}>");
-    let s = raw.find(&open)? + open.len();
-    let e = raw[s..].find(&close)? + s;
-    Some(xml_unesc(&raw[s..e]))
+    let (_, tag_end, full_name, self_closing) = find_open_tag_by_local_name(raw, 0, tag)?;
+    if self_closing {
+        return None;
+    }
+    let body_start = tag_end + 1;
+    let close = format!("</{full_name}>");
+    let body_end = raw[body_start..].find(&close)? + body_start;
+    Some(xml_unescape(&raw[body_start..body_end]))
 }
 
 pub(super) fn parse_data_validations_xml(xml: &str) -> Vec<DataValidationDto> {
     let mut out = Vec::new();
     let mut pos = 0usize;
-    while let Some(off) = xml[pos..].find("<dataValidation ") {
-        let start = pos + off;
-        let end = match xml[start..].find("</dataValidation>") {
-            Some(e) => start + e + "</dataValidation>".len(),
-            None => match xml[start..].find("/>") {
-                Some(e) => start + e + 2,
+    while let Some((start, tag_end, full_name, self_closing)) =
+        find_open_tag_by_local_name(xml, pos, "dataValidation")
+    {
+        let open_tag = &xml[start..=tag_end];
+        let end = if self_closing {
+            tag_end + 1
+        } else {
+            let close = format!("</{full_name}>");
+            match xml[tag_end + 1..].find(&close) {
+                Some(e) => tag_end + 1 + e + close.len(),
                 None => break,
-            },
+            }
         };
         let chunk = &xml[start..end];
-        let kind = match extract_xml_attr(chunk, "type").as_deref() {
+        let kind = match extract_xml_attr(open_tag, "type").as_deref() {
             Some("whole") => "whole",
             Some("decimal") => "decimal",
             Some("date") => "date",
@@ -413,7 +478,7 @@ pub(super) fn parse_data_validations_xml(xml: &str) -> Vec<DataValidationDto> {
             _ => "list",
         }
         .to_owned();
-        let operator = match extract_xml_attr(chunk, "operator").as_deref() {
+        let operator = match extract_xml_attr(open_tag, "operator").as_deref() {
             Some("notBetween") => "not_between",
             Some("equal") => "equal",
             Some("notEqual") => "not_equal",
@@ -424,23 +489,23 @@ pub(super) fn parse_data_validations_xml(xml: &str) -> Vec<DataValidationDto> {
             _ => "between",
         }
         .to_owned();
-        let range = extract_xml_attr(chunk, "sqref").unwrap_or_default();
+        let range = extract_xml_attr(open_tag, "sqref").unwrap_or_default();
         if !range.is_empty() {
-            let show_dropdown = extract_xml_attr(chunk, "showDropDown")
+            let show_dropdown = extract_xml_attr(open_tag, "showDropDown")
                 .map(|v| v != "1" && !v.eq_ignore_ascii_case("true"))
                 .unwrap_or(true);
-            let allow_blank = extract_xml_attr(chunk, "allowBlank")
+            let allow_blank = extract_xml_attr(open_tag, "allowBlank")
                 .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 .unwrap_or(true);
             let formula1 = extract_tag_text(chunk, "formula1")
                 .map(|s| s.trim_matches('"').to_owned())
                 .unwrap_or_default();
             let formula2 = extract_tag_text(chunk, "formula2").unwrap_or_default();
-            let error_title = extract_xml_attr(chunk, "errorTitle")
-                .map(|s| xml_unesc(&s))
+            let error_title = extract_xml_attr(open_tag, "errorTitle")
+                .map(|s| xml_unescape(&s))
                 .unwrap_or_default();
-            let error_message = extract_xml_attr(chunk, "error")
-                .map(|s| xml_unesc(&s))
+            let error_message = extract_xml_attr(open_tag, "error")
+                .map(|s| xml_unescape(&s))
                 .unwrap_or_default();
             out.push(DataValidationDto {
                 range,
@@ -457,4 +522,91 @@ pub(super) fn parse_data_validations_xml(xml: &str) -> Vec<DataValidationDto> {
         pos = end;
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn self_closing_dv_followed_by_normal_rule_parses_as_two_rules() {
+        let xml = r#"<dataValidations count="2">
+            <dataValidation type="whole" sqref="A1" allowBlank="1" errorTitle="A &amp; B"/>
+            <dataValidation type="list" sqref="B1:B5"><formula1>"Red,Green,Blue"</formula1></dataValidation>
+        </dataValidations>"#;
+        let rules = parse_data_validations_xml(xml);
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].range, "A1");
+        assert_eq!(rules[0].kind, "whole");
+        assert_eq!(rules[0].error_title, "A & B");
+        assert_eq!(rules[0].formula1, "");
+        assert_eq!(rules[1].range, "B1:B5");
+        assert_eq!(rules[1].kind, "list");
+        assert_eq!(rules[1].formula1, "Red,Green,Blue");
+    }
+
+    #[test]
+    fn namespaced_dv_and_formula_with_attributes_parse_cleanly() {
+        let xml = r#"<x:dataValidations count="2">
+            <x:dataValidation type="list" sqref="C1:C10" errorTitle="Don&apos;t" error="Pick &lt;one&gt;">
+                <x:formula1 xml:space="preserve">"Alpha,Beta"</x:formula1>
+            </x:dataValidation>
+            <x:dataValidation type="whole" operator="between" sqref="D1:D5">
+                <x:formula1 xml:space="preserve">10</x:formula1>
+                <x:formula2 xml:space="preserve">20</x:formula2>
+            </x:dataValidation>
+        </x:dataValidations>"#;
+        let rules = parse_data_validations_xml(xml);
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].range, "C1:C10");
+        assert_eq!(rules[0].formula1, "Alpha,Beta");
+        assert_eq!(rules[0].error_title, "Don't");
+        assert_eq!(rules[0].error_message, "Pick <one>");
+        assert_eq!(rules[1].range, "D1:D5");
+        assert_eq!(rules[1].operator, "between");
+        assert_eq!(rules[1].formula1, "10");
+        assert_eq!(rules[1].formula2, "20");
+    }
+
+    #[test]
+    fn list_formula1_serialization_preserves_formulas_and_refs() {
+        let make_rule = |f1: &str| DataValidationDto {
+            range: "A1:A5".to_owned(),
+            kind: "list".to_owned(),
+            operator: "between".to_owned(),
+            formula1: f1.to_owned(),
+            formula2: String::new(),
+            show_dropdown: true,
+            error_title: "Can't".to_owned(),
+            error_message: String::new(),
+            allow_blank: true,
+        };
+        let xml = serialize_data_validations_xml(&[
+            make_rule("Approved,Pending,Review"),
+            make_rule("=INDIRECT(B1)"),
+            make_rule("INDIRECT(B1)"),
+            make_rule("Sheet2!$A$1:$A$5"),
+            make_rule("Sheet2!A1"),
+            make_rule("StatusList"),
+            make_rule("A1"),
+            make_rule("\"Yes,No\""),
+        ])
+        .unwrap();
+        assert!(xml.contains("errorTitle=\"Can&apos;t\""));
+        assert!(xml.contains("<formula1>&quot;Approved,Pending,Review&quot;</formula1>"));
+        assert!(xml.contains("<formula1>=INDIRECT(B1)</formula1>"));
+        assert!(xml.contains("<formula1>INDIRECT(B1)</formula1>"));
+        assert!(xml.contains("<formula1>Sheet2!$A$1:$A$5</formula1>"));
+        assert!(xml.contains("<formula1>Sheet2!A1</formula1>"));
+        assert!(xml.contains("<formula1>StatusList</formula1>"));
+        assert!(xml.contains("<formula1>A1</formula1>"));
+        assert!(xml.contains("<formula1>&quot;Yes,No&quot;</formula1>"));
+        let reparsed = parse_data_validations_xml(&xml);
+        assert_eq!(reparsed.len(), 8);
+        assert_eq!(reparsed[0].error_title, "Can't");
+        assert_eq!(reparsed[0].formula1, "Approved,Pending,Review");
+        assert_eq!(reparsed[1].formula1, "=INDIRECT(B1)");
+        assert_eq!(reparsed[3].formula1, "Sheet2!$A$1:$A$5");
+        assert_eq!(reparsed[5].formula1, "StatusList");
+    }
 }
