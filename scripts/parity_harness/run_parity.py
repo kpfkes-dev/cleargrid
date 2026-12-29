@@ -634,7 +634,11 @@ def check_cleargrid_ui_capabilities() -> List[Tuple[str, str, str, str]]:
         for p in [ui_dir / "app.js", *sorted((ui_dir / "modules").glob("*.js"))]
     )
     styles_css = (REPO_ROOT / "crates/cleargrid-studio/ui/styles.css").read_text(encoding="utf-8")
-    state_rs = (REPO_ROOT / "crates/cleargrid-studio/src/studio_state.rs").read_text(encoding="utf-8")
+    state_dir = REPO_ROOT / "crates/cleargrid-studio/src/studio_state"
+    state_rs = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted(state_dir.glob("*.rs"))
+    )
 
     checks = [
         (
