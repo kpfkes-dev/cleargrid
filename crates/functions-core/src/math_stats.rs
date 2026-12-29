@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use engine_core::{normalize_number, CellError, CellValue};
+use engine_core::{normalize_number, round_to_15_sig_digits, CellError, CellValue};
 
 use crate::helpers::{as_number, collect_numbers, flatten_values, matches_criteria};
 
@@ -19,7 +19,7 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         "FLOOR" => fn_floor(args),
         "MOD" => fn_mod(args),
         "QUOTIENT" => fn_quotient(args),
-        "POWER" => binary_num(args, |a, b| if a == 0.0 && b == 0.0 { 1.0 } else { a.powf(b) }),
+        "POWER" => fn_power(args),
         "SQRT" => fn_sqrt(args),
         "EXP" => unary_num(args, f64::exp),
         "LN" => fn_ln(args),
@@ -103,15 +103,27 @@ fn fn_trunc(args: &[CellValue]) -> Result<CellValue, CellError> {
     Ok(CellValue::number((x * factor).trunc() / factor))
 }
 
+fn fn_power(args: &[CellValue]) -> Result<CellValue, CellError> {
+    if args.len() < 2 {
+        return Err(CellError::Value);
+    }
+    let a = as_number(&args[0])?;
+    let b = as_number(&args[1])?;
+    if a == 0.0 && b == 0.0 {
+        return Err(CellError::Num);
+    }
+    Ok(CellValue::number(a.powf(b)))
+}
+
 fn fn_round(args: &[CellValue]) -> Result<CellValue, CellError> {
     if args.len() < 2 { return Err(CellError::Value); }
     let x = as_number(&args[0])?;
     let digits = as_number(&args[1])?.trunc() as i32;
     let factor = 10_f64.powi(digits);
-    // Half away from zero parity.
-    let scaled = x * factor;
+    // Half away from zero parity with Excel 15-significant-digit precision.
+    let scaled = round_to_15_sig_digits(x * factor)?;
     let r = if scaled >= 0.0 { (scaled + 0.5).floor() } else { (scaled - 0.5).ceil() };
-    Ok(CellValue::number(r / factor))
+    Ok(CellValue::number(round_to_15_sig_digits(r / factor)?))
 }
 
 fn fn_round_dir(args: &[CellValue], up: bool) -> Result<CellValue, CellError> {
@@ -119,13 +131,13 @@ fn fn_round_dir(args: &[CellValue], up: bool) -> Result<CellValue, CellError> {
     let x = as_number(&args[0])?;
     let digits = as_number(&args[1])?.trunc() as i32;
     let factor = 10_f64.powi(digits);
-    let scaled = x * factor;
+    let scaled = round_to_15_sig_digits(x * factor)?;
     let r = if up {
         if scaled >= 0.0 { scaled.ceil() } else { scaled.floor() }
     } else {
         scaled.trunc()
     };
-    Ok(CellValue::number(r / factor))
+    Ok(CellValue::number(round_to_15_sig_digits(r / factor)?))
 }
 
 fn fn_ceiling(args: &[CellValue]) -> Result<CellValue, CellError> {
@@ -141,7 +153,9 @@ fn fn_floor(args: &[CellValue]) -> Result<CellValue, CellError> {
     let n = as_number(&args[0])?;
     let sig = as_number(&args[1])?;
     if sig == 0.0 { return Err(CellError::Div0); }
-    Ok(CellValue::number((n / sig).floor() * sig))
+    if n > 0.0 && sig < 0.0 { return Err(CellError::Num); }
+    let ratio = round_to_15_sig_digits(n / sig)?;
+    Ok(CellValue::number(round_to_15_sig_digits(ratio.floor() * sig)?))
 }
 
 fn fn_mod(args: &[CellValue]) -> Result<CellValue, CellError> {

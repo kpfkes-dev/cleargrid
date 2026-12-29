@@ -226,6 +226,15 @@ fn format_number_sections(n: f64, code: &str, date1904: bool) -> FormattedCell {
         };
     }
 
+    if let Some(frac_text) = try_format_fraction(mag, trimmed) {
+        let text = if prepend_minus && mag != 0.0 && frac_text.trim() != "0" {
+            format!("-{frac_text}")
+        } else {
+            frac_text
+        };
+        return FormattedCell { text, color };
+    }
+
     let formatted = format_numeric_pattern(mag, trimmed);
     let text = if prepend_minus && mag != 0.0 {
         format!("-{formatted}")
@@ -503,6 +512,184 @@ fn format_numeric_pattern(mut mag: f64, pattern: &str) -> String {
     }
     out.push_str(&suffix);
     out
+}
+
+fn try_format_fraction(mag: f64, pattern: &str) -> Option<String> {
+    if !mag.is_finite() {
+        return None;
+    }
+    // Locate a '/' outside quotes and backslash escapes.
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut in_quotes = false;
+    let mut slash_idx = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            i += 2;
+            continue;
+        }
+        if c == '"' {
+            in_quotes = !in_quotes;
+        } else if c == '/' && !in_quotes {
+            slash_idx = Some(i);
+            break;
+        }
+        i += 1;
+    }
+    let slash = slash_idx?;
+    let before_slash = &pattern[..pattern.char_indices().nth(slash)?.0];
+    let after_slash = &pattern[pattern.char_indices().nth(slash)?.0 + 1..];
+
+    // Check optional integer part separated by whitespace from numerator.
+    let (int_pat, sep, num_pat) = if let Some(ws_pos) = before_slash.rfind(|c: char| c.is_whitespace()) {
+        let int_p = &before_slash[..ws_pos];
+        let after_ws = &before_slash[ws_pos..];
+        let num_start = after_ws.find(|c: char| !c.is_whitespace()).unwrap_or(after_ws.len());
+        let sep_s = &after_ws[..num_start];
+        let num_p = &after_ws[num_start..];
+        if int_p.chars().any(|c| matches!(c, '0' | '#' | '?')) {
+            (Some(int_p), sep_s, num_p)
+        } else {
+            (None, "", before_slash.trim_start())
+        }
+    } else {
+        (None, "", before_slash)
+    };
+
+    // Strip any trailing literal suffix after denominator placeholders.
+    let den_end = after_slash
+        .find(|c: char| !matches!(c, '0' | '#' | '?' | '1'..='9'))
+        .unwrap_or(after_slash.len());
+    let den_pat = &after_slash[..den_end];
+    let suffix = &after_slash[den_end..];
+
+    if num_pat.is_empty()
+        || den_pat.is_empty()
+        || !num_pat.chars().all(|c| matches!(c, '0' | '#' | '?'))
+    {
+        return None;
+    }
+
+    let fixed_den = if den_pat.chars().all(|c| c.is_ascii_digit()) {
+        let d = den_pat.parse::<u64>().ok()?;
+        if d == 0 {
+            return None;
+        }
+        Some(d)
+    } else if den_pat.chars().all(|c| matches!(c, '0' | '#' | '?')) {
+        None
+    } else {
+        return None;
+    };
+
+    let max_den: u64 = match fixed_den {
+        Some(d) => d,
+        None => {
+            let digits = den_pat.len().min(6) as u32;
+            10_u64.saturating_pow(digits).saturating_sub(1).max(1)
+        }
+    };
+
+    let best_frac = |value: f64| -> (u64, u64) {
+        if let Some(d) = fixed_den {
+            let n = (value * d as f64).round() as u64;
+            return (n, d);
+        }
+        let mut best_n = 0u64;
+        let mut best_d = 1u64;
+        let mut best_err = f64::INFINITY;
+        for d in 1..=max_den {
+            let n = (value * d as f64).round() as u64;
+            let err = (value - n as f64 / d as f64).abs();
+            if err < best_err - 1e-12 {
+                best_err = err;
+                best_n = n;
+                best_d = d;
+                if best_err < 1e-12 {
+                    break;
+                }
+            }
+        }
+        (best_n, best_d)
+    };
+
+    let pad_left_pat = |val: u64, pat: &str| -> String {
+        let s = val.to_string();
+        if s.len() >= pat.len() {
+            return s;
+        }
+        let pad_len = pat.len() - s.len();
+        let mut out = String::with_capacity(pat.len());
+        for ch in pat.chars().take(pad_len) {
+            if ch == '0' {
+                out.push('0');
+            } else if ch == '?' {
+                out.push(' ');
+            }
+        }
+        out.push_str(&s);
+        out
+    };
+
+    let pad_right_pat = |val: u64, pat: &str| -> String {
+        let s = val.to_string();
+        if s.len() >= pat.len() || fixed_den.is_some() {
+            return s;
+        }
+        let mut out = s;
+        for ch in pat.chars().skip(out.len()) {
+            if ch == '?' {
+                out.push(' ');
+            }
+        }
+        out
+    };
+
+    if let Some(ip) = int_pat {
+        let mut whole = mag.floor() as u64;
+        let frac = mag - whole as f64;
+        let (mut n, d) = best_frac(frac);
+        if n >= d {
+            whole += n / d;
+            n %= d;
+        }
+        let int_str = if whole == 0 && !ip.contains('0') {
+            if ip.contains('?') {
+                " ".repeat(ip.len())
+            } else {
+                String::new()
+            }
+        } else {
+            pad_left_pat(whole, ip)
+        };
+        if n == 0 {
+            if num_pat.contains('0') || den_pat.contains('0') {
+                return Some(format!(
+                    "{int_str}{sep}{}/{}{suffix}",
+                    pad_left_pat(0, num_pat),
+                    pad_right_pat(d, den_pat)
+                ));
+            }
+            if num_pat.contains('?') || den_pat.contains('?') {
+                let blanks = " ".repeat(sep.len() + num_pat.len() + 1 + den_pat.len());
+                return Some(format!("{int_str}{blanks}{suffix}"));
+            }
+            return Some(format!("{int_str}{suffix}"));
+        }
+        Some(format!(
+            "{int_str}{sep}{}/{}{suffix}",
+            pad_left_pat(n, num_pat),
+            pad_right_pat(d, den_pat)
+        ))
+    } else {
+        let (n, d) = best_frac(mag);
+        Some(format!(
+            "{}/{}{suffix}",
+            pad_left_pat(n, num_pat),
+            pad_right_pat(d, den_pat)
+        ))
+    }
 }
 
 #[derive(Debug, Clone)]

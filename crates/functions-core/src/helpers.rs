@@ -123,6 +123,59 @@ pub fn collect_numbers(args: &[CellValue], include_bool_in_direct: bool) -> Resu
     Ok(out)
 }
 
+const WIN1252_80_9F: [Option<char>; 32] = [
+    Some('\u{20AC}'), // 0x80 €
+    None,             // 0x81
+    Some('\u{201A}'), // 0x82 ‚
+    Some('\u{0192}'), // 0x83 ƒ
+    Some('\u{201E}'), // 0x84 „
+    Some('\u{2026}'), // 0x85 …
+    Some('\u{2020}'), // 0x86 †
+    Some('\u{2021}'), // 0x87 ‡
+    Some('\u{02C6}'), // 0x88 ˆ
+    Some('\u{2030}'), // 0x89 ‰
+    Some('\u{0160}'), // 0x8A Š
+    Some('\u{2039}'), // 0x8B ‹
+    Some('\u{0152}'), // 0x8C Œ
+    None,             // 0x8D
+    Some('\u{017D}'), // 0x8E Ž
+    None,             // 0x8F
+    None,             // 0x90
+    Some('\u{2018}'), // 0x91 ‘
+    Some('\u{2019}'), // 0x92 ’
+    Some('\u{201C}'), // 0x93 “
+    Some('\u{201D}'), // 0x94 ”
+    Some('\u{2022}'), // 0x95 •
+    Some('\u{2013}'), // 0x96 –
+    Some('\u{2014}'), // 0x97 —
+    Some('\u{02DC}'), // 0x98 ˜
+    Some('\u{2122}'), // 0x99 ™
+    Some('\u{0161}'), // 0x9A š
+    Some('\u{203A}'), // 0x9B ›
+    Some('\u{0153}'), // 0x9C œ
+    None,             // 0x9D
+    Some('\u{017E}'), // 0x9E ž
+    Some('\u{0178}'), // 0x9F Ÿ
+];
+
+/// Maps a Windows-1252 byte (1..=255) to its Unicode character for Excel `CHAR()`.
+pub(crate) fn win1252_byte_to_char(byte: u8) -> char {
+    if (0x80..=0x9F).contains(&byte) {
+        WIN1252_80_9F[(byte - 0x80) as usize].unwrap_or(byte as char)
+    } else {
+        byte as char
+    }
+}
+
+/// Maps a Unicode character to its Windows-1252 code (1..=255) for Excel `CODE()`.
+/// Falls back to the Unicode scalar value for characters outside Windows-1252.
+pub(crate) fn char_to_win1252_code(ch: char) -> u32 {
+    if let Some(pos) = WIN1252_80_9F.iter().position(|&c| c == Some(ch)) {
+        return 0x80 + pos as u32;
+    }
+    ch as u32
+}
+
 pub fn flatten_values(args: &[CellValue]) -> Vec<CellValue> {
     let mut out = Vec::new();
     for a in args {

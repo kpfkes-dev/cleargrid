@@ -348,14 +348,17 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             let s = match args.first().map(as_text) { Some(Ok(v)) => v, _ => String::new() };
             CellValue::Text(s.chars().filter(|&c| (c as u32) >= 32).collect())
         }
-        "CHAR" => one_num_res(args, |x| {
-            let code = x.floor() as u32;
-            if !(1..=255).contains(&code) { Err(CellError::Value) } else { Ok(code as f64) }
-        }).into_char_or_self(),
+        "CHAR" => match args.first().map(as_number) {
+            Some(Ok(x)) if x.is_finite() && (1.0..=255.0).contains(&x.trunc()) => {
+                CellValue::Text(crate::helpers::win1252_byte_to_char(x.trunc() as u8).to_string())
+            }
+            Some(Err(e)) => CellValue::Error(e),
+            _ => CellValue::Error(CellError::Value),
+        },
         "CODE" => {
             let s = match args.first().map(as_text) { Some(Ok(v)) => v, _ => return Some(CellValue::Error(CellError::Value)) };
             match s.chars().next() {
-                Some(c) => CellValue::number(c as u32 as f64),
+                Some(c) => CellValue::number(crate::helpers::char_to_win1252_code(c) as f64),
                 None => CellValue::Error(CellError::Value),
             }
         }
@@ -489,22 +492,6 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         _ => return None,
     };
     Some(res)
-}
-
-trait IntoCharOrSelf {
-    fn into_char_or_self(self) -> CellValue;
-}
-
-impl IntoCharOrSelf for CellValue {
-    fn into_char_or_self(self) -> CellValue {
-        match self {
-            CellValue::Number(n) => match char::from_u32(n as u32) {
-                Some(c) => CellValue::Text(c.to_string()),
-                None => CellValue::Error(CellError::Value),
-            },
-            other => other,
-        }
-    }
 }
 
 fn one_num<F: Fn(f64) -> f64>(args: &[CellValue], f: F) -> CellValue {

@@ -26,6 +26,15 @@ enum OutputFormat {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+struct RowChange {
+    sheet: String,
+    kind: &'static str,
+    before_row: Option<u32>,
+    after_row: Option<u32>,
+    count: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct CellChange {
     sheet: String,
     cell: String,
@@ -34,6 +43,8 @@ struct CellChange {
     after_formula: Option<String>,
     before_value: String,
     after_value: String,
+    before_type: &'static str,
+    after_type: &'static str,
     formula_changed: bool,
     new_error: bool,
 }
@@ -45,11 +56,14 @@ struct DiffSummary {
     sheets_added: usize,
     sheets_removed: usize,
     sheets_modified: usize,
+    rows_inserted: usize,
+    rows_deleted: usize,
     cells_added: usize,
     cells_removed: usize,
     cells_modified: usize,
     formulas_changed: usize,
     new_errors: usize,
+    row_changes: Vec<RowChange>,
     changes: Vec<CellChange>,
     before_report: RiskReport,
     after_report: RiskReport,
@@ -643,11 +657,14 @@ fn compute_diff(
     let mut sheets_added = 0usize;
     let mut sheets_removed = 0usize;
     let mut sheets_modified = 0usize;
+    let mut rows_inserted = 0usize;
+    let mut rows_deleted = 0usize;
     let mut cells_added = 0usize;
     let mut cells_removed = 0usize;
     let mut cells_modified = 0usize;
     let mut formulas_changed = 0usize;
     let mut new_errors = 0usize;
+    let mut row_changes = Vec::new();
     let mut changes = Vec::new();
 
     for sheet_name in all_sheets {
@@ -661,6 +678,40 @@ fn compute_diff(
             _ => {}
         }
 
+        if let (Some(bm), Some(am)) = (b_sheet, a_sheet) {
+            if let Some((rc, cc)) = try_diff_sheet_with_row_alignment(sheet_name, bm, am) {
+                if !rc.is_empty() || !cc.is_empty() {
+                    sheet_changed = true;
+                }
+                for r in rc {
+                    match r.kind {
+                        "inserted" => rows_inserted += r.count,
+                        "deleted" => rows_deleted += r.count,
+                        _ => {}
+                    }
+                    row_changes.push(r);
+                }
+                for ch in cc {
+                    match ch.kind {
+                        "added" => cells_added += 1,
+                        "removed" => cells_removed += 1,
+                        _ => cells_modified += 1,
+                    }
+                    if ch.formula_changed {
+                        formulas_changed += 1;
+                    }
+                    if ch.new_error {
+                        new_errors += 1;
+                    }
+                    changes.push(ch);
+                }
+                if sheet_changed {
+                    sheets_modified += 1;
+                }
+                continue;
+            }
+        }
+
         let mut coords: BTreeSet<CellCoord> = BTreeSet::new();
         if let Some(m) = b_sheet {
             coords.extend(m.keys().copied());
@@ -672,67 +723,21 @@ fn compute_diff(
         for coord in coords {
             let b_cell = b_sheet.and_then(|m| m.get(&coord));
             let a_cell = a_sheet.and_then(|m| m.get(&coord));
-
-            let (bf, bv) = match b_cell {
-                Some((f, v)) => (f.clone(), v.clone()),
-                None => (None, CellValue::Empty),
-            };
-            let (af, av) = match a_cell {
-                Some((f, v)) => (f.clone(), v.clone()),
-                None => (None, CellValue::Empty),
-            };
-
-            if bf == af && values_equal(&bv, &av) {
-                continue;
-            }
-
-            let formula_changed = bf != af;
-            let value_changed = !values_equal(&bv, &av);
-            let b_is_err = matches!(bv, CellValue::Error(_));
-            let a_is_err = matches!(av, CellValue::Error(_));
-            let new_error = a_is_err && !b_is_err;
-
-            let kind = match (b_cell, a_cell) {
-                (None, Some(_)) => {
-                    cells_added += 1;
-                    "added"
+            if let Some(ch) = make_cell_change(sheet_name, coord, b_cell, a_cell) {
+                match ch.kind {
+                    "added" => cells_added += 1,
+                    "removed" => cells_removed += 1,
+                    _ => cells_modified += 1,
                 }
-                (Some(_), None) => {
-                    cells_removed += 1;
-                    "removed"
+                if ch.formula_changed {
+                    formulas_changed += 1;
                 }
-                (Some(_), Some(_)) => {
-                    cells_modified += 1;
-                    if formula_changed && value_changed {
-                        "formula+value"
-                    } else if formula_changed {
-                        "formula"
-                    } else {
-                        "value"
-                    }
+                if ch.new_error {
+                    new_errors += 1;
                 }
-                (None, None) => continue,
-            };
-
-            if formula_changed {
-                formulas_changed += 1;
+                sheet_changed = true;
+                changes.push(ch);
             }
-            if new_error {
-                new_errors += 1;
-            }
-            sheet_changed = true;
-
-            changes.push(CellChange {
-                sheet: sheet_name.to_owned(),
-                cell: coord.format_a1(),
-                kind,
-                before_formula: bf,
-                after_formula: af,
-                before_value: format_value_plain(&bv),
-                after_value: format_value_plain(&av),
-                formula_changed,
-                new_error,
-            });
         }
 
         if sheet_changed && b_sheet.is_some() && a_sheet.is_some() {
@@ -754,17 +759,364 @@ fn compute_diff(
         sheets_added,
         sheets_removed,
         sheets_modified,
+        rows_inserted,
+        rows_deleted,
         cells_added,
         cells_removed,
         cells_modified,
         formulas_changed,
         new_errors,
+        row_changes,
         changes,
         before_report,
         after_report,
         new_risks,
         acked_risks,
         baseline_used: baseline.is_some(),
+    }
+}
+
+type SheetCells = BTreeMap<CellCoord, (Option<String>, CellValue)>;
+
+fn make_cell_change(
+    sheet_name: &str,
+    coord: CellCoord,
+    b_cell: Option<&(Option<String>, CellValue)>,
+    a_cell: Option<&(Option<String>, CellValue)>,
+) -> Option<CellChange> {
+    let (bf, bv) = match b_cell {
+        Some((f, v)) => (f.clone(), v.clone()),
+        None => (None, CellValue::Empty),
+    };
+    let (af, av) = match a_cell {
+        Some((f, v)) => (f.clone(), v.clone()),
+        None => (None, CellValue::Empty),
+    };
+
+    if bf == af && values_equal(&bv, &av) {
+        return None;
+    }
+
+    let formula_changed = bf != af;
+    let value_changed = !values_equal(&bv, &av);
+    let b_is_err = matches!(bv, CellValue::Error(_));
+    let a_is_err = matches!(av, CellValue::Error(_));
+    let new_error = a_is_err && !b_is_err;
+
+    let kind = match (b_cell, a_cell) {
+        (None, Some(_)) => "added",
+        (Some(_), None) => "removed",
+        (Some(_), Some(_)) => {
+            if formula_changed && value_changed {
+                "formula+value"
+            } else if formula_changed {
+                "formula"
+            } else {
+                "value"
+            }
+        }
+        (None, None) => return None,
+    };
+
+    Some(CellChange {
+        sheet: sheet_name.to_owned(),
+        cell: coord.format_a1(),
+        kind,
+        before_formula: bf,
+        after_formula: af,
+        before_value: format_value_plain(&bv),
+        after_value: format_value_plain(&av),
+        before_type: value_type_name(&bv),
+        after_type: value_type_name(&av),
+        formula_changed,
+        new_error,
+    })
+}
+
+struct RowBucket<'a> {
+    row: u32,
+    sig: String,
+    cells: BTreeMap<u32, &'a (Option<String>, CellValue)>,
+}
+
+fn bucket_rows(sheet: &SheetCells) -> Vec<RowBucket<'_>> {
+    let mut by_row: BTreeMap<u32, BTreeMap<u32, &(Option<String>, CellValue)>> = BTreeMap::new();
+    for (coord, val) in sheet {
+        by_row
+            .entry(coord.row.get())
+            .or_default()
+            .insert(coord.col.get(), val);
+    }
+    by_row
+        .into_iter()
+        .map(|(row, cells)| {
+            let mut sig = String::new();
+            for (&col, (f, v)) in &cells {
+                let fs = f.as_deref().unwrap_or("");
+                let vt = value_type_name(v);
+                let vp = format_value_plain(v);
+                sig.push_str(&format!(
+                    "{col}:{}:{fs}:{vt}:{}:{vp};",
+                    fs.len(),
+                    vp.len()
+                ));
+            }
+            RowBucket { row, sig, cells }
+        })
+        .collect()
+}
+
+fn push_row_change(
+    out: &mut Vec<RowChange>,
+    sheet: &str,
+    kind: &'static str,
+    before_row: Option<u32>,
+    after_row: Option<u32>,
+    count: usize,
+) {
+    if count == 0 {
+        return;
+    }
+    if let Some(last) = out.last_mut() {
+        let contiguous = last.sheet == sheet
+            && last.kind == kind
+            && match (kind, last.before_row, before_row, last.after_row, after_row) {
+                ("inserted", _, _, Some(prev), Some(cur)) => cur == prev + last.count as u32,
+                ("deleted", Some(prev), Some(cur), _, _) => cur == prev + last.count as u32,
+                _ => false,
+            };
+        if contiguous {
+            last.count += count;
+            return;
+        }
+    }
+    out.push(RowChange {
+        sheet: sheet.to_owned(),
+        kind,
+        before_row,
+        after_row,
+        count,
+    });
+}
+
+fn try_diff_sheet_with_row_alignment(
+    sheet_name: &str,
+    b_sheet: &SheetCells,
+    a_sheet: &SheetCells,
+) -> Option<(Vec<RowChange>, Vec<CellChange>)> {
+    let b_rows = bucket_rows(b_sheet);
+    let a_rows = bucket_rows(a_sheet);
+    if b_rows.is_empty() || a_rows.is_empty() {
+        return None;
+    }
+
+    // Two-pointer prefix trim for identical leading rows at the same row index.
+    let mut prefix = 0usize;
+    while prefix < b_rows.len()
+        && prefix < a_rows.len()
+        && b_rows[prefix].row == a_rows[prefix].row
+        && b_rows[prefix].sig == a_rows[prefix].sig
+    {
+        prefix += 1;
+    }
+
+    // Two-pointer suffix trim by signature (captures constant row shifts in O(N)).
+    let mut suffix = 0usize;
+    while suffix < b_rows.len() - prefix
+        && suffix < a_rows.len() - prefix
+        && b_rows[b_rows.len() - 1 - suffix].sig == a_rows[a_rows.len() - 1 - suffix].sig
+    {
+        suffix += 1;
+    }
+
+    let b_mid = &b_rows[prefix..b_rows.len() - suffix];
+    let a_mid = &a_rows[prefix..a_rows.len() - suffix];
+
+    let mut anchors: Vec<(usize, usize)> = Vec::with_capacity(prefix + suffix + b_mid.len());
+    for i in 0..prefix {
+        anchors.push((i, i));
+    }
+
+    let n = b_mid.len();
+    let m = a_mid.len();
+    if n > 0 && m > 0 {
+        if n.saturating_mul(m) > 250_000 {
+            return None;
+        }
+        let stride = m + 1;
+        let mut dp = vec![0u32; (n + 1) * stride];
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                dp[i * stride + j] = if b_mid[i].sig == a_mid[j].sig {
+                    dp[(i + 1) * stride + (j + 1)] + 1
+                } else {
+                    dp[(i + 1) * stride + j].max(dp[i * stride + (j + 1)])
+                };
+            }
+        }
+        let mut i = 0usize;
+        let mut j = 0usize;
+        while i < n && j < m {
+            if b_mid[i].sig == a_mid[j].sig {
+                anchors.push((prefix + i, prefix + j));
+                i += 1;
+                j += 1;
+            } else if dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)] {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+    }
+
+    for k in 0..suffix {
+        anchors.push((b_rows.len() - suffix + k, a_rows.len() - suffix + k));
+    }
+
+    // Require at least one shifted matching row so plain in-place edits stay exact.
+    let has_shift = anchors.iter().any(|&(bi, ai)| b_rows[bi].row != a_rows[ai].row);
+    if !has_shift {
+        return None;
+    }
+
+    let mut row_changes = Vec::new();
+    let mut cell_changes = Vec::new();
+
+    let emit_row_cells = |bucket: &RowBucket<'_>,
+                          is_added: bool,
+                          out: &mut Vec<CellChange>| {
+        for (&col, val) in &bucket.cells {
+            if let Ok(coord) = CellCoord::new(bucket.row, col) {
+                let ch = if is_added {
+                    make_cell_change(sheet_name, coord, None, Some(val))
+                } else {
+                    make_cell_change(sheet_name, coord, Some(val), None)
+                };
+                if let Some(c) = ch {
+                    out.push(c);
+                }
+            }
+        }
+    };
+
+    let diff_row_pair = |b_bucket: &RowBucket<'_>,
+                         a_bucket: &RowBucket<'_>,
+                         out: &mut Vec<CellChange>| {
+        let mut cols: BTreeSet<u32> = BTreeSet::new();
+        cols.extend(b_bucket.cells.keys().copied());
+        cols.extend(a_bucket.cells.keys().copied());
+        for col in cols {
+            if let Ok(coord) = CellCoord::new(a_bucket.row, col) {
+                if let Some(ch) = make_cell_change(
+                    sheet_name,
+                    coord,
+                    b_bucket.cells.get(&col).copied(),
+                    a_bucket.cells.get(&col).copied(),
+                ) {
+                    out.push(ch);
+                }
+            }
+        }
+    };
+
+    let mut prev_bi = 0usize;
+    let mut prev_ai = 0usize;
+    let mut prev_delta: i64 = 0;
+
+    for &(bi, ai) in &anchors {
+        let b_gap = bi - prev_bi;
+        let a_gap = ai - prev_ai;
+        let common = b_gap.min(a_gap);
+
+        for k in 0..common {
+            diff_row_pair(&b_rows[prev_bi + k], &a_rows[prev_ai + k], &mut cell_changes);
+        }
+        for k in common..b_gap {
+            let row = b_rows[prev_bi + k].row;
+            push_row_change(&mut row_changes, sheet_name, "deleted", Some(row), None, 1);
+            emit_row_cells(&b_rows[prev_bi + k], false, &mut cell_changes);
+        }
+        for k in common..a_gap {
+            let row = a_rows[prev_ai + k].row;
+            push_row_change(&mut row_changes, sheet_name, "inserted", None, Some(row), 1);
+            emit_row_cells(&a_rows[prev_ai + k], true, &mut cell_changes);
+        }
+
+        // Detect blank inserted/deleted rows revealed by row-number shift on identical anchors.
+        let cur_delta = i64::from(a_rows[ai].row) - i64::from(b_rows[bi].row);
+        let accounted_delta = (a_gap as i64) - (b_gap as i64);
+        let blank_delta = (cur_delta - prev_delta) - accounted_delta;
+        if blank_delta > 0 {
+            let start_row = a_rows[ai].row.saturating_sub(blank_delta as u32);
+            push_row_change(
+                &mut row_changes,
+                sheet_name,
+                "inserted",
+                None,
+                Some(start_row),
+                blank_delta as usize,
+            );
+        } else if blank_delta < 0 {
+            let count = (-blank_delta) as usize;
+            let start_row = b_rows[bi].row.saturating_sub(count as u32);
+            push_row_change(
+                &mut row_changes,
+                sheet_name,
+                "deleted",
+                Some(start_row),
+                None,
+                count,
+            );
+        }
+
+        prev_bi = bi + 1;
+        prev_ai = ai + 1;
+        prev_delta = cur_delta;
+    }
+
+    let b_tail = b_rows.len() - prev_bi;
+    let a_tail = a_rows.len() - prev_ai;
+    let common = b_tail.min(a_tail);
+    for k in 0..common {
+        diff_row_pair(&b_rows[prev_bi + k], &a_rows[prev_ai + k], &mut cell_changes);
+    }
+    for k in common..b_tail {
+        let row = b_rows[prev_bi + k].row;
+        push_row_change(&mut row_changes, sheet_name, "deleted", Some(row), None, 1);
+        emit_row_cells(&b_rows[prev_bi + k], false, &mut cell_changes);
+    }
+    for k in common..a_tail {
+        let row = a_rows[prev_ai + k].row;
+        push_row_change(&mut row_changes, sheet_name, "inserted", None, Some(row), 1);
+        emit_row_cells(&a_rows[prev_ai + k], true, &mut cell_changes);
+    }
+
+    Some((row_changes, cell_changes))
+}
+
+fn value_type_name(v: &CellValue) -> &'static str {
+    match v {
+        CellValue::Empty => "empty",
+        CellValue::Number(_) => "number",
+        CellValue::Text(_) => "text",
+        CellValue::Bool(_) => "bool",
+        CellValue::Error(_) => "error",
+        CellValue::Array { .. } => "array",
+        CellValue::Image(_) => "image",
+    }
+}
+
+fn format_diff_value(val: &str, typ: &str, other_typ: &str) -> String {
+    if typ != other_typ && typ != "empty" && other_typ != "empty" {
+        if typ == "text" {
+            format!("\"{val}\" (text)")
+        } else {
+            format!("{val} ({typ})")
+        }
+    } else if val.is_empty() && typ == "text" && other_typ == "empty" {
+        "\"\" (text)".to_owned()
+    } else {
+        val.to_owned()
     }
 }
 
@@ -839,6 +1191,12 @@ fn render_diff_markdown(s: &DiffSummary, max_rows: usize) -> String {
         "- **Cells changed:** {total_cells} (added: {}, removed: {}, modified: {})\n",
         s.cells_added, s.cells_removed, s.cells_modified
     ));
+    if s.rows_inserted > 0 || s.rows_deleted > 0 {
+        out.push_str(&format!(
+            "- **Row shifts:** inserted: {}, deleted: {}\n",
+            s.rows_inserted, s.rows_deleted
+        ));
+    }
     out.push_str(&format!("- **Formulas changed:** {}\n", s.formulas_changed));
     out.push_str(&format!("- **New errors:** {}\n", s.new_errors));
     out.push_str(&format!(
@@ -849,6 +1207,20 @@ fn render_diff_markdown(s: &DiffSummary, max_rows: usize) -> String {
         s.acked_risks.len()
     ));
 
+    if !s.row_changes.is_empty() {
+        out.push_str("\n### Structural Row Changes\n\n");
+        for rc in &s.row_changes {
+            let at = rc.after_row.or(rc.before_row).unwrap_or(1);
+            out.push_str(&format!(
+                "- {} **{}** {} row(s) at row {}\n",
+                md_code(&rc.sheet),
+                rc.kind,
+                rc.count,
+                at
+            ));
+        }
+    }
+
     out.push_str("\n### Cell Changes\n\n");
     if s.changes.is_empty() {
         out.push_str("No cell changes detected.\n");
@@ -857,8 +1229,10 @@ fn render_diff_markdown(s: &DiffSummary, max_rows: usize) -> String {
         out.push_str("| --- | --- | --- | --- |\n");
         for ch in s.changes.iter().take(max_rows) {
             let loc = format!("{}!{}", ch.sheet, ch.cell);
-            let before = format_cell_md(ch.before_formula.as_deref(), &ch.before_value);
-            let after = format_cell_md(ch.after_formula.as_deref(), &ch.after_value);
+            let bv = format_diff_value(&ch.before_value, ch.before_type, ch.after_type);
+            let av = format_diff_value(&ch.after_value, ch.after_type, ch.before_type);
+            let before = format_cell_md(ch.before_formula.as_deref(), &bv);
+            let after = format_cell_md(ch.after_formula.as_deref(), &av);
             out.push_str(&format!(
                 "| {} | {} | {} | {} |\n",
                 md_code(&loc),
@@ -907,8 +1281,13 @@ fn render_diff_markdown(s: &DiffSummary, max_rows: usize) -> String {
 fn render_diff_text(s: &DiffSummary, max_rows: usize) -> String {
     let mut out = String::new();
     let total_cells = s.cells_added + s.cells_removed + s.cells_modified;
+    let row_info = if s.rows_inserted > 0 || s.rows_deleted > 0 {
+        format!(", +{} -{} rows", s.rows_inserted, s.rows_deleted)
+    } else {
+        String::new()
+    };
     out.push_str(&format!(
-        "diff {} -> {}: {} cells changed ({} formulas, {} new errors), risk {} -> {} (new={}, acked={})\n",
+        "diff {} -> {}: {} cells changed ({} formulas, {} new errors{row_info}), risk {} -> {} (new={}, acked={})\n",
         s.before_path,
         s.after_path,
         total_cells,
@@ -919,10 +1298,33 @@ fn render_diff_text(s: &DiffSummary, max_rows: usize) -> String {
         s.new_risks.len(),
         s.acked_risks.len()
     ));
+    for rc in &s.row_changes {
+        let at = rc.after_row.or(rc.before_row).unwrap_or(1);
+        out.push_str(&format!(
+            "  {} [row {}]: {} row(s) at row {at}\n",
+            rc.sheet, rc.kind, rc.count
+        ));
+    }
     for ch in s.changes.iter().take(max_rows) {
-        let b = ch.before_formula.as_deref().unwrap_or(&ch.before_value);
-        let a = ch.after_formula.as_deref().unwrap_or(&ch.after_value);
-        out.push_str(&format!("  {}!{} [{}]: {} -> {}\n", ch.sheet, ch.cell, ch.kind, b, a));
+        let bv = format_diff_value(&ch.before_value, ch.before_type, ch.after_type);
+        let av = format_diff_value(&ch.after_value, ch.after_type, ch.before_type);
+        let detail = if ch.before_formula.is_some() && ch.before_formula == ch.after_formula {
+            let f = ch.before_formula.as_deref().unwrap_or("");
+            format!("{f} ({bv} -> {av})")
+        } else {
+            let b = match (&ch.before_formula, bv.is_empty()) {
+                (Some(f), false) => format!("{f} ({bv})"),
+                (Some(f), true) => f.clone(),
+                (None, _) => bv,
+            };
+            let a = match (&ch.after_formula, av.is_empty()) {
+                (Some(f), false) => format!("{f} ({av})"),
+                (Some(f), true) => f.clone(),
+                (None, _) => av,
+            };
+            format!("{b} -> {a}")
+        };
+        out.push_str(&format!("  {}!{} [{}]: {detail}\n", ch.sheet, ch.cell, ch.kind));
     }
     if s.changes.len() > max_rows {
         out.push_str(&format!(
@@ -960,6 +1362,21 @@ fn findings_to_json(findings: &[RiskFinding]) -> String {
 }
 
 fn render_diff_json(s: &DiffSummary) -> String {
+    let row_changes = s
+        .row_changes
+        .iter()
+        .map(|rc| {
+            let br = rc.before_row.map_or_else(|| "null".to_owned(), |r| r.to_string());
+            let ar = rc.after_row.map_or_else(|| "null".to_owned(), |r| r.to_string());
+            format!(
+                "{{\"sheet\":\"{}\",\"kind\":\"{}\",\"before_row\":{br},\"after_row\":{ar},\"count\":{}}}",
+                json_escape(&rc.sheet),
+                rc.kind,
+                rc.count
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     let changes = s
         .changes
         .iter()
@@ -973,7 +1390,7 @@ fn render_diff_json(s: &DiffSummary) -> String {
                 None => "null".to_owned(),
             };
             format!(
-                "{{\"sheet\":\"{}\",\"cell\":\"{}\",\"kind\":\"{}\",\"formula_changed\":{},\"new_error\":{},\"before_formula\":{bf},\"after_formula\":{af},\"before_value\":\"{}\",\"after_value\":\"{}\"}}",
+                "{{\"sheet\":\"{}\",\"cell\":\"{}\",\"kind\":\"{}\",\"formula_changed\":{},\"new_error\":{},\"before_formula\":{bf},\"after_formula\":{af},\"before_value\":\"{}\",\"after_value\":\"{}\",\"before_type\":\"{}\",\"after_type\":\"{}\"}}",
                 json_escape(&ch.sheet),
                 json_escape(&ch.cell),
                 ch.kind,
@@ -981,17 +1398,21 @@ fn render_diff_json(s: &DiffSummary) -> String {
                 ch.new_error,
                 json_escape(&ch.before_value),
                 json_escape(&ch.after_value),
+                ch.before_type,
+                ch.after_type,
             )
         })
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{{\"before\":\"{}\",\"after\":\"{}\",\"sheets_added\":{},\"sheets_removed\":{},\"sheets_modified\":{},\"cells_added\":{},\"cells_removed\":{},\"cells_modified\":{},\"formulas_changed\":{},\"new_errors\":{},\"risk_before\":{},\"risk_after\":{},\"changes\":[{changes}],\"new_risks\":{},\"acked_risks\":{}}}\n",
+        "{{\"before\":\"{}\",\"after\":\"{}\",\"sheets_added\":{},\"sheets_removed\":{},\"sheets_modified\":{},\"rows_inserted\":{},\"rows_deleted\":{},\"cells_added\":{},\"cells_removed\":{},\"cells_modified\":{},\"formulas_changed\":{},\"new_errors\":{},\"risk_before\":{},\"risk_after\":{},\"row_changes\":[{row_changes}],\"changes\":[{changes}],\"new_risks\":{},\"acked_risks\":{}}}\n",
         json_escape(&s.before_path),
         json_escape(&s.after_path),
         s.sheets_added,
         s.sheets_removed,
         s.sheets_modified,
+        s.rows_inserted,
+        s.rows_deleted,
         s.cells_added,
         s.cells_removed,
         s.cells_modified,
@@ -1164,5 +1585,167 @@ mod tests {
 
         let computed = eval_missing_values(&pkg);
         assert_eq!(computed.get(&(0, b1)), Some(&CellValue::Number(60.0)));
+    }
+
+    #[test]
+    fn diff_shows_cached_values_when_only_formula_result_changes() {
+        let mut before = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        let mut bsh = SheetModel::new("Sheet1");
+        let a1 = CellCoord::new(1, 1).unwrap();
+        let b1 = CellCoord::new(1, 2).unwrap();
+        bsh.set_cell(a1, CellValue::number(5.0), None);
+        bsh.set_cell(b1, CellValue::number(10.0), Some("=A1*2".to_owned()));
+        before.sheets.push(bsh);
+
+        let mut after = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        let mut ash = SheetModel::new("Sheet1");
+        ash.set_cell(a1, CellValue::number(5.0), None);
+        ash.set_cell(b1, CellValue::number(20.0), Some("=A1*2".to_owned()));
+        after.sheets.push(ash);
+
+        let summary = compute_diff("before.xlsx", &before, "after.xlsx", &after, None);
+        let text = render_diff_text(&summary, 50);
+        let md = render_diff_markdown(&summary, 50);
+        assert!(text.contains("=A1*2 (10 -> 20)"), "unexpected text diff:\n{text}");
+        assert!(!text.contains("=A1*2 -> =A1*2"), "regression in text diff:\n{text}");
+        assert!(md.contains("`=A1*2` (`10`)") && md.contains("`=A1*2` (`20`)"), "unexpected md:\n{md}");
+    }
+
+    #[test]
+    fn diff_shows_explicit_types_when_number_becomes_text() {
+        let mut before = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        let mut bsh = SheetModel::new("Sheet1");
+        let a1 = CellCoord::new(1, 1).unwrap();
+        bsh.set_cell(a1, CellValue::number(1.0), None);
+        before.sheets.push(bsh);
+
+        let mut after = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        let mut ash = SheetModel::new("Sheet1");
+        ash.set_cell(a1, CellValue::Text("1".to_owned()), None);
+        after.sheets.push(ash);
+
+        let summary = compute_diff("before.cgrid", &before, "after.cgrid", &after, None);
+        let text = render_diff_text(&summary, 50);
+        let md = render_diff_markdown(&summary, 50);
+        let json = render_diff_json(&summary);
+        assert!(text.contains("1 (number) -> \"1\" (text)"), "unexpected text diff:\n{text}");
+        assert!(md.contains("`1 (number)`") && md.contains("`\"1\" (text)`"), "unexpected md:\n{md}");
+        assert!(
+            json.contains("\"before_type\":\"number\"") && json.contains("\"after_type\":\"text\""),
+            "unexpected json:\n{json}"
+        );
+    }
+
+    #[test]
+    fn diff_aligns_inserted_row_above_100_row_table() {
+        let mut before = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        let mut bsh = SheetModel::new("Sheet1");
+        for r in 1..=100u32 {
+            bsh.set_cell(
+                CellCoord::new(r, 1).unwrap(),
+                CellValue::Text(format!("item-{r}")),
+                None,
+            );
+            bsh.set_cell(
+                CellCoord::new(r, 2).unwrap(),
+                CellValue::number(r as f64 * 10.0),
+                None,
+            );
+        }
+        before.sheets.push(bsh);
+
+        // Case 1: insert populated row 1 above the 100-row table.
+        let mut after_pop = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        let mut ash = SheetModel::new("Sheet1");
+        ash.set_cell(
+            CellCoord::new(1, 1).unwrap(),
+            CellValue::Text("NEW_HEADER".to_owned()),
+            None,
+        );
+        ash.set_cell(
+            CellCoord::new(1, 2).unwrap(),
+            CellValue::Text("VAL".to_owned()),
+            None,
+        );
+        for r in 1..=100u32 {
+            ash.set_cell(
+                CellCoord::new(r + 1, 1).unwrap(),
+                CellValue::Text(format!("item-{r}")),
+                None,
+            );
+            ash.set_cell(
+                CellCoord::new(r + 1, 2).unwrap(),
+                CellValue::number(r as f64 * 10.0),
+                None,
+            );
+        }
+        after_pop.sheets.push(ash);
+
+        let s_pop = compute_diff("b.cgrid", &before, "a.cgrid", &after_pop, None);
+        assert_eq!(s_pop.rows_inserted, 1);
+        assert_eq!(s_pop.rows_deleted, 0);
+        assert_eq!(s_pop.cells_modified, 0);
+        assert_eq!(s_pop.cells_added, 2);
+        assert_eq!(s_pop.cells_removed, 0);
+
+        // Case 2: insert blank row 1 above the 100-row table.
+        let mut after_blank = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        let mut absh = SheetModel::new("Sheet1");
+        for r in 1..=100u32 {
+            absh.set_cell(
+                CellCoord::new(r + 1, 1).unwrap(),
+                CellValue::Text(format!("item-{r}")),
+                None,
+            );
+            absh.set_cell(
+                CellCoord::new(r + 1, 2).unwrap(),
+                CellValue::number(r as f64 * 10.0),
+                None,
+            );
+        }
+        after_blank.sheets.push(absh);
+
+        let s_blank = compute_diff("b.cgrid", &before, "a.cgrid", &after_blank, None);
+        assert_eq!(s_blank.rows_inserted, 1);
+        assert_eq!(s_blank.rows_deleted, 0);
+        assert_eq!(s_blank.cells_modified, 0);
+        assert_eq!(s_blank.cells_added, 0);
+        assert_eq!(s_blank.cells_removed, 0);
+
+        // Case 3: delete row 1 from top of the 100-row table.
+        let mut after_del = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        let mut adsh = SheetModel::new("Sheet1");
+        for r in 2..=100u32 {
+            adsh.set_cell(
+                CellCoord::new(r - 1, 1).unwrap(),
+                CellValue::Text(format!("item-{r}")),
+                None,
+            );
+            adsh.set_cell(
+                CellCoord::new(r - 1, 2).unwrap(),
+                CellValue::number(r as f64 * 10.0),
+                None,
+            );
+        }
+        after_del.sheets.push(adsh);
+
+        let s_del = compute_diff("b.cgrid", &before, "a.cgrid", &after_del, None);
+        assert_eq!(s_del.rows_inserted, 0);
+        assert_eq!(s_del.rows_deleted, 1);
+        assert_eq!(s_del.cells_modified, 0);
+        assert_eq!(s_del.cells_removed, 2);
+
+        // Case 4: insert row 1 AND edit shifted cell B51 (was B50).
+        let mut after_both = after_pop;
+        after_both.sheets[0].set_cell(
+            CellCoord::new(51, 2).unwrap(),
+            CellValue::number(999.0),
+            None,
+        );
+        let s_both = compute_diff("b.cgrid", &before, "a.cgrid", &after_both, None);
+        assert_eq!(s_both.rows_inserted, 1);
+        assert_eq!(s_both.cells_modified, 1);
+        assert_eq!(s_both.cells_added, 2);
+        assert!(s_both.changes.iter().any(|c| c.cell == "B51" && c.kind == "value"));
     }
 }
