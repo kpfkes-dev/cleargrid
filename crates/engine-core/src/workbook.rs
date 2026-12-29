@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::address::{
-    is_valid_sheet_name, parse_a1_ref, resolve_r1c1_ref, CellCoord, SheetRangeRef,
+    is_valid_sheet_name, parse_a1_ref, resolve_r1c1_ref, CellCoord, CellRange1, Col0, Row0, Row1,
+    SheetRangeRef,
 };
 use crate::error::CellError;
 use crate::value::CellValue;
@@ -186,12 +187,299 @@ pub enum Command {
     Batch(Vec<Command>),
 }
 
+/// Structured table (`ListObject`) metadata parsed from OOXML `xl/tables/table*.xml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableDef {
+    pub name: String,
+    /// 0-based worksheet index owning this table.
+    pub sheet: usize,
+    /// Full 1-based inclusive table range (including headers and totals if present).
+    pub range: CellRange1,
+    /// Column header names ordered left-to-right across `range`.
+    pub columns: Vec<String>,
+    /// Number of header rows (`headerRowCount`, ECMA-376 default `1`).
+    pub header_row_count: u32,
+    /// Number of totals rows (`totalsRowCount`, ECMA-376 default `0`).
+    pub totals_row_count: u32,
+}
+
+impl TableDef {
+    /// Resolves a structured reference specifier (e.g. `[Amount]`, `[[#Totals],[Amount]]`,
+    /// `[[#Headers],[Amount]]`, `[[#Data],[Col1]:[Col2]]`, `[@Amount]`) to a 1-based range.
+    pub fn resolve_specifier(
+        &self,
+        specifier: &str,
+        current_cell: Option<CellCoord>,
+    ) -> Option<CellRange1> {
+        let norm = self.range.normalized();
+        let rr = norm.row_range_0_exclusive();
+        let cr = norm.col_range_0_exclusive();
+        let hdr_end = rr.start.checked_add(self.header_row_count)?.min(rr.end);
+        let tot_start = rr.end.checked_sub(self.totals_row_count)?.max(hdr_end);
+
+        let inner = strip_outer_brackets(specifier.trim())?;
+        if inner.is_empty() {
+            return None;
+        }
+
+        // Handle leading '@' shorthand: [@Column], [@[Column Name]], or [@]
+        let (shorthand_this_row, body) = if let Some(rest) = inner.strip_prefix('@') {
+            (true, rest.trim())
+        } else {
+            (false, inner)
+        };
+
+        let mut want_headers = false;
+        let mut want_data = false;
+        let mut want_totals = false;
+        let mut want_this_row = shorthand_this_row;
+        let mut col_span: Option<(usize, usize)> = None;
+
+        if body.is_empty() && shorthand_this_row {
+            // [@] -> entire current data row
+        } else if body.starts_with('[') {
+            for part in split_top_level_commas(body) {
+                let p = part.trim();
+                if let Some((left, right)) = split_top_level_colon(p) {
+                    let l_name = unescape_table_ident(strip_outer_brackets(left.trim())?);
+                    let r_name = unescape_table_ident(strip_outer_brackets(right.trim())?);
+                    let li = self.find_column(&l_name)?;
+                    let ri = self.find_column(&r_name)?;
+                    let (lo, hi) = if li <= ri { (li, ri) } else { (ri, li) };
+                    col_span = Some((lo, hi));
+                } else {
+                    let item = strip_outer_brackets(p)?;
+                    if !apply_section_specifier(
+                        item,
+                        &mut want_headers,
+                        &mut want_data,
+                        &mut want_totals,
+                        &mut want_this_row,
+                    ) {
+                        let c_name = unescape_table_ident(item);
+                        let ci = self.find_column(&c_name)?;
+                        col_span = Some((ci, ci));
+                    }
+                }
+            }
+        } else if !apply_section_specifier(
+            body,
+            &mut want_headers,
+            &mut want_data,
+            &mut want_totals,
+            &mut want_this_row,
+        ) {
+            let c_name = unescape_table_ident(body);
+            let ci = self.find_column(&c_name)?;
+            col_span = Some((ci, ci));
+        }
+
+        let (start_row, end_row) = if want_this_row {
+            if want_headers || want_data || want_totals {
+                return None;
+            }
+            let cur = current_cell?;
+            let r0 = cur.row0().get();
+            if r0 < hdr_end || r0 >= tot_start {
+                return None;
+            }
+            (cur.row, cur.row)
+        } else {
+            if !want_headers && !want_data && !want_totals {
+                want_data = true;
+            }
+            let mut r_lo: Option<u32> = None;
+            let mut r_hi_excl: Option<u32> = None;
+            let mut include = |lo: u32, hi_excl: u32| -> bool {
+                if lo >= hi_excl {
+                    return false;
+                }
+                r_lo = Some(r_lo.map_or(lo, |cur| cur.min(lo)));
+                r_hi_excl = Some(r_hi_excl.map_or(hi_excl, |cur| cur.max(hi_excl)));
+                true
+            };
+            if want_headers && !include(rr.start, hdr_end) {
+                return None;
+            }
+            if want_data && !include(hdr_end, tot_start) {
+                return None;
+            }
+            if want_totals && !include(tot_start, rr.end) {
+                return None;
+            }
+            let lo = r_lo?;
+            let hi = r_hi_excl?;
+            (Row0::new(lo).ok()?.to_one_based().ok()?, Row1::new(hi).ok()?)
+        };
+
+        let (start_col, end_col) = match col_span {
+            Some((ci_lo, ci_hi)) => {
+                let c0_lo = cr.start.checked_add(ci_lo as u32)?;
+                let c0_hi = cr.start.checked_add(ci_hi as u32)?;
+                if c0_hi >= cr.end {
+                    return None;
+                }
+                (
+                    Col0::new(c0_lo).ok()?.to_one_based().ok()?,
+                    Col0::new(c0_hi).ok()?.to_one_based().ok()?,
+                )
+            }
+            None => (norm.start_col, norm.end_col),
+        };
+
+        Some(CellRange1::new(start_row, start_col, end_row, end_col))
+    }
+
+    pub fn find_column(&self, name: &str) -> Option<usize> {
+        let wanted = name.trim();
+        self.columns
+            .iter()
+            .position(|c| c.trim().eq_ignore_ascii_case(wanted))
+    }
+
+    pub fn contains(&self, coord: CellCoord) -> bool {
+        let n = self.range.normalized();
+        coord.row >= n.start_row
+            && coord.row <= n.end_row
+            && coord.col >= n.start_col
+            && coord.col <= n.end_col
+    }
+}
+
+fn strip_outer_brackets(s: &str) -> Option<&str> {
+    s.strip_prefix('[')?.strip_suffix(']')
+}
+
+fn apply_section_specifier(
+    item: &str,
+    want_headers: &mut bool,
+    want_data: &mut bool,
+    want_totals: &mut bool,
+    want_this_row: &mut bool,
+) -> bool {
+    match item.trim().to_ascii_lowercase().as_str() {
+        "#all" => {
+            *want_headers = true;
+            *want_data = true;
+            *want_totals = true;
+            true
+        }
+        "#headers" => {
+            *want_headers = true;
+            true
+        }
+        "#data" => {
+            *want_data = true;
+            true
+        }
+        "#totals" => {
+            *want_totals = true;
+            true
+        }
+        "#this row" => {
+            *want_this_row = true;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn unescape_table_ident(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\'' {
+            if let Some(next) = chars.next() {
+                out.push(next);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn split_top_level_commas(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' if i + 1 < bytes.len() => i += 2,
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b',' if depth == 0 => {
+                out.push(&s[start..i]);
+                i += 1;
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
+fn split_top_level_colon(s: &str) -> Option<(&str, &str)> {
+    let bytes = s.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' if i + 1 < bytes.len() => i += 2,
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b':' if depth == 0 => {
+                return Some((&s[..i], &s[i + 1..]));
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+/// Resolves a structured reference against a slice of table definitions.
+pub fn resolve_table_ref(
+    tables: &[TableDef],
+    active_sheet: usize,
+    table_name: Option<&str>,
+    specifier: &str,
+    current_cell: Option<CellCoord>,
+) -> Option<(usize, CellRange1)> {
+    let table = match table_name {
+        Some(name) => tables.iter().find(|t| t.name.eq_ignore_ascii_case(name))?,
+        None => {
+            let cur = current_cell?;
+            tables
+                .iter()
+                .find(|t| t.sheet == active_sheet && t.contains(cur))?
+        }
+    };
+    let range = table.resolve_specifier(specifier, current_cell)?;
+    Some((table.sheet, range))
+}
+
 /// Root workbook model.
 #[derive(Debug, Clone)]
 pub struct Workbook {
     pub date_system: DateSystem,
     sheets: Vec<Sheet>,
     names: Vec<NamedRange>,
+    tables: Vec<TableDef>,
 }
 
 impl Workbook {
@@ -200,7 +488,34 @@ impl Workbook {
             date_system,
             sheets: Vec::new(),
             names: Vec::new(),
+            tables: Vec::new(),
         }
+    }
+
+    pub fn register_table(&mut self, table: TableDef) {
+        if let Some(pos) = self
+            .tables
+            .iter()
+            .position(|t| t.name.eq_ignore_ascii_case(&table.name))
+        {
+            self.tables[pos] = table;
+        } else {
+            self.tables.push(table);
+        }
+    }
+
+    pub fn tables(&self) -> &[TableDef] {
+        &self.tables
+    }
+
+    pub fn resolve_structured_ref(
+        &self,
+        active_sheet: usize,
+        table: Option<&str>,
+        specifier: &str,
+        current_cell: Option<CellCoord>,
+    ) -> Option<(usize, CellRange1)> {
+        resolve_table_ref(&self.tables, active_sheet, table, specifier, current_cell)
     }
 
     pub fn add_sheet(&mut self, name: impl Into<String>) -> Result<usize, String> {

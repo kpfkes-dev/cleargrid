@@ -17,5 +17,6 @@ pub use error::{parse_error_code, CellError};
 pub use history::{CommandHistory, HistoryNode, HistoryNodeId};
 pub use value::{normalize_number, round_to_15_sig_digits, CellValue, InlineImageRef};
 pub use workbook::{
-    Command, DateSystem, NamedRange, Sheet, Workbook, TILE_COLS, TILE_ROWS,
+    resolve_table_ref, Command, DateSystem, NamedRange, Sheet, TableDef, Workbook, TILE_COLS,
+    TILE_ROWS,
 };

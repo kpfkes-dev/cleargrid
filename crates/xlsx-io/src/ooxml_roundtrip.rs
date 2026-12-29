@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{
     col_index_to_label, parse_a1_ref, parse_error_code, CellCoord, CellError, CellRange1,
-    CellValue, Col1, DateSystem, NamedRange, Row1,
+    CellValue, Col1, DateSystem, NamedRange, Row1, TableDef,
 };
 
 use crate::ooxml::{
@@ -995,11 +995,141 @@ fn find_top_level_attr(xml: &str, element: &str, attr: &str) -> Option<String> {
     None
 }
 
+fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = i64::from(y) - if m <= 2 { 1 } else { 0 };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(m);
+    let d = i64::from(d);
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Converts an OOXML ISO-8601 date/datetime string (`t="d"`) into the workbook's
+/// Excel serial number without shifting the calendar date under `Date1904`.
+fn parse_iso8601_date_to_serial(raw: &str, date_system: DateSystem) -> Option<f64> {
+    const DATE_1904_OFFSET: i64 = 1462;
+    let s = raw.trim();
+    let (date_part, time_part) = match s.find(['T', 't', ' ']) {
+        Some(idx) => (&s[..idx], Some(&s[idx + 1..])),
+        None => (s, None),
+    };
+    let mut dp = date_part.split('-');
+    let y = dp.next()?.parse::<i32>().ok()?;
+    let m = dp.next()?.parse::<u32>().ok()?;
+    let d = dp.next()?.parse::<u32>().ok()?;
+    if dp.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let serial_1900 = if y == 1900 && m == 2 && d == 29 {
+        60
+    } else {
+        let epoch = days_from_civil(1899, 12, 31);
+        let mut serial = days_from_civil(y, m, d) - epoch;
+        if serial >= 60 {
+            serial += 1;
+        }
+        serial
+    };
+    let day_serial = match date_system {
+        DateSystem::Date1900 => serial_1900,
+        DateSystem::Date1904 => serial_1900 - DATE_1904_OFFSET,
+    };
+    let mut frac = 0.0_f64;
+    if let Some(tp) = time_part {
+        let clean = tp
+            .trim_end_matches(['Z', 'z'])
+            .split(['+', '-'])
+            .next()
+            .unwrap_or(tp);
+        let mut parts = clean.split(':');
+        if let Some(hs) = parts.next() {
+            let h = hs.parse::<f64>().ok()?;
+            let min = parts.next().and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
+            let sec = parts.next().and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0);
+            frac = (h * 3600.0 + min * 60.0 + sec) / 86_400.0;
+        }
+    }
+    Some((day_serial as f64) + frac)
+}
+
+fn parse_table_xml(xml: &str, sheet_idx: usize) -> Option<TableDef> {
+    if validate_xml_safety(xml).is_err() {
+        return None;
+    }
+    let mut pos = 0usize;
+    let table_tag = loop {
+        let off = xml[pos..].find('<')?;
+        let start = pos + off;
+        let next = xml.as_bytes().get(start + 1).copied()?;
+        if next == b'?' || next == b'!' || next == b'/' {
+            pos = find_tag_end(xml, start)? + 1;
+            continue;
+        }
+        let tag_end = find_tag_end(xml, start)?;
+        let tag = &xml[start..=tag_end];
+        if tag_local_of_element(tag) == "table" {
+            break tag;
+        }
+        pos = tag_end + 1;
+    };
+    let name = extract_attr(table_tag, "name")
+        .or_else(|| extract_attr(table_tag, "displayName"))
+        .map(|s| xml_unescape(&s))?;
+    let ref_str = extract_attr(table_tag, "ref")?;
+    let range = parse_range_ref(&ref_str)?;
+    let header_row_count = extract_attr(table_tag, "headerRowCount")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(1);
+    let totals_row_count = extract_attr(table_tag, "totalsRowCount")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+
+    let mut columns = Vec::new();
+    let mut cpos = 0usize;
+    while let Some(off) = xml[cpos..].find('<') {
+        let start = cpos + off;
+        let Some(next) = xml.as_bytes().get(start + 1).copied() else {
+            break;
+        };
+        if next == b'?' || next == b'!' || next == b'/' {
+            let Some(tag_end) = find_tag_end(xml, start) else {
+                break;
+            };
+            cpos = tag_end + 1;
+            continue;
+        }
+        let Some(tag_end) = find_tag_end(xml, start) else {
+            break;
+        };
+        let tag = &xml[start..=tag_end];
+        if tag_local_of_element(tag) == "tableColumn" {
+            let col_name = extract_attr(tag, "name")
+                .map(|s| xml_unescape(&s))
+                .unwrap_or_default();
+            columns.push(col_name);
+        }
+        cpos = tag_end + 1;
+    }
+
+    Some(TableDef {
+        name,
+        sheet: sheet_idx,
+        range,
+        columns,
+        header_row_count,
+        totals_row_count,
+    })
+}
+
 fn parse_sheet_xml(
     xml: &str,
     shared_strings: &[SharedStringEntry],
     dxf_presets: &[String],
     cell_xfs: &[CellStyleSpec],
+    date_system: DateSystem,
     sheet: &mut SheetModel,
 ) -> Result<(), PackageError> {
     if let Some(p_pos) = xml.find("<pane ") {
@@ -1251,6 +1381,12 @@ fn parse_sheet_xml(
                             .map(|s| xml_unescape(&s))
                             .unwrap_or_default();
                         CellValue::Text(v)
+                    }
+                    Some("d") => {
+                        let v = extract_element(body, "v").unwrap_or_default();
+                        parse_iso8601_date_to_serial(&v, date_system)
+                            .map(CellValue::number)
+                            .unwrap_or(CellValue::Empty)
                     }
                     _ => match extract_element(body, "v") {
                         Some(v) => v
@@ -1954,9 +2090,29 @@ pub fn read_package(
             .map(|r| r.raw.clone())
             .collect();
 
+        for rel in &sheet_rels {
+            if rel.rel_type.ends_with("/table") {
+                let table_path = resolve_target(&sheet_dir, &rel.target);
+                if let Some(t_bytes) = parts.get(&table_path) {
+                    if let Ok(t_xml) = std::str::from_utf8(t_bytes) {
+                        if let Some(tdef) = parse_table_xml(t_xml, pkg.sheets.len()) {
+                            sheet.tables.push(tdef);
+                        }
+                    }
+                }
+            }
+        }
+
         if let Some(s_xml) = sheet_xml_opt.as_deref() {
             sheet.extra_sheet_xmlns = root_xmlns_attrs(s_xml);
-            parse_sheet_xml(s_xml, &shared_strings, &dxfs_presets, &parsed_xfs, &mut sheet)?;
+            parse_sheet_xml(
+                s_xml,
+                &shared_strings,
+                &dxfs_presets,
+                &parsed_xfs,
+                date_system,
+                &mut sheet,
+            )?;
         }
 
         pkg.sheets.push(sheet);

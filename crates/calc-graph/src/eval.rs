@@ -2,7 +2,9 @@
 
 use std::cmp::Ordering;
 
-use engine_core::{normalize_number, parse_a1_ref, CellCoord, CellError, CellValue};
+use engine_core::{
+    normalize_number, parse_a1_ref, CellCoord, CellError, CellRange1, CellValue,
+};
 use formula_parser::{parse_formula, BinaryOp, Expr, SheetPrefix, UnaryOp};
 
 /// Maximum number of cells allowed in any computed array result.
@@ -100,6 +102,15 @@ pub trait EvalContext {
         None
     }
     fn call_function(&self, _name: &str, _args: &[CellValue]) -> Option<CellValue> {
+        None
+    }
+    /// Resolves a structured table reference (`Table[Column]`, `[@Column]`, etc.)
+    /// to `(sheet_idx, range)`.
+    fn resolve_structured_ref(
+        &self,
+        _table: Option<&str>,
+        _specifier: &str,
+    ) -> Option<(usize, CellRange1)> {
         None
     }
     /// Resolves an inclusive 3D sheet span `start:end` to sheet indices in workbook order.
@@ -327,7 +338,12 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
             ctx.resolve_name(name, target_sheet)
                 .unwrap_or(CellValue::Error(CellError::Name))
         }
-        Expr::StructuredRef { .. } => CellValue::Error(CellError::Ref),
+        Expr::StructuredRef { table, specifier } => {
+            match ctx.resolve_structured_ref(table.as_deref(), specifier) {
+                Some((sh, range)) => eval_range_values(sh, range, ctx),
+                None => CellValue::Error(CellError::Ref),
+            }
+        }
         Expr::Array(rows) => {
             let r_count = rows.len();
             let c_count = rows.first().map_or(0, Vec::len);
@@ -432,29 +448,35 @@ pub fn eval_arg_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
                     return CellValue::Error(e);
                 }
             }
-            let r0 = l_cell.coord.row.get().min(r_cell.coord.row.get());
-            let r1 = l_cell.coord.row.get().max(r_cell.coord.row.get());
-            let c0 = l_cell.coord.col.get().min(r_cell.coord.col.get());
-            let c1 = l_cell.coord.col.get().max(r_cell.coord.col.get());
-            let rows = (r1 - r0 + 1) as usize;
-            let cols = (c1 - c0 + 1) as usize;
-            if rows.checked_mul(cols).map_or(true, |n| n > MAX_ARRAY_CELLS) {
-                return CellValue::Error(CellError::Num);
-            }
-            let mut values = Vec::with_capacity(rows * cols);
-            for r in r0..=r1 {
-                for c in c0..=c1 {
-                    let Some(coord) = engine_core::CellCoord::new(r, c).ok() else {
-                        return CellValue::Error(CellError::Ref);
-                    };
-                    values.push(ctx.get_cell(sh, coord));
-                }
-            }
-            return CellValue::array(rows, cols, values)
-                .unwrap_or(CellValue::Error(CellError::Value));
+            let range = CellRange1::new(
+                l_cell.coord.row,
+                l_cell.coord.col,
+                r_cell.coord.row,
+                r_cell.coord.col,
+            );
+            return eval_range_values(sh, range, ctx);
         }
     }
     eval_expr(expr, ctx)
+}
+
+fn eval_range_values(sh: usize, range: CellRange1, ctx: &dyn EvalContext) -> CellValue {
+    let norm = range.normalized();
+    let rows = norm.row_count() as usize;
+    let cols = norm.col_count() as usize;
+    if rows.checked_mul(cols).map_or(true, |n| n > MAX_ARRAY_CELLS) {
+        return CellValue::Error(CellError::Num);
+    }
+    let mut values = Vec::with_capacity(rows * cols);
+    for r in norm.start_row.get()..=norm.end_row.get() {
+        for c in norm.start_col.get()..=norm.end_col.get() {
+            let Ok(coord) = CellCoord::new(r, c) else {
+                return CellValue::Error(CellError::Ref);
+            };
+            values.push(ctx.get_cell(sh, coord));
+        }
+    }
+    CellValue::array(rows, cols, values).unwrap_or(CellValue::Error(CellError::Value))
 }
 
 fn resolve_sheet_prefix(sheet: &Option<SheetPrefix>, ctx: &dyn EvalContext) -> Result<usize, CellError> {
@@ -483,6 +505,14 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
                     Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.row.get()))),
                     _ => Some(CellValue::Error(CellError::Value)),
                 },
+                Expr::StructuredRef { table, specifier } => {
+                    match ctx.resolve_structured_ref(table.as_deref(), specifier) {
+                        Some((_, range)) => {
+                            Some(CellValue::number(f64::from(range.normalized().start_row.get())))
+                        }
+                        None => Some(CellValue::Error(CellError::Ref)),
+                    }
+                }
                 _ => Some(CellValue::Error(CellError::Value)),
             }
         }
@@ -499,6 +529,14 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
                     Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.col.get()))),
                     _ => Some(CellValue::Error(CellError::Value)),
                 },
+                Expr::StructuredRef { table, specifier } => {
+                    match ctx.resolve_structured_ref(table.as_deref(), specifier) {
+                        Some((_, range)) => {
+                            Some(CellValue::number(f64::from(range.normalized().start_col.get())))
+                        }
+                        None => Some(CellValue::Error(CellError::Ref)),
+                    }
+                }
                 _ => Some(CellValue::Error(CellError::Value)),
             }
         }

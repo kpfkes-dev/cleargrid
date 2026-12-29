@@ -7,7 +7,10 @@ use auditing_views::{
     audit_workbook_risk, evaluate_formula_steps, xray_trace_formula, RiskSeverity, RiskSheetInput,
 };
 use calc_graph::{EvalContext, FunctionHandler};
-use engine_core::{CellCoord, CellError, CellRange1, CellValue, Col0, Col1, DateSystem, NamedRange, Row0, Row1};
+use engine_core::{
+    resolve_table_ref, CellCoord, CellError, CellRange1, CellValue, Col0, Col1, DateSystem,
+    NamedRange, Row0, Row1, TableDef,
+};
 use functions_core::CoreFunctions;
 use i18n_locales::{locale_spec, supported_locales, Direction, LocaleSpec};
 use serde_json::{json, Value};
@@ -140,6 +143,7 @@ pub struct SheetExtra {
     pub pkg_data_validations_xml: Option<String>,
     pub pkg_hyperlinks_xml: Option<String>,
     pub pkg_table_parts_xml: Option<String>,
+    pub pkg_tables: Vec<TableDef>,
     pub pkg_extra_sheet_xml: Vec<String>,
     pub pkg_extra_sheet_xmlns: Vec<String>,
     pub pkg_rich_strings: BTreeMap<CellCoord, String>,
@@ -177,6 +181,7 @@ impl Default for SheetExtra {
             pkg_data_validations_xml: None,
             pkg_hyperlinks_xml: None,
             pkg_table_parts_xml: None,
+            pkg_tables: Vec::new(),
             pkg_extra_sheet_xml: Vec::new(),
             pkg_extra_sheet_xmlns: Vec::new(),
             pkg_rich_strings: BTreeMap::new(),
