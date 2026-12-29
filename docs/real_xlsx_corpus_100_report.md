@@ -33,7 +33,14 @@ Fixes applied in `fix/real-corpus-top3`:
 Remaining 1 Excel round-trip failure (`CorruptLoad=0`):
 - `014_cal_new_error_values.xlsx`: already rejected by Office 16 `EXCEL.EXE` on original (`orig=False`).
 
-Note on NY Fed chartsheet workbooks (`074`, `075`, `076`, `095`): stripping stale `xl/calcChain.xml` and preserving `xl/styles.xml` (`<dxfs>`, `<tableStyles>`, `<cellStyles>`) flipped all 4 to `rt_open_ok=True` under Excel COM `CorruptLoad=0`, even though `xl/chartsheets/*` parts are still not preserved verbatim (Priority 4 remains open for lossless chartsheet round-trip).
+Note on NY Fed chartsheet workbooks (`074`, `075`, `076`, `095`) and POI `036`:
+- After `fix/real-corpus-top3`, Excel COM `CorruptLoad=0` opened all 5, though `xl/chartsheets/*` and non-chart `xl/drawings/*` + `.rels` were still dropped.
+- After Priority 4 (`fix/bom-and-chartsheets-p4`), all 5 preserve every chartsheet, drawing, `.rels`, and chart part byte-for-byte with `0` broken relationships, `0` dangling `[Content_Types].xml` overrides, and clean Excel COM `CorruptLoad=0` open:
+  - `036_poi_ConditionalFormattingSamples.xlsx`: `36/36` drawing/rels parts intact (`18` drawings + `18` `.rels`, `18` worksheet `<drawing>` tags/rels), `EXCEL_OK sheets=18 charts=0`.
+  - `074_nyfed_hhdc_2024q2.xlsx`: `252/252` parts intact (`36` chartsheets + `36` `chartsheets/_rels` + `72` drawings + `36` `drawings/_rels` + `36` charts + `36` `charts/_rels`), `EXCEL_OK sheets=73 charts=36`.
+  - `075_nyfed_hhdc_2024q3.xlsx`: `252/252` parts intact, `EXCEL_OK sheets=73 charts=36`.
+  - `076_nyfed_hhdc_2024q4.xlsx`: `252/252` parts intact, `EXCEL_OK sheets=73 charts=36`.
+  - `095_nyfed_hhdc_2023q4.xlsx`: `252/252` parts intact, `EXCEL_OK sheets=73 charts=36`.
 
 ## 1. Corpus Composition
 
@@ -328,7 +335,7 @@ Rather than guessing why `EXCEL.EXE` (`CorruptLoad=0`) rejected 19 saved files, 
 | **1** | **Strip stale `xl/calcChain.xml` on save** (drop file + workbook rel + CT override) | `crates/xlsx-io/src/ooxml_roundtrip.rs` | **7 round-trip files** (`017`, `034`, `038`, `044`, `045`, + partial `036`, `096`) -> **DONE** (`0/100` outputs contain `calcChain`) | **`S`** |
 | **2** | **Preserve `<dxfs>`, `<tableStyles>`, `<cellStyles>` in `xl/styles.xml`** when rewriting workbook | `crates/xlsx-io/src/ooxml_roundtrip.rs` | **8 round-trip files** (`033`, `039`, `063`, `072`, `081`, `082`, + `096`, `036`) -> **DONE** (`99/100` Excel RT `CorruptLoad=0`) | **`M`** |
 | **3** | **Fix UTF-8 BOM panic, `x:` namespace prefix, backslash ZIP paths, `CHAR(-1)`, and `xml_escape` control chars** | `ooxml_roundtrip.rs`, `zip_store.rs`, `security.rs`, `logic_text_info.rs` | **3 critical crashes/corruptions** (`085` panic + `x:` prefix, `002` open fail, `041` malformed XML) -> **DONE** (`0` panics, `100/100` open, `99/100` Excel RT) | **`S`** |
-| **4** | **Preserve `xl/chartsheets/*` and non-chart `xl/drawings/*` + `.rels` verbatim** | `crates/xlsx-io/src/ooxml_roundtrip.rs` | Lossless chartsheet/drawing round-trip for `074`, `075`, `076`, `095` NY Fed + `036` POI (Excel COM `CorruptLoad=0` already accepts them post-Top-3, but parts are still dropped) | **`L`** |
+| **4** | **Preserve `xl/chartsheets/*` and non-chart `xl/drawings/*` + `.rels` verbatim** | `crates/xlsx-io/src/ooxml_roundtrip/` (`mod.rs`, `passthrough.rs`, `sheets.rs`) | Lossless byte-for-byte chartsheet/drawing round-trip for `074`, `075`, `076`, `095` NY Fed (`252/252` parts each, `sheets=73 charts=36`) + `036` POI (`36/36` parts, `sheets=18`) -> **DONE** (`0` missing, `0` changed, `0` broken rels, `0` dangling CT, Excel COM `CorruptLoad=0` OK) | **`L`** |
 | **5** | **Fix `TEXT()` date/number formatter (+ `date1904`), `CONFIDENCE.T`/`F.DIST`/`NETWORKDAYS.INTL`/`AGGREGATE`, legacy CSE arrays, `MDETERM`/`MINVERSE`, `SUBTOTAL(9)` AutoFilter, `AVERAGE`/`VLOOKUP`/`#NULL!`** | `functions-core`, `formatting-print-review`, `calc-graph`, `formula-parser` | **6 formula-diff files** (`008`, `036`, `038`, `042`, `044`, `051` = 683 diffs vs orig cache) + `041` legacy range-broadcast mismatches | **`M`** |
 
 Executing **Priorities 1, 2, and 3** (`fix/real-corpus-top3`) eliminated **every panic** (`0`), achieved **`100 / 100` ClearGrid open / recalc / DEFLATE save**, and lifted live `EXCEL.EXE` round-trip (`CorruptLoad=0`) from **`79 / 98` (`80.6%`)** to **`99 / 100` (`99.0%`)** (leaving only `014`, already rejected by Office 16 on original).

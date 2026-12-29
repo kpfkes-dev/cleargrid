@@ -343,6 +343,7 @@ pub fn import_cgrid(text: &str) -> Result<WorkbookPackage, CgridError> {
         extra_workbook_xml: Vec::new(),
         extra_workbook_xmlns: Vec::new(),
         raw_styles_xml: None,
+        passthrough_sheet_tags: Vec::new(),
     })
 }
 

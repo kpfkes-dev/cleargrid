@@ -252,6 +252,9 @@ pub struct WorkbookPackage {
     /// Original `xl/styles.xml` payload retained so `<dxfs>`, `<tableStyles>`,
     /// `<cellStyles>`, and `<cellStyleXfs>` survive round-trip rewrite.
     pub raw_styles_xml: Option<String>,
+    /// Raw `<sheet .../>` entries for non-worksheet tabs (such as chartsheets)
+    /// keyed by their original 0-based tab position in `<sheets>`.
+    pub passthrough_sheet_tags: Vec<(usize, String)>,
 }
 
 impl WorkbookPackage {
@@ -268,6 +271,7 @@ impl WorkbookPackage {
             extra_workbook_xml: Vec::new(),
             extra_workbook_xmlns: Vec::new(),
             raw_styles_xml: None,
+            passthrough_sheet_tags: Vec::new(),
         }
     }
 }

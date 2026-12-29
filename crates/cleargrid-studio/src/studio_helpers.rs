@@ -512,6 +512,7 @@ pub fn csv_escape(s: &str, sep: char) -> String {
 }
 
 pub fn parse_delimited(text: &str, sep: char) -> Vec<Vec<String>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut field = String::new();
@@ -545,4 +546,21 @@ pub fn parse_delimited(text: &str, sep: char) -> Vec<Vec<String>> {
         rows.push(row);
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_delimited;
+
+    #[test]
+    fn parse_delimited_strips_leading_utf8_bom() {
+        let rows = parse_delimited("\u{feff}Name,Value\nAlice,42\n", ',');
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0][0], "Name");
+        assert_eq!(rows[0][1], "Value");
+        assert_eq!(rows[1], vec!["Alice", "42"]);
+
+        let plain = parse_delimited("Name,Value\n", ',');
+        assert_eq!(plain[0][0], "Name");
+    }
 }
