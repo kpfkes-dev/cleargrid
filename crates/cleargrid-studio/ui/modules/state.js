@@ -98,7 +98,7 @@ export const state = {
   fmtTab: "Number",
   fmtCat: "Custom",
   fmtCustom: "#,##0;[Red]-#,##0",
-  sqlDraft: { name: "", targetSheet: "SQL", query: "SELECT * FROM Sales LIMIT 10" },
+  sqlDraft: { name: "", targetSheet: "SQL", query: "SELECT * FROM Budget LIMIT 10" },
   toastTimer: null,
 };
 

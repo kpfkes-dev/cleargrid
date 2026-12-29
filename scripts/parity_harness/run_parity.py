@@ -47,23 +47,23 @@ def run_excel_oracle() -> List[Tuple[str, str, str, str]]:
             )
         wb_rt = excel.Workbooks.Open(str(tmp_studio_xlsx), 0, True, None, None, None, True, None, None, False, False, None, False, True, 0)
         excel.CalculateFullRebuild()
-        sales_ws = wb_rt.Worksheets("Sales")
-        c4_val = sales_ws.Range("C4").Value
-        c4_formula = sales_ws.Range("C4").Formula
-        d4_val = sales_ws.Range("D4").Value
-        c4_bold = bool(sales_ws.Range("C4").Font.Bold)
+        budget_ws = wb_rt.Worksheets("Budget")
+        c13_val = budget_ws.Range("C13").Value
+        c13_formula = budget_ws.Range("C13").Formula
+        d5_val = budget_ws.Range("D5").Value
+        c13_bold = bool(budget_ws.Range("C13").Font.Bold)
         wb_rt.Close(False)
         rows.append((
-            "5a. XLSX CorruptLoad=0 + C4 =SUM(C2:C3)",
-            f"{c4_formula} => {c4_val} (bold={c4_bold})",
-            "=SUM(C2:C3) => 230.0 (bold=True)",
-            "MATCH" if (c4_val == 230.0 and c4_formula == "=SUM(C2:C3)" and c4_bold) else "DIFF (P0)",
+            "5a. XLSX CorruptLoad=0 + C13 =SUM(C9:C12)",
+            f"{c13_formula} => {c13_val} (bold={c13_bold})",
+            "=SUM(C9:C12) => 6395.0 (bold=True)",
+            "MATCH" if (c13_val == 6395.0 and c13_formula == "=SUM(C9:C12)" and c13_bold) else "DIFF (P0)",
         ))
         rows.append((
-            "5b. XLSX D4 Attainment (=C4/B4)",
-            f"{d4_val:.6f}",
-            f"{230.0/220.0:.6f}",
-            "MATCH" if abs(float(d4_val) - (230.0 / 220.0)) < 1e-6 else "DIFF (P1)",
+            "5b. XLSX D5 Savings Rate (=IF(A5=0,0,C5/A5))",
+            f"{d5_val:.6f}",
+            f"{1968.0/6395.0:.6f}",
+            "MATCH" if abs(float(d5_val) - (1968.0 / 6395.0)) < 1e-6 else "DIFF (P1)",
         ))
 
         # Fresh oracle workbook for logic parity checks

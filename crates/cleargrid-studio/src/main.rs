@@ -116,13 +116,20 @@ mod tests {
     fn demo_workbook_evaluates_formulas_and_cond_formats() {
         let st = StudioState::new_demo();
         let snap = st.snapshot();
-        assert_eq!(snap.active_sheet, "Sales");
-        assert_eq!(snap.active_addr, "C4");
-        assert_eq!(snap.active_formula, "=SUM(C2:C3)");
-        assert_eq!(snap.active_display, "$230.00");
+        assert_eq!(snap.file_name, "Monthly_Budget.xlsx");
+        assert_eq!(snap.active_sheet, "Budget");
+        assert_eq!(snap.active_addr, "A1");
+        let cell_of = |addr: &str| snap.cells.iter().find(|c| c.addr == addr).unwrap();
+        assert_eq!(cell_of("A5").raw, "=C13");
+        assert_eq!(cell_of("A5").display, "$6,395.00");
+        assert_eq!(cell_of("B5").display, "$4,427.00");
+        assert_eq!(cell_of("C5").display, "$1,968.00");
+        assert_eq!(cell_of("D5").display, "30.8%");
+        assert_eq!(cell_of("C13").raw, "=SUM(C9:C12)");
+        assert_eq!(cell_of("C13").display, "$6,395.00");
         assert!(snap.fn_count >= 502, "expected 502+ functions, got {}", snap.fn_count);
         assert_eq!(snap.locales.len(), 9, "expected 9 i18n locales");
-        assert!(snap.cells.iter().any(|c| c.data_bar_pct.is_some()));
+        assert!(snap.cond_rules.len() >= 4);
         assert!(snap.cells.iter().any(|c| c.icon_tier.is_some()));
         assert!(snap.charts.len() == 1);
         assert!(snap.pr_branch.is_some());
@@ -148,97 +155,97 @@ mod tests {
     #[test]
     fn dynamic_array_spills_and_blocks_with_spill_error() {
         let mut st = StudioState::new_demo();
-        st.dispatch("cell.set", json!({ "row": 15, "col": 0, "value": "=SEQUENCE(3,2)" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 30, "col": 0, "value": "=SEQUENCE(3,2)" })).unwrap();
         let snap = st.snapshot();
         let find_cell = |r: u32, c: u32| snap.cells.iter().find(|x| x.row == r && x.col == c).unwrap();
-        assert_eq!(find_cell(15, 0).display, "1");
-        assert_eq!(find_cell(15, 0).spill_origin, None);
-        assert_eq!(find_cell(15, 1).display, "2");
-        assert_eq!(find_cell(15, 1).spill_origin.as_deref(), Some("A16"));
-        assert_eq!(find_cell(16, 0).display, "3");
-        assert_eq!(find_cell(16, 1).display, "4");
-        assert_eq!(find_cell(17, 0).display, "5");
-        assert_eq!(find_cell(17, 1).display, "6");
+        assert_eq!(find_cell(30, 0).display, "1");
+        assert_eq!(find_cell(30, 0).spill_origin, None);
+        assert_eq!(find_cell(30, 1).display, "2");
+        assert_eq!(find_cell(30, 1).spill_origin.as_deref(), Some("A31"));
+        assert_eq!(find_cell(31, 0).display, "3");
+        assert_eq!(find_cell(31, 1).display, "4");
+        assert_eq!(find_cell(32, 0).display, "5");
+        assert_eq!(find_cell(32, 1).display, "6");
 
         // Block one cell inside the spill region -> anchor shows #SPILL! and children vanish
-        st.dispatch("cell.set", json!({ "row": 16, "col": 1, "value": "BLOCK" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 31, "col": 1, "value": "BLOCK" })).unwrap();
         let snap2 = st.snapshot();
-        let anchor = snap2.cells.iter().find(|x| x.row == 15 && x.col == 0).unwrap();
+        let anchor = snap2.cells.iter().find(|x| x.row == 30 && x.col == 0).unwrap();
         assert_eq!(anchor.display, "#SPILL!");
         assert!(anchor.is_error);
-        assert!(snap2.cells.iter().find(|x| x.row == 15 && x.col == 1).is_none());
+        assert!(snap2.cells.iter().find(|x| x.row == 30 && x.col == 1).is_none());
     }
 
     #[test]
     fn clipboard_exports_tsv_and_parses_external_tsv() {
         let mut st = StudioState::new_demo();
-        st.dispatch("cell.select", json!({ "row": 0, "col": 0, "rowEnd": 1, "colEnd": 1 })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 7, "col": 0, "rowEnd": 8, "colEnd": 1 })).unwrap();
         let copied = st.dispatch("home.copy", json!({})).unwrap();
         let tsv = copied.data.as_ref().and_then(|d| d.get("tsv")).and_then(|v| v.as_str()).unwrap();
-        assert!(tsv.contains("Segment\tPlan ($K)"));
-        assert!(tsv.contains("Enterprise\t$100.00"));
+        assert!(tsv.contains("Category\tPlan"));
+        assert!(tsv.contains("Salary\t$4,800.00"));
 
-        st.dispatch("cell.select", json!({ "row": 20, "col": 0 })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 30, "col": 0 })).unwrap();
         st.dispatch("home.paste", json!({ "externalText": "X1\t10\r\nX2\t20\n" })).unwrap();
-        assert_eq!(st.active_extra().raw_cells.get(&(20, 0)).map(String::as_str), Some("X1"));
-        assert_eq!(st.active_extra().raw_cells.get(&(20, 1)).map(String::as_str), Some("10"));
-        assert_eq!(st.active_extra().raw_cells.get(&(21, 0)).map(String::as_str), Some("X2"));
-        assert_eq!(st.active_extra().raw_cells.get(&(21, 1)).map(String::as_str), Some("20"));
+        assert_eq!(st.active_extra().raw_cells.get(&(30, 0)).map(String::as_str), Some("X1"));
+        assert_eq!(st.active_extra().raw_cells.get(&(30, 1)).map(String::as_str), Some("10"));
+        assert_eq!(st.active_extra().raw_cells.get(&(31, 0)).map(String::as_str), Some("X2"));
+        assert_eq!(st.active_extra().raw_cells.get(&(31, 1)).map(String::as_str), Some("20"));
     }
 
     #[test]
     fn external_paste_rejects_spill_children_without_overwriting() {
         let mut st = StudioState::new_demo();
-        st.dispatch("cell.set", json!({ "row": 15, "col": 0, "value": "=SEQUENCE(3,2)" })).unwrap();
-        st.dispatch("cell.select", json!({ "row": 15, "col": 1 })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 30, "col": 0, "value": "=SEQUENCE(3,2)" })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 30, "col": 1 })).unwrap();
         let err = st.dispatch("home.paste", json!({ "externalText": "HACK" })).unwrap_err();
         assert!(err.contains("spilled"), "unexpected error: {err}");
         let snap = st.snapshot();
-        let child = snap.cells.iter().find(|x| x.row == 15 && x.col == 1).unwrap();
+        let child = snap.cells.iter().find(|x| x.row == 30 && x.col == 1).unwrap();
         assert_eq!(child.display, "2");
-        assert_eq!(child.spill_origin.as_deref(), Some("A16"));
-        assert_eq!(st.active_extra().raw_cells.get(&(15, 1)), None);
-        assert_eq!(st.active_extra().raw_cells.get(&(15, 0)).map(String::as_str), Some("=SEQUENCE(3,2)"));
+        assert_eq!(child.spill_origin.as_deref(), Some("A31"));
+        assert_eq!(st.active_extra().raw_cells.get(&(30, 1)), None);
+        assert_eq!(st.active_extra().raw_cells.get(&(30, 0)).map(String::as_str), Some("=SEQUENCE(3,2)"));
     }
 
     #[test]
     fn undo_redo_restores_cleared_cells() {
         let mut st = StudioState::new_demo();
-        st.dispatch("cell.select", json!({ "row": 1, "col": 1, "rowEnd": 2, "colEnd": 2 })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 8, "col": 1, "rowEnd": 9, "colEnd": 2 })).unwrap();
         st.dispatch("home.clear_contents", json!({})).unwrap();
-        assert!(st.active_extra().raw_cells.get(&(1, 1)).is_none());
+        assert!(st.active_extra().raw_cells.get(&(8, 1)).is_none());
         st.dispatch("home.undo", json!({})).unwrap();
-        assert_eq!(st.active_extra().raw_cells.get(&(1, 1)).map(String::as_str), Some("100"));
+        assert_eq!(st.active_extra().raw_cells.get(&(8, 1)).map(String::as_str), Some("4800"));
         st.dispatch("home.redo", json!({})).unwrap();
-        assert!(st.active_extra().raw_cells.get(&(1, 1)).is_none());
+        assert!(st.active_extra().raw_cells.get(&(8, 1)).is_none());
     }
 
     #[test]
     fn pivot_table_and_pr_diff_and_xray_work() {
         let mut st = StudioState::new_demo();
+        st.dispatch("cell.select", json!({ "row": 12, "col": 2 })).unwrap();
         let xray = st.build_xray_report();
-        assert_eq!(xray.target, "Sales!C4");
+        assert_eq!(xray.target, "Budget!C13");
         assert!(!xray.steps.is_empty());
         assert!(
             xray.steps.iter().all(|s| !s.is_error && s.result != "#VALUE!"),
-            "unexpected error step in X-Ray for Sales!C4 (=SUM(C2:C3)): {:?}",
+            "unexpected error step in X-Ray for Budget!C13 (=SUM(C9:C12)): {:?}",
             xray.steps
         );
         assert!(
-            xray.steps.iter().any(|s| s.result == "230"),
-            "expected evaluated SUM(C2:C3)=230 step in X-Ray: {:?}",
+            xray.steps.iter().any(|s| s.result == "6395"),
+            "expected evaluated SUM(C9:C12)=6395 step in X-Ray: {:?}",
             xray.steps
         );
-        assert!(!xray.findings.is_empty());
         assert!(!xray.heatmap.is_empty());
 
-        st.dispatch("review.pr_accept_cell", json!({ "sheet": "Sales", "addr": "B5" })).unwrap();
-        assert_eq!(st.active_extra().raw_cells.get(&(4, 1)).map(String::as_str), Some("68"));
-        st.dispatch("review.pr_reject_cell", json!({ "sheet": "Sales", "addr": "C5" })).unwrap();
+        st.dispatch("review.pr_accept_cell", json!({ "sheet": "Budget", "addr": "B19" })).unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(18, 1)).map(String::as_str), Some("700"));
+        st.dispatch("review.pr_reject_cell", json!({ "sheet": "Budget", "addr": "C19" })).unwrap();
 
-        st.dispatch("insert.pivot", json!({ "rowField": "Segment", "valueFields": ["Actual ($K)", "Plan ($K)"], "aggregation": "sum" })).unwrap();
+        st.dispatch("insert.pivot", json!({ "rowField": "Category", "valueFields": ["Actual", "Plan"], "aggregation": "sum" })).unwrap();
         assert_eq!(st.active_sheet, "Pivot Summary");
-        assert!(st.pivot.total_primary > 300.0);
+        assert!(st.pivot.total_primary > 4000.0);
     }
 
     #[test]
@@ -276,22 +283,22 @@ mod tests {
                 "file.export_tsv" => json!({ "path": tsv_path }),
                 "file.pin_recent" => json!({ "path": xlsx_path }),
                 "data.import_csv" => json!({ "path": csv_path }),
-                "data.sql_run" => json!({ "targetSheet": "SQL", "query": "SELECT * FROM Sales LIMIT 2" }),
-                "data.sql_save" => json!({ "name": "SmokeSql", "targetSheet": "SQL", "query": "SELECT * FROM Sales LIMIT 2" }),
+                "data.sql_run" => json!({ "targetSheet": "SQL", "query": "SELECT * FROM Budget LIMIT 2" }),
+                "data.sql_save" => json!({ "name": "SmokeSql", "targetSheet": "SQL", "query": "SELECT * FROM Budget LIMIT 2" }),
                 "data.sql_delete" => json!({ "name": "SmokeSql" }),
                 "insert.link" => json!({ "url": "https://cleargrid.dev", "text": "Docs" }),
-                "formulas.define_name" => json!({ "name": "TestRange", "refersTo": "Sales!$B$2:$B$5" }),
+                "formulas.define_name" => json!({ "name": "TestRange", "refersTo": "Budget!$B$9:$C$12" }),
                 "formulas.delete_name" => json!({ "name": "TestRange" }),
                 "sheet.select" => json!({ "name": st.sheets_order[0] }),
                 "sheet.rename" => json!({ "oldName": "Sheet2", "newName": "Renamed2" }),
                 "sheet.delete" => json!({ "name": "Renamed2" }),
                 "review.pr_accept_cell" | "review.pr_reject_cell" => {
                     st.dispatch("review.pr_create_demo", json!({})).ok();
-                    json!({ "sheet": "Sales", "addr": "B5" })
+                    json!({ "sheet": "Budget", "addr": "B19" })
                 }
                 "data.goal_seek" => {
                     let mut gs = StudioState::new_demo();
-                    let r = gs.dispatch("data.goal_seek", json!({ "targetCell": "C4", "targetValue": 250.0, "changingCell": "C2" }));
+                    let r = gs.dispatch("data.goal_seek", json!({ "targetCell": "C13", "targetValue": 6500.0, "changingCell": "C9" }));
                     assert!(r.is_ok(), "data.goal_seek failed: {:?}", r.err());
                     continue;
                 }
@@ -318,8 +325,9 @@ mod tests {
     #[test]
     fn xlsx_round_trip_preserves_formulas_comments_cf_charts_and_freeze() {
         let mut st = StudioState::new_demo();
+        st.dispatch("cell.select", json!({ "row": 8, "col": 2 })).unwrap();
+        st.dispatch("review.comment_add", json!({ "text": "Verified salary actual." })).unwrap();
         st.dispatch("view.freeze_top_row", json!({})).unwrap();
-        st.dispatch("data.filter_toggle", json!({})).unwrap();
         let path = std::env::temp_dir()
             .join("cleargrid_studio_rt.xlsx")
             .to_string_lossy()
@@ -329,18 +337,18 @@ mod tests {
         let mut st2 = StudioState::new_demo();
         st2.open_path(&path).unwrap();
         let snap = st2.snapshot();
-        assert!(snap.sheets.iter().any(|s| s.name == "Sales"));
+        assert!(snap.sheets.iter().any(|s| s.name == "Budget"));
         assert_eq!(snap.freeze_rows, 1);
         assert!(snap.filter_range.is_some());
         assert!(!snap.comments.is_empty());
         assert!(!snap.cond_rules.is_empty());
         assert!(!snap.charts.is_empty());
-        let c4 = snap.cells.iter().find(|c| c.addr == "C4").unwrap();
-        assert_eq!(c4.raw, "=SUM(C2:C3)");
-        assert_eq!(c4.display, "$230.00");
-        assert!(c4.bold, "C4 bold should survive .xlsx round-trip");
-        assert_eq!(c4.h_align, "right");
-        assert_eq!(c4.num_fmt, "currency");
+        let c13 = snap.cells.iter().find(|c| c.addr == "C13").unwrap();
+        assert_eq!(c13.raw, "=SUM(C9:C12)");
+        assert_eq!(c13.display, "$6,395.00");
+        assert!(c13.bold, "C13 bold should survive .xlsx round-trip");
+        assert_eq!(c13.h_align, "right");
+        assert_eq!(c13.num_fmt, "currency");
 
         let _ = std::fs::remove_file(&path);
     }
@@ -689,7 +697,7 @@ mod tests {
     #[test]
     fn xlsx_round_trip_preserves_borders_underline_and_strikethrough() {
         let mut st = StudioState::new_demo();
-        st.dispatch("cell.select", json!({ "row": 1, "col": 1 })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 8, "col": 1 })).unwrap();
         st.dispatch("home.underline", json!({})).unwrap();
         st.dispatch("home.strike", json!({})).unwrap();
         st.dispatch("home.border", json!({ "style": "all" })).unwrap();
@@ -701,17 +709,65 @@ mod tests {
 
         let mut st2 = StudioState::new_demo();
         st2.open_path(&path).unwrap();
-        let b2 = st2.snapshot().cells.into_iter().find(|c| c.addr == "B2").unwrap();
-        assert!(b2.underline, "underline should survive .xlsx round-trip");
-        assert!(b2.strikethrough, "strikethrough should survive .xlsx round-trip");
-        assert_eq!(b2.border, "all", "border should survive .xlsx round-trip");
+        let b9 = st2.snapshot().cells.into_iter().find(|c| c.addr == "B9").unwrap();
+        assert!(b9.underline, "underline should survive .xlsx round-trip");
+        assert!(b9.strikethrough, "strikethrough should survive .xlsx round-trip");
+        assert_eq!(b9.border, "all", "border should survive .xlsx round-trip");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn empty_styled_cells_preserve_borders_underline_strike_and_fill_on_roundtrip() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        // Style empty cells (no raw_cells value set anywhere in B2:D4)
+        st.dispatch("cell.select", json!({ "row": 1, "col": 1 })).unwrap();
+        st.dispatch("home.underline", json!({})).unwrap();
+        st.dispatch("home.strike", json!({})).unwrap();
+        st.dispatch("home.bg_color", json!({ "color": "#FEF08A" })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 1, "col": 1, "rowEnd": 3, "colEnd": 3 })).unwrap();
+        st.dispatch("home.border", json!({ "style": "outside" })).unwrap();
+
+        let path = std::env::temp_dir()
+            .join("cleargrid_studio_empty_styled_rt.xlsx")
+            .to_string_lossy()
+            .to_string();
+        st.save_path(&path).unwrap();
+
+        let mut st2 = StudioState::new_demo();
+        st2.open_path(&path).unwrap();
+        let snap = st2.snapshot();
+        let cell = |addr: &str| snap.cells.iter().find(|c| c.addr == addr);
+
+        let b2 = cell("B2").expect("empty styled B2 must survive .xlsx round-trip");
+        assert!(b2.raw.is_empty());
+        assert!(b2.underline, "B2 underline must survive");
+        assert!(b2.strikethrough, "B2 strikethrough must survive");
+        assert_eq!(b2.bg_color, "#FEF08A", "B2 fill must survive");
+        assert_eq!(b2.border, "e:tl", "B2 outside corner border must survive");
+
+        let c2 = cell("C2").expect("empty styled C2 must survive");
+        assert!(c2.raw.is_empty());
+        assert_eq!(c2.border, "top");
+
+        let d4 = cell("D4").expect("empty styled D4 must survive");
+        assert!(d4.raw.is_empty());
+        assert_eq!(d4.border, "e:rb");
+
+        assert!(cell("C3").map(|c| c.border.as_str()).unwrap_or("none") == "none");
         let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn outside_border_sets_all_four_outer_edges_and_round_trips() {
         let mut st = StudioState::new_demo();
-        // Put non-empty values in B2:D4 via clear border first
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        // Put non-empty values in B2:D4 so border cells round-trip through .xlsx
+        for r in 1..=3u32 {
+            for c in 1..=3u32 {
+                st.dispatch("cell.set", json!({ "row": r, "col": c, "value": "1" })).unwrap();
+            }
+        }
         st.dispatch("cell.select", json!({ "row": 1, "col": 1, "rowEnd": 3, "colEnd": 3 })).unwrap();
         st.dispatch("home.border", json!({ "style": "none" })).unwrap();
         st.dispatch("home.border", json!({ "style": "outside" })).unwrap();
@@ -758,6 +814,7 @@ mod tests {
     #[test]
     fn no_border_clears_shared_neighbor_edges() {
         let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
         let border_of = |st: &StudioState, addr: &str| {
             st.snapshot()
                 .cells
@@ -803,6 +860,7 @@ mod tests {
     #[test]
     fn thick_box_and_extended_border_styles_round_trip() {
         let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
         let border_of = |st: &StudioState, addr: &str| {
             st.snapshot()
                 .cells
@@ -811,6 +869,11 @@ mod tests {
                 .map(|c| c.border)
                 .unwrap_or_else(|| "none".to_owned())
         };
+        for r in 5..=7u32 {
+            for c in 1..=3u32 {
+                st.dispatch("cell.set", json!({ "row": r, "col": c, "value": "1" })).unwrap();
+            }
+        }
         st.dispatch("cell.select", json!({ "row": 5, "col": 1, "rowEnd": 7, "colEnd": 3 })).unwrap();
         st.dispatch("home.border", json!({ "style": "none" })).unwrap();
         st.dispatch("home.border", json!({ "style": "thick_box" })).unwrap();
@@ -839,6 +902,7 @@ mod tests {
     #[test]
     fn erase_border_edge_clears_shared_neighbor() {
         let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
         let border_of = |st: &StudioState, addr: &str| {
             st.snapshot()
                 .cells
@@ -858,6 +922,7 @@ mod tests {
     #[test]
     fn undo_redo_restores_border_clear_fill_row_height_and_merge() {
         let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
         let cell_of = |st: &StudioState, addr: &str| {
             st.snapshot().cells.into_iter().find(|c| c.addr == addr)
         };
@@ -1038,25 +1103,24 @@ mod tests {
     #[test]
     fn autofilter_type_aware_conditions_clear_and_undo() {
         let mut st = StudioState::new_demo();
-        st.dispatch("data.filter_toggle", json!({})).unwrap();
         let snap0 = st.snapshot();
-        let seg_col = snap0.filter_columns.iter().find(|f| f.col == 0).unwrap();
+        let cat_col = snap0.filter_columns.iter().find(|f| f.col == 0).unwrap();
         let plan_col = snap0.filter_columns.iter().find(|f| f.col == 1).unwrap();
-        assert_eq!(seg_col.data_type, "text");
+        assert_eq!(cat_col.data_type, "text");
         assert_eq!(plan_col.data_type, "number");
-        assert!(!seg_col.active);
+        assert!(!cat_col.active);
         assert!(!plan_col.active);
 
-        // Text filter: contains "e"
+        // Text filter: contains "gro"
         st.dispatch("data.filter_apply", json!({
             "col": 0,
-            "condition": { "op": "contains", "value": "ent", "value2": "" }
+            "condition": { "op": "contains", "value": "gro", "value2": "" }
         })).unwrap();
         let snap1 = st.snapshot();
         assert!(snap1.filter_columns.iter().find(|f| f.col == 0).unwrap().active);
-        // "Enterprise" (row 1) matches; "Mid-Market" (row 2) is hidden
-        assert!(!snap1.hidden_rows.contains(&1));
-        assert!(snap1.hidden_rows.contains(&2));
+        // "Groceries" (row index 18) matches; "Housing" (row index 16) is hidden
+        assert!(!snap1.hidden_rows.contains(&18));
+        assert!(snap1.hidden_rows.contains(&16));
 
         // Clear filter restores all rows
         st.dispatch("data.filter_clear", json!({ "col": 0 })).unwrap();
@@ -1068,18 +1132,18 @@ mod tests {
         st.dispatch("home.undo", json!({})).unwrap();
         let snap3 = st.snapshot();
         assert!(snap3.filter_columns.iter().find(|f| f.col == 0).unwrap().active);
-        assert!(snap3.hidden_rows.contains(&2));
+        assert!(snap3.hidden_rows.contains(&16));
 
-        // Number filter: >= 100
+        // Number filter: >= 600
         st.dispatch("data.filter_clear", json!({})).unwrap();
         st.dispatch("data.filter_apply", json!({
             "col": 1,
-            "condition": { "op": "gte", "value": "100", "value2": "" }
+            "condition": { "op": "gte", "value": "600", "value2": "" }
         })).unwrap();
         let snap4 = st.snapshot();
         assert!(snap4.filter_columns.iter().find(|f| f.col == 1).unwrap().active);
-        assert!(!snap4.hidden_rows.contains(&1)); // 100
-        assert!(snap4.hidden_rows.contains(&4)); // 65
+        assert!(!snap4.hidden_rows.contains(&16)); // Housing 1600
+        assert!(snap4.hidden_rows.contains(&17)); // Utilities 240
 
         // Undo clears numeric filter
         st.dispatch("home.undo", json!({})).unwrap();
@@ -1142,6 +1206,7 @@ mod tests {
     #[test]
     fn paste_special_transpose_values_operation_and_single_cell_fill() {
         let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
         // Set 2x2 block with formula at A11:B12
         st.dispatch("cell.set", json!({ "row": 10, "col": 0, "value": "10" })).unwrap();
         st.dispatch("cell.set", json!({ "row": 10, "col": 1, "value": "20" })).unwrap();
@@ -1190,6 +1255,7 @@ mod tests {
     #[test]
     fn format_cells_border_8edge_alignment_fill_and_protection_roundtrip() {
         let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
         st.dispatch("cell.select", json!({ "row": 1, "col": 1, "rowEnd": 2, "colEnd": 2 })).unwrap();
         st.dispatch("home.apply_format", json!({
             "hAlign": "center",
@@ -1234,6 +1300,8 @@ mod tests {
         assert!(b2.border.contains("dd=hair@#DC2626"));
 
         // Protection honors locked=false & hiddenFormula=true
+        st.dispatch("cell.select", json!({ "row": 1, "col": 1 })).unwrap();
+        st.dispatch("home.currency", json!({})).unwrap();
         st.dispatch("cell.set", json!({ "row": 1, "col": 1, "value": "=10+20" })).unwrap();
         st.dispatch("review.protect_toggle", json!({})).unwrap();
         // Unlocked B2 remains editable
@@ -1322,9 +1390,31 @@ mod tests {
     fn sql_query_executes_and_round_trips_through_cgrid() {
         let path = std::env::temp_dir().join("cleargrid_studio_sql_rt.cgrid");
         let path_s = path.to_string_lossy().to_string();
-        let query = "SELECT Region, Account FROM SQL WHERE Region = 'AMER' ORDER BY Account ASC";
+        let query = "SELECT Region, Account FROM Accounts WHERE Region = 'AMER' ORDER BY Account ASC";
 
         let mut st = StudioState::new_demo();
+        let mut src = studio_state::SheetExtra::default();
+        for (c, h) in ["Region", "Account", "ARR ($K)", "Margin"].iter().enumerate() {
+            src.raw_cells.insert((0, c as u32), (*h).to_owned());
+        }
+        for (i, (reg, acc, arr, mar)) in [
+            ("AMER", "Acme Corp", "120", "0.78"),
+            ("EMEA", "Nordic AB", "94", "0.74"),
+            ("APAC", "Kuro Labs", "82", "0.81"),
+            ("AMER", "Solis Inc", "68", "0.72"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let r = (i + 1) as u32;
+            src.raw_cells.insert((r, 0), (*reg).to_owned());
+            src.raw_cells.insert((r, 1), (*acc).to_owned());
+            src.raw_cells.insert((r, 2), (*arr).to_owned());
+            src.raw_cells.insert((r, 3), (*mar).to_owned());
+        }
+        st.sheets_order.push("Accounts".to_owned());
+        st.extras.insert("Accounts".to_owned(), src);
+        st.recalc_all();
         st.dispatch(
             "data.sql_save",
             json!({ "name": "AmerAccounts", "targetSheet": "SQL_Out", "query": query }),

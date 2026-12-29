@@ -1089,9 +1089,22 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
         }
 
         // sheetData
-        let mut rows: BTreeMap<u32, Vec<(CellCoord, &CellEntry)>> = BTreeMap::new();
+        let mut rows: BTreeMap<u32, BTreeMap<u32, (CellCoord, Option<&CellEntry>)>> =
+            BTreeMap::new();
         for (&coord, entry) in &s.cells {
-            rows.entry(coord.row.get()).or_default().push((coord, entry));
+            rows.entry(coord.row.get())
+                .or_default()
+                .insert(coord.col.get(), (coord, Some(entry)));
+        }
+        if let Some(xf_map) = sheet_cell_xfs.get(i) {
+            for (&coord, &xf_id) in xf_map {
+                if xf_id > 0 {
+                    rows.entry(coord.row.get())
+                        .or_default()
+                        .entry(coord.col.get())
+                        .or_insert((coord, None));
+                }
+            }
         }
         for &hr in &s.hidden_rows {
             rows.entry(hr).or_default();
@@ -1109,27 +1122,35 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
                 row_attrs.push_str(" hidden=\"1\"");
             }
             data_xml.push_str(&format!("<row r=\"{r}\"{row_attrs}>"));
-            for (coord, entry) in cells {
+            for (_, (coord, entry_opt)) in cells {
                 let addr = coord.format_a1();
-                let raw_f = s.formula_xml.get(&coord).map(String::as_str);
-                let rich_idx = sheet_rich_ids
+                let xf_id = sheet_cell_xfs
                     .get(i)
                     .and_then(|m| m.get(&coord))
-                    .copied();
-                let mut cell_xml = if let Some(raw) = raw_f {
-                    format_cell_xml_raw(&addr, &entry.value, raw)
-                } else if let Some(idx) = rich_idx {
-                    format!("<c r=\"{addr}\" t=\"s\"><v>{idx}</v></c>")
-                } else {
-                    crate::ooxml::format_cell_xml(&addr, &entry.value, entry.formula.as_deref())
-                };
-                if let Some(&xf_id) = sheet_cell_xfs.get(i).and_then(|m| m.get(&coord)) {
+                    .copied()
+                    .unwrap_or(0);
+                let mut cell_xml = if let Some(entry) = entry_opt {
+                    let raw_f = s.formula_xml.get(&coord).map(String::as_str);
+                    let rich_idx = sheet_rich_ids
+                        .get(i)
+                        .and_then(|m| m.get(&coord))
+                        .copied();
+                    let mut xml = if let Some(raw) = raw_f {
+                        format_cell_xml_raw(&addr, &entry.value, raw)
+                    } else if let Some(idx) = rich_idx {
+                        format!("<c r=\"{addr}\" t=\"s\"><v>{idx}</v></c>")
+                    } else {
+                        crate::ooxml::format_cell_xml(&addr, &entry.value, entry.formula.as_deref())
+                    };
                     if xf_id > 0 {
                         let needle = format!("<c r=\"{addr}\"");
                         let repl = format!("<c r=\"{addr}\" s=\"{xf_id}\"");
-                        cell_xml = cell_xml.replacen(&needle, &repl, 1);
+                        xml = xml.replacen(&needle, &repl, 1);
                     }
-                }
+                    xml
+                } else {
+                    format!("<c r=\"{addr}\" s=\"{xf_id}\"/>")
+                };
                 if let Some(cm) = s.cell_cm.get(&coord) {
                     let needle = format!("<c r=\"{addr}\"");
                     let repl = format!("<c r=\"{addr}\" cm=\"{}\"", xml_escape(cm));
