@@ -1,0 +1,27 @@
+name: ClearGrid PR Spreadsheet Diff
+
+on:
+  pull_request:
+    paths:
+      - "**/*.xlsx"
+      - "**/*.cgrid"
+
+permissions:
+  contents: read
+
+jobs:
+  spreadsheet-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Run ClearGrid diff with Risk X-Ray baseline
+        run: |
+          cargo build --release -p cleargrid-cli --locked
+          ./target/release/cleargrid-cli diff \
+            model.prev.xlsx model.xlsx \
+            --format markdown \
+            --baseline ci/risk-baseline.json \
+            --fail-on-new-risk >> "$GITHUB_STEP_SUMMARY"

@@ -5,7 +5,10 @@
 pub mod risk_xray;
 pub mod stepper;
 pub mod xray;
-pub use risk_xray::{audit_workbook_risk, RiskFinding, RiskReport, RiskSeverity, RiskSheetInput};
+pub use risk_xray::{
+    audit_workbook_risk, audit_workbook_risk_with_errors, RiskBaseline, RiskBaselineEntry,
+    RiskFinding, RiskReport, RiskSeverity, RiskSheetInput, RISK_BASELINE_VERSION,
+};
 pub use stepper::{evaluate_formula_steps, EvalStep};
 pub use xray::{xray_trace_formula, XRayNode, XRayTrace};
 
