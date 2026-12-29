@@ -717,6 +717,48 @@ mod tests {
     }
 
     #[test]
+    fn empty_styled_cells_preserve_borders_underline_strike_and_fill_on_roundtrip() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        // Style empty cells (no raw_cells value set anywhere in B2:D4)
+        st.dispatch("cell.select", json!({ "row": 1, "col": 1 })).unwrap();
+        st.dispatch("home.underline", json!({})).unwrap();
+        st.dispatch("home.strike", json!({})).unwrap();
+        st.dispatch("home.bg_color", json!({ "color": "#FEF08A" })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 1, "col": 1, "rowEnd": 3, "colEnd": 3 })).unwrap();
+        st.dispatch("home.border", json!({ "style": "outside" })).unwrap();
+
+        let path = std::env::temp_dir()
+            .join("cleargrid_studio_empty_styled_rt.xlsx")
+            .to_string_lossy()
+            .to_string();
+        st.save_path(&path).unwrap();
+
+        let mut st2 = StudioState::new_demo();
+        st2.open_path(&path).unwrap();
+        let snap = st2.snapshot();
+        let cell = |addr: &str| snap.cells.iter().find(|c| c.addr == addr);
+
+        let b2 = cell("B2").expect("empty styled B2 must survive .xlsx round-trip");
+        assert!(b2.raw.is_empty());
+        assert!(b2.underline, "B2 underline must survive");
+        assert!(b2.strikethrough, "B2 strikethrough must survive");
+        assert_eq!(b2.bg_color, "#FEF08A", "B2 fill must survive");
+        assert_eq!(b2.border, "e:tl", "B2 outside corner border must survive");
+
+        let c2 = cell("C2").expect("empty styled C2 must survive");
+        assert!(c2.raw.is_empty());
+        assert_eq!(c2.border, "top");
+
+        let d4 = cell("D4").expect("empty styled D4 must survive");
+        assert!(d4.raw.is_empty());
+        assert_eq!(d4.border, "e:rb");
+
+        assert!(cell("C3").map(|c| c.border.as_str()).unwrap_or("none") == "none");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
     fn outside_border_sets_all_four_outer_edges_and_round_trips() {
         let mut st = StudioState::new_demo();
         st.dispatch("file.new_blank", json!({})).unwrap();

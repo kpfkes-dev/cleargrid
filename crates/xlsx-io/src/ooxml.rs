@@ -710,9 +710,22 @@ fn write_package_legacy(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> 
 
         // 3. sheetData
         s_xml.push_str("<sheetData>");
-        let mut rows: BTreeMap<u32, Vec<(CellCoord, &CellEntry)>> = BTreeMap::new();
+        let mut rows: BTreeMap<u32, BTreeMap<u32, (CellCoord, Option<&CellEntry>)>> =
+            BTreeMap::new();
         for (&coord, entry) in &s.cells {
-            rows.entry(coord.row.get()).or_default().push((coord, entry));
+            rows.entry(coord.row.get())
+                .or_default()
+                .insert(coord.col.get(), (coord, Some(entry)));
+        }
+        if let Some(xf_map) = sheet_cell_xfs.get(i) {
+            for (&coord, &xf_id) in xf_map {
+                if xf_id > 0 {
+                    rows.entry(coord.row.get())
+                        .or_default()
+                        .entry(coord.col.get())
+                        .or_insert((coord, None));
+                }
+            }
         }
         for &hr in &s.hidden_rows {
             rows.entry(hr).or_default();
@@ -724,19 +737,24 @@ fn write_package_legacy(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> 
                 ""
             };
             s_xml.push_str(&format!("<row r=\"{r}\"{hidden_attr}>"));
-            for (coord, entry) in cells {
-                let mut cell_xml = format_cell_xml(
-                    &coord.format_a1(),
-                    &entry.value,
-                    entry.formula.as_deref(),
-                );
-                if let Some(&xf_id) = sheet_cell_xfs.get(i).and_then(|m| m.get(&coord)) {
+            for (_, (coord, entry_opt)) in cells {
+                let addr = coord.format_a1();
+                let xf_id = sheet_cell_xfs
+                    .get(i)
+                    .and_then(|m| m.get(&coord))
+                    .copied()
+                    .unwrap_or(0);
+                let cell_xml = if let Some(entry) = entry_opt {
+                    let mut xml = format_cell_xml(&addr, &entry.value, entry.formula.as_deref());
                     if xf_id > 0 {
-                        let needle = format!("<c r=\"{}\"", coord.format_a1());
-                        let repl = format!("<c r=\"{}\" s=\"{xf_id}\"", coord.format_a1());
-                        cell_xml = cell_xml.replacen(&needle, &repl, 1);
+                        let needle = format!("<c r=\"{addr}\"");
+                        let repl = format!("<c r=\"{addr}\" s=\"{xf_id}\"");
+                        xml = xml.replacen(&needle, &repl, 1);
                     }
-                }
+                    xml
+                } else {
+                    format!("<c r=\"{addr}\" s=\"{xf_id}\"/>")
+                };
                 s_xml.push_str(&cell_xml);
             }
             s_xml.push_str("</row>");
@@ -1201,6 +1219,21 @@ fn parse_sheet_xml(
         let open_end = c_rest[pos..].find('>').ok_or_else(|| PackageError::CorruptXml("unclosed <c>".to_owned()))?;
         let tag = &c_rest[pos..pos + open_end + 1];
         if tag.ends_with("/>") {
+            if let Some(r_ref) = extract_attr(tag, "r") {
+                if let Ok(a1) = parse_a1_ref(&r_ref) {
+                    if let Some(s_attr) =
+                        extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok())
+                    {
+                        if s_attr > 0 {
+                            if let Some(spec) = cell_xfs.get(s_attr) {
+                                if !spec.is_default() {
+                                    sheet.cell_styles.insert(a1.coord, spec.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             c_rest = &c_rest[pos + open_end + 1..];
             continue;
         }

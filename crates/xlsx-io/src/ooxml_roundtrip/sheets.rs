@@ -837,6 +837,24 @@ pub(super) fn parse_sheet_xml(
             .ok_or_else(|| PackageError::CorruptXml("unclosed <c>".to_owned()))?;
         let tag = &c_rest[pos..pos + open_end + 1];
         if tag.ends_with("/>") {
+            if let Some(r_ref) = extract_attr(tag, "r") {
+                if let Ok(a1) = parse_a1_ref(&r_ref) {
+                    if let Some(s_attr) =
+                        extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok())
+                    {
+                        if s_attr > 0 {
+                            if let Some(spec) = cell_xfs.get(s_attr) {
+                                if !spec.is_default() {
+                                    sheet.cell_styles.insert(a1.coord, spec.clone());
+                                }
+                            }
+                        }
+                    }
+                    if let Some(cm) = extract_attr(tag, "cm") {
+                        sheet.cell_cm.insert(a1.coord, cm);
+                    }
+                }
+            }
             c_rest = &c_rest[pos + open_end + 1..];
             continue;
         }
