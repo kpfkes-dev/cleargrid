@@ -86,14 +86,14 @@ Exit codes: `0` clean, `1` error, `2` new unacked Risk X-Ray finding, `3` unacke
 - **Windows:** `cleargrid-studio.exe` built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
 - **Linux:** `ClearGrid.Studio_0.4.0-alpha_amd64.AppImage` (+ `.zsync` and `.sha256`) built by [`.github/workflows/linux-appimage.yml`](.github/workflows/linux-appimage.yml)
 - **macOS:** `aarch64` and `x86_64` binaries built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
-- **Headless CLI:** `cleargrid-cli` (`3.03 MiB` release default / `6.57 MiB` with `--features parquet`) built alongside Studio and the experimental `egui` client `cleargrid-desktop`
+- **Headless CLI:** `cleargrid-cli` (`2.97 MiB` on `v0.4.0-alpha` release / `6.57 MiB` with `--features parquet`) built alongside Studio and the experimental `egui` client `cleargrid-desktop`
 
 ---
 
 <a id="verified-status"></a>
 ## Verified Status
 
-All metrics below come from checked-in reports, benchmarks, or reproducible commands on `v0.4.0-alpha`:
+All metrics below come from checked-in reports, benchmarks, or reproducible commands on current `main` (post-`v0.4.0-alpha`, PRs #38-#42):
 
 | Metric | Result | Source / Command |
 |---|---|---|
@@ -107,7 +107,7 @@ All metrics below come from checked-in reports, benchmarks, or reproducible comm
 | Real corpus wall time (baseline PR #33) | `11.19s` ClearGrid harness vs `26.39s` live `EXCEL.EXE` COM | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
 | Synthetic `.xlsx` stress corpus (`100` books) | `100/100` open/save/Excel reopen, `98/100` formula parity, `68/90` strict display match, DEFLATE `-76.9%` (`4.34x`: `85,760,036` -> `19,781,664` bytes) | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
 | Studio `<canvas>` HiDPI renderer | `1.94 ms` avg @ `dpr 2.0` (`30,000` cells, p50 `2.10 ms`, p95 `3.40 ms`, `515.5 FPS`) | WebView2 CDP benchmark (PR #28) |
-| `cleargrid-cli.exe` release size | `3.03 MiB` default / `6.57 MiB` with `--features parquet` (`UNCOMPRESSED`, `SNAPPY`, `ZSTD`, `GZIP`) | PR #32 |
+| `cleargrid-cli.exe` release size | `2.97 MiB` on `v0.4.0-alpha` release / `6.57 MiB` with `--features parquet` (`UNCOMPRESSED`, `SNAPPY`, `ZSTD`, `GZIP`) | PR #32 / `v0.4.0-alpha` |
 
 The single ignored Rust test (`tests::roundtrip_xlsx_for_excel_com_check`) is invoked directly by `scripts/parity_harness/run_parity.py` with `CLEARGRID_RT_IN`/`OUT`.
 
