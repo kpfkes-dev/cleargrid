@@ -13,7 +13,7 @@ Corpus location: `tmp/real_corpus/` (gitignored; zero third-party `.xlsx` binari
 Fixes applied in `fix/real-corpus-top3`:
 1. Strip stale `xl/calcChain.xml` (part, `workbook.xml.rels` relationship, and `[Content_Types].xml` Override) on read and write.
 2. Preserve `<dxfs>` (keeping original `0..K-1` indices intact for `xl/tables/*.xml` `*DxfId` references and appending new CF `<dxf>` items after them), `<tableStyles>`, `<cellStyles>`, sanitized `<cellStyleXfs>`, and root `xmlns:*` declarations (such as `xmlns:xr`) when rewriting `xl/styles.xml`.
-3. Safely strip UTF-8 BOM (`\u{feff}`) without byte-slice panics, normalize Windows backslash `\` separators in ZIP entry names after traversal/drive-letter checks, enforce `1..=255` in `CHAR()` (`1..=0x10FFFF` in `UNICHAR()`), and omit illegal XML 1.0 control characters in `xml_escape`.
+3. Safely strip UTF-8 BOM (`\u{feff}`) without byte-slice panics, normalize SpreadsheetML element namespace prefixes (such as `x:` in `085`), normalize Windows backslash `\` separators in ZIP entry names after traversal/drive-letter checks, enforce `1..=255` in `CHAR()` (`1..=0x10FFFF` in `UNICHAR()`), and omit illegal XML 1.0 control characters in `xml_escape`.
 
 | Metric | Before (PR #33) | After (`fix/real-corpus-top3`) | Delta |
 | --- | --- | --- | --- |
@@ -22,19 +22,18 @@ Fixes applied in `fix/real-corpus-top3`:
 | ClearGrid recalc (`CalcEngine`) | `98 / 98` (`100.0%`) | `100 / 100` (`100.0%`) | `+2` |
 | ClearGrid save (DEFLATE) | `98 / 98` (`100.0%`) | `100 / 100` (`100.0%`) | `+2` |
 | Excel original open (`CorruptLoad=0`) | `97 / 100` (`97.0%`) | `97 / 100` (`97.0%`) | `0` |
-| Excel round-trip open (`CorruptLoad=0`) | `79 / 98` saved (`80.6%`) | `98 / 100` saved (`98.0%`) | `+19` (`0` regressions) |
-| Clean all-pass files (every stage OK + 100% formula match) | `74 / 100` | `89 / 100` | `+15` |
+| Excel round-trip open (`CorruptLoad=0`) | `79 / 98` saved (`80.6%`) | `99 / 100` saved (`99.0%`) | `+20` (`0` regressions) |
+| Clean all-pass files (every stage OK + 100% formula match) | `74 / 100` | `90 / 100` | `+16` |
 | Formula cells vs live `EXCEL.EXE` (strict) | `2,959 / 3,977` (`74.40%`) | `2,960 / 3,977` (`74.43%`) | `+1` (`041` `CHAR(-1)`) |
+| Formula cells vs live `EXCEL.EXE` (excl. vol/loc) | `2,959 / 3,975` (`74.44%`) | `2,960 / 3,975` (`74.47%`) | `+1` (`vol=0, loc=2, real=1,015`) |
 | `xl/calcChain.xml` left in saved outputs | present on source files | `0 / 100` | stripped |
 | `041` `sheet1.xml` XML well-formedness | malformed (raw `\x00` in `F220`) | well-formed (`<v>#VALUE!</v>`) | fixed |
+| `085` `x:`-prefixed workbook (`24,114` cells) | open panic | `1` sheet, `24,114` cells, Excel RT `OK` | fixed |
 
-Remaining 2 Excel round-trip failures (`CorruptLoad=0`):
+Remaining 1 Excel round-trip failure (`CorruptLoad=0`):
 - `014_cal_new_error_values.xlsx`: already rejected by Office 16 `EXCEL.EXE` on original (`orig=False`).
-- `085_real_ekaterinburg_ip9.xlsx`: UTF-8 BOM panic is fixed (`open_ok=True`), but the file uses an explicit `x:` namespace prefix (`<x:sheet>`, `<x:styleSheet>`, `<x:worksheet>`), so `read_package` currently reads 0 sheets and writes an empty `<sheets></sheets>`.
 
 Note on NY Fed chartsheet workbooks (`074`, `075`, `076`, `095`): stripping stale `xl/calcChain.xml` and preserving `xl/styles.xml` (`<dxfs>`, `<tableStyles>`, `<cellStyles>`) flipped all 4 to `rt_open_ok=True` under Excel COM `CorruptLoad=0`, even though `xl/chartsheets/*` parts are still not preserved verbatim (Priority 4 remains open for lossless chartsheet round-trip).
-
-Note on `041` locale-tag count: `matched` increased from `1,021` to `1,022 / 1,295` (`CHAR(-1)` now returns `#VALUE!`). The scratch re-run script copied under PowerShell 5.1 default encoding did not match Cyrillic `истина` strings when tagging `locale_diff`, so the 2 RU-locale boolean diffs (`G876`, `I1436`) were counted inside `real_diff` in the raw JSON; the underlying cell values did not change.
 
 ## 1. Corpus Composition
 
@@ -327,9 +326,9 @@ Rather than guessing why `EXCEL.EXE` (`CorruptLoad=0`) rejected 19 saved files, 
 | Priority | Fix | Crate / File | Files unblocked / improved | Effort |
 | --- | --- | --- | --- | --- |
 | **1** | **Strip stale `xl/calcChain.xml` on save** (drop file + workbook rel + CT override) | `crates/xlsx-io/src/ooxml_roundtrip.rs` | **7 round-trip files** (`017`, `034`, `038`, `044`, `045`, + partial `036`, `096`) -> **DONE** (`0/100` outputs contain `calcChain`) | **`S`** |
-| **2** | **Preserve `<dxfs>`, `<tableStyles>`, `<cellStyles>` in `xl/styles.xml`** when rewriting workbook | `crates/xlsx-io/src/ooxml_roundtrip.rs` | **8 round-trip files** (`033`, `039`, `063`, `072`, `081`, `082`, + `096`, `036`) -> **DONE** (`98/100` Excel RT `CorruptLoad=0`) | **`M`** |
-| **3** | **Fix UTF-8 BOM panic, backslash ZIP paths, `CHAR(-1)`, and `xml_escape` control chars** | `ooxml_roundtrip.rs`, `zip_store.rs`, `security.rs`, `logic_text_info.rs` | **3 critical crashes/corruptions** (`085` panic, `002` open fail, `041` malformed XML) -> **DONE** (`0` panics, `100/100` open; `085` still needs `x:` prefix parsing for RT) | **`S`** |
+| **2** | **Preserve `<dxfs>`, `<tableStyles>`, `<cellStyles>` in `xl/styles.xml`** when rewriting workbook | `crates/xlsx-io/src/ooxml_roundtrip.rs` | **8 round-trip files** (`033`, `039`, `063`, `072`, `081`, `082`, + `096`, `036`) -> **DONE** (`99/100` Excel RT `CorruptLoad=0`) | **`M`** |
+| **3** | **Fix UTF-8 BOM panic, `x:` namespace prefix, backslash ZIP paths, `CHAR(-1)`, and `xml_escape` control chars** | `ooxml_roundtrip.rs`, `zip_store.rs`, `security.rs`, `logic_text_info.rs` | **3 critical crashes/corruptions** (`085` panic + `x:` prefix, `002` open fail, `041` malformed XML) -> **DONE** (`0` panics, `100/100` open, `99/100` Excel RT) | **`S`** |
 | **4** | **Preserve `xl/chartsheets/*` and non-chart `xl/drawings/*` + `.rels` verbatim** | `crates/xlsx-io/src/ooxml_roundtrip.rs` | Lossless chartsheet/drawing round-trip for `074`, `075`, `076`, `095` NY Fed + `036` POI (Excel COM `CorruptLoad=0` already accepts them post-Top-3, but parts are still dropped) | **`L`** |
-| **5** | **Fix `TEXT()` date/number formatter (+ `date1904`), `CONFIDENCE.T`/`F.DIST`/`NETWORKDAYS.INTL`/`AGGREGATE`, legacy CSE arrays, `MDETERM`/`MINVERSE`, `SUBTOTAL(9)` AutoFilter, `AVERAGE`/`VLOOKUP`/`#NULL!`, and `x:` XML namespace prefix parsing (`085`)** | `functions-core`, `formatting-print-review`, `calc-graph`, `formula-parser`, `xlsx-io` | **6 formula-diff files** (`008`, `036`, `038`, `042`, `044`, `051` = 683 diffs vs orig cache) + `041` legacy range-broadcast mismatches + `085` RT | **`M`** |
+| **5** | **Fix `TEXT()` date/number formatter (+ `date1904`), `CONFIDENCE.T`/`F.DIST`/`NETWORKDAYS.INTL`/`AGGREGATE`, legacy CSE arrays, `MDETERM`/`MINVERSE`, `SUBTOTAL(9)` AutoFilter, `AVERAGE`/`VLOOKUP`/`#NULL!`** | `functions-core`, `formatting-print-review`, `calc-graph`, `formula-parser` | **6 formula-diff files** (`008`, `036`, `038`, `042`, `044`, `051` = 683 diffs vs orig cache) + `041` legacy range-broadcast mismatches | **`M`** |
 
-Executing **Priorities 1, 2, and 3** (`fix/real-corpus-top3`) eliminated **every panic** (`0`), achieved **`100 / 100` ClearGrid open / recalc / DEFLATE save**, and lifted live `EXCEL.EXE` round-trip (`CorruptLoad=0`) from **`79 / 98` (`80.6%`)** to **`98 / 100` (`98.0%`)** (leaving only `014` already rejected on original and `085` `x:`-prefix XML).
+Executing **Priorities 1, 2, and 3** (`fix/real-corpus-top3`) eliminated **every panic** (`0`), achieved **`100 / 100` ClearGrid open / recalc / DEFLATE save**, and lifted live `EXCEL.EXE` round-trip (`CorruptLoad=0`) from **`79 / 98` (`80.6%`)** to **`99 / 100` (`99.0%`)** (leaving only `014`, already rejected by Office 16 on original).

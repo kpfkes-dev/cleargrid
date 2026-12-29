@@ -184,12 +184,156 @@ fn tag_name_of_element(raw: &str) -> String {
     name
 }
 
+const SML_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+
 fn strip_utf8_bom(s: &str) -> &str {
     s.strip_prefix('\u{feff}').unwrap_or(s)
 }
 
 fn utf8_xml(bytes: &[u8]) -> Result<&str, std::str::Utf8Error> {
     std::str::from_utf8(bytes).map(strip_utf8_bom)
+}
+
+/// If a SpreadsheetML part declares a namespace prefix (such as `x:`) for the
+/// main SpreadsheetML namespace on its root element, strips that element prefix
+/// and turns `xmlns:<prefix>` into the default `xmlns` so downstream parsers
+/// handle prefixed and unprefixed files identically. Unprefixed documents take
+/// the zero-allocation fast path.
+fn strip_sml_prefix(xml: &str) -> std::borrow::Cow<'_, str> {
+    let xml = strip_utf8_bom(xml);
+    let bytes = xml.as_bytes();
+    let mut pos = 0usize;
+    loop {
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos >= bytes.len() {
+            return std::borrow::Cow::Borrowed(xml);
+        }
+        if xml[pos..].starts_with("<?") {
+            if let Some(e) = xml[pos + 2..].find("?>") {
+                pos = pos + 2 + e + 2;
+                continue;
+            }
+            return std::borrow::Cow::Borrowed(xml);
+        }
+        if xml[pos..].starts_with("<!--") {
+            if let Some(e) = xml[pos + 4..].find("-->") {
+                pos = pos + 4 + e + 3;
+                continue;
+            }
+            return std::borrow::Cow::Borrowed(xml);
+        }
+        if bytes[pos] == b'<' {
+            break;
+        }
+        if let Some(ch) = xml[pos..].chars().next() {
+            pos += ch.len_utf8();
+        } else {
+            return std::borrow::Cow::Borrowed(xml);
+        }
+    }
+    let Some(root_end) = find_tag_end(xml, pos) else {
+        return std::borrow::Cow::Borrowed(xml);
+    };
+    let root_tag = &xml[pos..=root_end];
+    let name_end = root_tag[1..]
+        .find(|c: char| c.is_ascii_whitespace() || c == '>' || c == '/')
+        .map(|off| 1 + off)
+        .unwrap_or(root_tag.len());
+    let root_name = &root_tag[1..name_end];
+    let Some((prefix, _local)) = root_name.split_once(':') else {
+        return std::borrow::Cow::Borrowed(xml);
+    };
+    if prefix.is_empty() || prefix.starts_with('/') || prefix.starts_with('!') {
+        return std::borrow::Cow::Borrowed(xml);
+    }
+    let xmlns_decl = format!("xmlns:{prefix}");
+    if extract_attr(root_tag, &xmlns_decl).as_deref() != Some(SML_NS) {
+        return std::borrow::Cow::Borrowed(xml);
+    }
+    let has_default_xmlns = extract_attr(root_tag, "xmlns").is_some();
+    let open_pfx = format!("<{prefix}:");
+    let close_pfx = format!("</{prefix}:");
+    let decl_dq = format!("{xmlns_decl}=\"{SML_NS}\"");
+    let decl_sq = format!("{xmlns_decl}='{SML_NS}'");
+
+    let mut out = String::with_capacity(xml.len());
+    let mut i = 0usize;
+    let mut root_rewritten = false;
+    while i < bytes.len() {
+        let Some(rel) = xml[i..].find('<') else {
+            out.push_str(&xml[i..]);
+            break;
+        };
+        let lt = i + rel;
+        out.push_str(&xml[i..lt]);
+        if xml[lt..].starts_with("<!--") {
+            let end = xml[lt + 4..]
+                .find("-->")
+                .map(|e| lt + 4 + e + 3)
+                .unwrap_or(bytes.len());
+            out.push_str(&xml[lt..end]);
+            i = end;
+            continue;
+        }
+        if xml[lt..].starts_with("<![CDATA[") {
+            let end = xml[lt + 9..]
+                .find("]]>")
+                .map(|e| lt + 9 + e + 3)
+                .unwrap_or(bytes.len());
+            out.push_str(&xml[lt..end]);
+            i = end;
+            continue;
+        }
+        if xml[lt..].starts_with("<?") {
+            let end = xml[lt + 2..]
+                .find("?>")
+                .map(|e| lt + 2 + e + 2)
+                .unwrap_or(bytes.len());
+            out.push_str(&xml[lt..end]);
+            i = end;
+            continue;
+        }
+        let Some(tag_end) = find_tag_end(xml, lt) else {
+            out.push_str(&xml[lt..]);
+            break;
+        };
+        let tag = &xml[lt..=tag_end];
+        if tag.starts_with(&close_pfx) {
+            out.push_str("</");
+            out.push_str(&tag[close_pfx.len()..]);
+        } else if tag.starts_with(&open_pfx) {
+            if !root_rewritten {
+                root_rewritten = true;
+                let rest = &tag[open_pfx.len()..];
+                let repl = if has_default_xmlns {
+                    String::new()
+                } else {
+                    format!("xmlns=\"{SML_NS}\"")
+                };
+                out.push('<');
+                if rest.contains(&decl_dq) {
+                    out.push_str(&rest.replacen(&decl_dq, &repl, 1));
+                } else if rest.contains(&decl_sq) {
+                    out.push_str(&rest.replacen(&decl_sq, &repl, 1));
+                } else {
+                    out.push_str(rest);
+                }
+            } else {
+                out.push('<');
+                out.push_str(&tag[open_pfx.len()..]);
+            }
+        } else {
+            out.push_str(tag);
+        }
+        i = tag_end + 1;
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+fn read_sml_xml(bytes: &[u8]) -> Result<std::borrow::Cow<'_, str>, std::str::Utf8Error> {
+    utf8_xml(bytes).map(strip_sml_prefix)
 }
 
 /// Collects prefixed namespace declarations from the document root element.
@@ -2076,8 +2220,9 @@ pub fn read_package(
         .remove(&workbook_path)
         .or_else(|| parts.remove("xl/workbook.xml"))
         .ok_or_else(|| PackageError::CorruptXml("missing xl/workbook.xml".to_owned()))?;
-    let wb_xml = utf8_xml(&wb_bytes)
+    let wb_xml_cow = read_sml_xml(&wb_bytes)
         .map_err(|_| PackageError::CorruptXml("invalid utf8 workbook.xml".to_owned()))?;
+    let wb_xml = wb_xml_cow.as_ref();
     validate_xml_safety(wb_xml)?;
 
     let wb_dir = parent_dir(&workbook_path).to_owned();
@@ -2121,11 +2266,11 @@ pub fn read_package(
     });
     let mut raw_styles_xml: Option<String> = None;
     let (dxfs_presets, parsed_xfs) = match styles_bytes {
-        Some(raw) => utf8_xml(&raw)
+        Some(raw) => read_sml_xml(&raw)
             .ok()
             .map(|sx| {
-                raw_styles_xml = Some(sx.to_owned());
-                (parse_dxf_presets(sx), parse_cell_xfs(sx))
+                raw_styles_xml = Some(sx.as_ref().to_owned());
+                (parse_dxf_presets(&sx), parse_cell_xfs(&sx))
             })
             .unwrap_or_default(),
         None => (Vec::new(), Vec::new()),
@@ -2145,9 +2290,9 @@ pub fn read_package(
     });
     let shared_strings: Vec<SharedStringEntry> = match shared_bytes {
         Some(raw) => {
-            let xml = utf8_xml(&raw)
+            let xml = read_sml_xml(&raw)
                 .map_err(|_| PackageError::CorruptXml("invalid utf8 sharedStrings.xml".to_owned()))?;
-            parse_shared_strings_rich(xml)?
+            parse_shared_strings_rich(&xml)?
         }
         None => Vec::new(),
     };
@@ -2211,11 +2356,11 @@ pub fn read_package(
         });
         let sheet_xml_opt = match sheet_bytes {
             Some(sb) => {
-                let s_xml = utf8_xml(&sb).map_err(|_| {
+                let s_xml = read_sml_xml(&sb).map_err(|_| {
                     PackageError::CorruptXml(format!("invalid utf8 {sheet_path}"))
                 })?;
-                validate_xml_safety(s_xml)?;
-                Some(s_xml.to_owned())
+                validate_xml_safety(&s_xml)?;
+                Some(s_xml.into_owned())
             }
             None => None,
         };
@@ -2230,8 +2375,8 @@ pub fn read_package(
             });
         if let Some(cp) = comments_path {
             if let Some(c_bytes) = parts.remove(&cp) {
-                if let Ok(c_xml) = utf8_xml(&c_bytes) {
-                    parse_comments_xml(c_xml, &mut sheet);
+                if let Ok(c_xml) = read_sml_xml(&c_bytes) {
+                    parse_comments_xml(&c_xml, &mut sheet);
                 }
             }
         }
@@ -2306,8 +2451,8 @@ pub fn read_package(
             if rel.rel_type.ends_with("/table") {
                 let table_path = resolve_target(&sheet_dir, &rel.target);
                 if let Some(t_bytes) = parts.get(&table_path) {
-                    if let Ok(t_xml) = utf8_xml(t_bytes) {
-                        if let Some(tdef) = parse_table_xml(t_xml, pkg.sheets.len()) {
+                    if let Ok(t_xml) = read_sml_xml(t_bytes) {
+                        if let Some(tdef) = parse_table_xml(&t_xml, pkg.sheets.len()) {
                             sheet.tables.push(tdef);
                         }
                     }

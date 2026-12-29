@@ -234,3 +234,41 @@ fn styles_preserve_dxfs_table_styles_and_sanitized_cell_styles() {
         "tableStyles must follow dxfs per ECMA-376: {st_b}"
     );
 }
+
+#[test]
+fn spreadsheetml_x_namespace_prefix_reads_and_round_trips() {
+    let bom = "\u{feff}";
+    let ct = r#"<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/><Override PartName="/xl/worksheets/sheet.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#;
+    let wb = r#"<?xml version="1.0" encoding="utf-8"?><x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheets><x:sheet name="Prefixed" sheetId="1" r:id="R1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"/></x:sheets></x:workbook>"#;
+    let wb_rels = r#"<?xml version="1.0" encoding="utf-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="R1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="/xl/worksheets/sheet.xml"/><Relationship Id="R2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="/xl/styles.xml"/><Relationship Id="R3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="/xl/sharedStrings.xml"/></Relationships>"#;
+    let styles = r#"<?xml version="1.0" encoding="utf-8"?><x:styleSheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:fonts count="1"><x:font><x:sz val="11"/><x:name val="Calibri"/></x:font></x:fonts><x:fills count="1"><x:fill><x:patternFill patternType="none"/></x:fill></x:fills><x:borders count="1"><x:border/></x:borders><x:cellStyleXfs count="1"><x:xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></x:cellStyleXfs><x:cellXfs count="1"><x:xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></x:cellXfs><x:cellStyles count="1"><x:cellStyle name="Normal" xfId="0" builtinId="0"/></x:cellStyles><x:dxfs count="1"><x:dxf><x:font><x:b/></x:font></x:dxf></x:dxfs></x:styleSheet>"#;
+    let sst = r#"<?xml version="1.0" encoding="utf-8"?><x:sst count="1" uniqueCount="1" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:si><x:t>Hello Prefix</x:t></x:si></x:sst>"#;
+    let sheet = r#"<?xml version="1.0" encoding="utf-8"?><x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData><x:row r="1"><x:c r="A1" t="s"><x:v>0</x:v></x:c><x:c r="B1"><x:v>123</x:v></x:c></x:row></x:sheetData><x:mergeCells count="1"><x:mergeCell ref="C1:D1"/></x:mergeCells></x:worksheet>"#;
+
+    let mut parts = BTreeMap::new();
+    parts.insert("[Content_Types].xml".to_owned(), format!("{bom}{ct}").into_bytes());
+    parts.insert("_rels/.rels".to_owned(), format!("{bom}{}", base_root_rels()).into_bytes());
+    parts.insert("xl/workbook.xml".to_owned(), format!("{bom}{wb}").into_bytes());
+    parts.insert("xl/_rels/workbook.xml.rels".to_owned(), format!("{bom}{wb_rels}").into_bytes());
+    parts.insert("xl/styles.xml".to_owned(), format!("{bom}{styles}").into_bytes());
+    parts.insert("xl/sharedStrings.xml".to_owned(), format!("{bom}{sst}").into_bytes());
+    parts.insert("xl/worksheets/sheet.xml".to_owned(), format!("{bom}{sheet}").into_bytes());
+
+    let raw_zip = write_zip_deflate(&parts).unwrap();
+    let pkg = read_package(&raw_zip, &ZipLimits::default()).unwrap();
+    assert_eq!(pkg.sheets.len(), 1);
+    assert_eq!(pkg.sheets[0].name, "Prefixed");
+    let a1 = CellCoord::new(1, 1).unwrap();
+    let b1 = CellCoord::new(1, 2).unwrap();
+    assert_eq!(pkg.sheets[0].cells.get(&a1).unwrap().value, CellValue::Text("Hello Prefix".to_owned()));
+    assert_eq!(pkg.sheets[0].cells.get(&b1).unwrap().value, CellValue::Number(123.0));
+    assert_eq!(pkg.sheets[0].merges, vec!["C1:D1".to_owned()]);
+
+    let saved = write_package(&pkg).unwrap();
+    let out = read_zip_store(&saved, &ZipLimits::default()).unwrap();
+    let out_wb = std::str::from_utf8(out.get("xl/workbook.xml").unwrap()).unwrap();
+    assert!(out_wb.contains(r#"name="Prefixed""#), "sheet missing after round-trip: {out_wb}");
+    let out_st = std::str::from_utf8(out.get("xl/styles.xml").unwrap()).unwrap();
+    assert!(out_st.contains(r#"<dxfs count="1">"#), "dxf lost after x: strip: {out_st}");
+    assert!(!out_st.contains("<x:"), "x: prefix leaked into output styles: {out_st}");
+}
