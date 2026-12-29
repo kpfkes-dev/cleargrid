@@ -204,6 +204,8 @@ pub fn read_zip_store(bytes: &[u8], limits: &ZipLimits) -> Result<BTreeMap<Strin
             .to_owned();
 
         validate_zip_path(&name)?;
+        // Normalize Windows-style backslash separators only after traversal/drive-letter checks pass.
+        let name = name.replace('\\', "/");
         check_zip_bomb(comp_size, uncomp_size, idx, total_uncompressed, limits)?;
         if method != 0 && method != 8 {
             return Err(PackageError::UnsupportedCompression(method));

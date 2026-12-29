@@ -105,7 +105,7 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         "TEXTAFTER" => fn_text_before_after(args, false),
         "TEXTSPLIT" => fn_textsplit(args),
         "CHAR" => fn_char(args),
-        "UNICHAR" => fn_char(args),
+        "UNICHAR" => fn_unichar(args),
         "CODE" | "UNICODE" => fn_code(args),
         _ => return None,
     };
@@ -514,8 +514,28 @@ fn fn_textsplit(args: &[CellValue]) -> Result<CellValue, CellError> {
 }
 
 fn fn_char(args: &[CellValue]) -> Result<CellValue, CellError> {
-    let n = as_number(args.first().ok_or(CellError::Value)?)?.trunc() as u32;
-    let ch = char::from_u32(n).ok_or(CellError::Value)?;
+    let raw = as_number(args.first().ok_or(CellError::Value)?)?;
+    if !raw.is_finite() {
+        return Err(CellError::Value);
+    }
+    let n = raw.trunc();
+    if !(1.0..=255.0).contains(&n) {
+        return Err(CellError::Value);
+    }
+    let ch = char::from_u32(n as u32).ok_or(CellError::Value)?;
+    Ok(CellValue::Text(ch.to_string()))
+}
+
+fn fn_unichar(args: &[CellValue]) -> Result<CellValue, CellError> {
+    let raw = as_number(args.first().ok_or(CellError::Value)?)?;
+    if !raw.is_finite() {
+        return Err(CellError::Value);
+    }
+    let n = raw.trunc();
+    if !(1.0..=0x10_FFFF as f64).contains(&n) {
+        return Err(CellError::Value);
+    }
+    let ch = char::from_u32(n as u32).ok_or(CellError::Value)?;
     Ok(CellValue::Text(ch.to_string()))
 }
 
