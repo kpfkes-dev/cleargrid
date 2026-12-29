@@ -33,6 +33,7 @@ mod formula_rewrite;
 mod io;
 mod pivot_search;
 mod snapshot;
+mod templates;
 mod validation_filter;
 
 use self::borders::*;

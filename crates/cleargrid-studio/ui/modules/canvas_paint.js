@@ -1,7 +1,79 @@
 // ClearGrid Studio — Canvas 2D layer painting (patterns, borders, text styles/rotation, controls, headers)
 import { state, colLetters, parseRangeJs, safeCssColor, safeCssFontFamily } from "./state.js";
 import { borderEdgeMetrics, pickStrongerEdge, borderSpecForCell } from "./borders.js";
-import { colorWithAlpha, getFilterBtnRect } from "./canvas_geometry.js";
+import { colorWithAlpha, getFilterBtnRect, parseCssColorToRgb } from "./canvas_geometry.js";
+
+function rgbToHsl(r, g, b) {
+  const rn = r / 255, gn = g / 255, bn = b / 255;
+  const mx = Math.max(rn, gn, bn), mn = Math.min(rn, gn, bn);
+  let h = 0, s = 0;
+  const l = (mx + mn) * 0.5;
+  if (mx !== mn) {
+    const d = mx - mn;
+    s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    if (mx === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+    else if (mx === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h *= 60;
+  }
+  return [h, s, l];
+}
+
+function hslToHex(h, s, l) {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c * 0.5;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) { r = c; g = x; }
+  else if (h < 120) { r = x; g = c; }
+  else if (h < 180) { g = c; b = x; }
+  else if (h < 240) { g = x; b = c; }
+  else if (h < 300) { r = x; b = c; }
+  else { r = c; b = x; }
+  const hex = (v) => Math.max(0, Math.min(255, Math.round((v + m) * 255))).toString(16).padStart(2, "0");
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
+function adaptBgForDark(color, isDark) {
+  if (!isDark || !color) return color;
+  const rgb = parseCssColorToRgb(color);
+  if (!rgb) return color;
+  const [h, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+  if (l <= 0.78) return color;
+  const nextL = s < 0.2 ? 0.14 : 0.19;
+  const nextS = Math.min(s * 0.72, 0.58);
+  return hslToHex(h, nextS, nextL);
+}
+
+function adaptFgForDark(color, bgColor, isDark) {
+  if (!isDark || !color) return color;
+  const fgRgb = parseCssColorToRgb(color);
+  if (!fgRgb) return color;
+  const bgRgb = parseCssColorToRgb(bgColor) || [20, 23, 26];
+  const [, , bgL] = rgbToHsl(bgRgb[0], bgRgb[1], bgRgb[2]);
+  if (bgL >= 0.45) return color;
+  const [h, s, l] = rgbToHsl(fgRgb[0], fgRgb[1], fgRgb[2]);
+  if (l >= 0.58) return color;
+  const nextL = s < 0.15 ? 0.88 : 0.76;
+  const nextS = s < 0.15 ? s : Math.max(s, 0.65);
+  return hslToHex(h, nextS, nextL);
+}
+
+function resolveBorderColor(edgeColor, strong, tokens) {
+  const safe = safeCssColor(edgeColor);
+  if (safe) {
+    if (tokens.isDark) {
+      const rgb = parseCssColorToRgb(safe);
+      if (rgb) {
+        const [h, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+        if (l > 0.72) return hslToHex(h, Math.min(s, 0.18), 0.24);
+        if (l < 0.20) return hslToHex(h, Math.max(s, 0.3), 0.42);
+      }
+    }
+    return safe;
+  }
+  return strong ? tokens.accountingBorderStrong : tokens.accountingBorder;
+}
 
 const REF_COLORS = ["#2563EB", "#DC2626", "#7C3AED", "#D97706", "#0D9488", "#DB2777"];
 const patternCache = new Map();
@@ -13,12 +85,6 @@ function getBorderSpec(g, cache, r, c) {
   const sp = borderSpecForCell(r, rc, g.rowHasSubtotal.has(r));
   cache.set(k, sp);
   return sp;
-}
-
-function resolveBorderColor(edgeColor, strong, tokens) {
-  const safe = safeCssColor(edgeColor);
-  if (safe) return safe;
-  return strong ? tokens.accountingBorderStrong : tokens.accountingBorder;
 }
 
 function edgeDashPattern(style) {
@@ -413,9 +479,11 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
     if (cell) {
       bg = safeCssColor(cell.bgColor) || safeCssColor(cell.condBg);
     }
-    if (ownSpec && ownSpec.bg) {
+    if (ownSpec && ownSpec.bg && !bg) {
       bg = ownSpec.bg === "#F8FAFC" && tokens.isDark ? tokens.accountingBg : (safeCssColor(ownSpec.bg) || bg);
     }
+    bg = adaptBgForDark(bg, tokens.isDark);
+    it.effBg = bg;
     if (bg) {
       ctx.fillStyle = bg;
       ctx.fillRect(x, y, w, h);
@@ -692,6 +760,7 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
       let fg = safeCssColor(cell.fgColor) || safeCssColor(cell.condFg);
       if (cell.isError) fg = tokens.coral;
       else if (!fg) fg = cell.spillOrigin ? tokens.textMuted : tokens.text;
+      else fg = adaptFgForDark(fg, it.effBg || tokens.gridBg, tokens.isDark);
       ctx.fillStyle = fg;
       ctx.textBaseline = "middle";
 
