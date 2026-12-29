@@ -102,9 +102,9 @@ Five additional Phase 3 crates (`cleargrid-vba`, `cleargrid-etl`, `cleargrid-ola
 | Metric | Result | Source / Command |
 |---|---|---|
 | Workspace crates | `22` (`14` core, `3` binaries, `5` unwired Phase 3) | `Cargo.toml` |
-| Rust tests (`173` `#[test]` attrs) | `172 passed, 0 failed, 1 ignored` (`83` targets) | `cargo test --workspace --locked --offline` |
+| Rust tests (`182` `#[test]` attrs) | `181 passed, 0 failed, 1 ignored` (`83` targets) | `cargo test --workspace --locked --offline` |
 | Built-in function catalog | `505` unique functions | `crates/cleargrid-desktop/src/fn_catalog.rs` |
-| Studio i18n key parity | `9/9` locales, `591/591` keys (`missing=0, extra=0`) | `node scripts/check_i18n_parity.mjs` |
+| Studio i18n key parity | `9/9` locales, `710/710` keys (`missing=0, extra=0`) | `node scripts/check_i18n_parity.mjs` |
 | Black-box `EXCEL.EXE` COM parity | `50/50 MATCH, 0 DIFF` | `python scripts/parity_harness/run_parity.py` |
 | Dirty `.xlsx` stress corpus (`100` books) | `100/100` open/save/Excel reopen, `92/100` formula value parity, `0` panics | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
 | Strict display parity (corpus) | `66/90` display-comparable files | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
@@ -121,7 +121,7 @@ The single ignored Rust test (`tests::roundtrip_xlsx_for_excel_com_check`) is in
 - **Studio UI (`cleargrid-studio`, primary):** Offline Tauri v2 desktop app (zero external CDN requests), Backstage (`Home`, `Info`, `New`, `Open`, `Save As`, `Export`, `Print`, `Options` with 12 panels), 10 ribbon tabs, 2D row + column virtualized grid, `F2`/`F4` editing, autocomplete, OS clipboard TSV sync, AutoFilter, freeze panes (`#666666` divider), undo/redo, fill-handle series drag, Goal Seek, PivotTable Fields pane, and 8 draggable/resizable SVG chart types.
 - **UI Parity Wave 1:** 19-item Borders menu with shared `.b-edge` edge rendering, 4-tier color palette, live number format previews, selection mini-toolbar, and ECMA-376 `.xlsx` border/style round-trip.
 - **File I/O:** `.xlsx` round-trip verified against live `EXCEL.EXE` (`CorruptLoad=0`) for formulas, cached values, built-in `numFmtId` reuse, fonts, fills, 4-edge borders, alignment, comments, data validations, hyperlinks, tables, sheet protection, row heights, rich-text shared strings, conditional formatting, AutoFilter, freeze panes, column widths, array formulas, and multi-series charts. Also supports `.cgrid`, `.csv`, and `.tsv`.
-- **Localization:** `en`, `ru`, `uk`, `de`, `fr`, `es`, `ar` (RTL chrome), `ja`, and `zh` at `591/591` key parity.
+- **Localization:** `en`, `ru`, `uk`, `de`, `fr`, `es`, `ar` (RTL chrome), `ja`, and `zh` at `710/710` key parity.
 - **Packaging:** Linux AppImage ships with freedesktop `Categories=Office;Spreadsheet;`, `X-AppImage-*` metadata, `.upd_info`, and `.zsync`.
 
 </details>

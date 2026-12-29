@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 prototypes) | `172 passed, 0 failed, 1 ignored` (`83` test targets, `173` `#[test]` attrs) | `505` catalog functions | `591/591` i18n keys (`9/9` locales) | `50/50 MATCH, 0 DIFF` Excel COM parity | `100/100` dirty `.xlsx` open/save/Excel reopen (`92/100` formula parity, `0` panics)**
+Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 prototypes) | `181 passed, 0 failed, 1 ignored` (`83` test targets, `182` `#[test]` attrs) | `505` catalog functions | `710/710` i18n keys (`9/9` locales) | `50/50 MATCH, 0 DIFF` Excel COM parity | `100/100` dirty `.xlsx` open/save/Excel reopen (`92/100` formula parity, `0` panics)**
 
 ## Versioning Policy
 - Current workspace version: **`v0.3.0-alpha`** (`Cargo.toml` + `crates/cleargrid-studio/tauri.conf.json`).
@@ -25,7 +25,7 @@ Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 
 - [x] `formula-parser` - Lexer, AST, precedence, `@` implicit intersection, array literals, structured ref syntax
 - [x] `calc-graph` - Dependency DAG, topological/parallel wave eval, cycles, iterative mode, volatility, spill
 - [x] `functions-core` - Core 10-category registry + extended packs: **505 unique catalog functions** (`crates/cleargrid-desktop/src/fn_catalog.rs`)
-- [x] `i18n-locales` - Multi-language UI, bidirectional localized formulas, RTL mirroring, CJK/IME, CLDR separators (`9/9` Studio locales at `591/591` keys)
+- [x] `i18n-locales` - Multi-language UI, bidirectional localized formulas, RTL mirroring, CJK/IME, CLDR separators (`9/9` Studio locales at `710/710` keys)
 - [x] `xlsx-io` - ECMA-376 `.xlsx`/`.xltx` ZIP (method 0 & method 8 DEFLATE read/write), `sharedStrings.xml`, `metadata.xml`, security guards, common OOXML passthrough, `xmlMaps.xml`, `[MS-OFFCRYPTO]` Agile AES-256-CBC decryption
 - [x] `legacy-formats` - CSV/TSV/Fixed-Width, SpreadsheetML 2003 XML, BIFF8 framing, XLSB VLQ framing, ODS value typing
 - [x] `formatting-print-review` - 4-section number format engine, conditions, colors, dates/elapsed `[h]:mm:ss`, font fallbacks, print headers/footers, protection & threaded comments
@@ -35,7 +35,7 @@ Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 
 - [x] `ui-grid` - Headless virtualized grid model, ribbon UX, Command Palette, formula bar, Flash Fill, checkboxes, shortcuts
 - [x] `tables-charts` - Tables, AutoFilter, Data Validation, CondFmt (`priority`/`stopIfTrue`/`dxf`), Pivot Tables, Slicers, Sparklines, Charts
 - [x] `agent-bridge` - Built-in MCP server + JSON-RPC API (`read_only` default, undoable transactional edits)
-- [x] `cleargrid-studio` - Primary Tauri v2 offline UI (`#![forbid(unsafe_code)]`, `505` functions, OS clipboard TSV, dynamic array spill, 2D row+column virtualization, `9/9` locales at `591/591` keys, Windows + Linux AppImage CI with `Categories=Office;Spreadsheet;`)
+- [x] `cleargrid-studio` - Primary Tauri v2 offline UI (`#![forbid(unsafe_code)]`, `505` functions, OS clipboard TSV, dynamic array spill, 2D row+column virtualization, `9/9` locales at `710/710` keys, Windows + Linux AppImage CI with `Categories=Office;Spreadsheet;`)
 - [x] `cleargrid-desktop` - Experimental lightweight `egui`/`glow` desktop client sharing the core engine
 - [x] `parity-hardening` - Stress/fuzz suite, `50/50 MATCH, 0 DIFF` black-box `EXCEL.EXE` COM parity harness, `phase1-audit-hardening`
 - [x] **Corpus Wave 1 (`docs/xlsx_corpus_100_report.md`)** - `100/100` open without errors (`0` panics), `100/100` round-trip saved, `100/100` reopened in live `EXCEL.EXE` (`CorruptLoad=0`), `92/100` formula value parity (`fix/corpus-wave-1`, merged at `dfbadd2`)

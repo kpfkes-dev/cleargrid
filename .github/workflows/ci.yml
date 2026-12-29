@@ -38,3 +38,10 @@ jobs:
 
       - name: Check i18n parity
         run: node scripts/check_i18n_parity.mjs
+
+      - name: Check Studio JS syntax
+        run: |
+          for f in crates/cleargrid-studio/ui/*.js crates/cleargrid-studio/ui/modules/*.js; do
+            echo "node --check $f"
+            node --check "$f"
+          done
