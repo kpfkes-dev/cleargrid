@@ -1,11 +1,11 @@
 # ClearGrid Studio — UI-to-Engine Command Matrix
 
 **Audit rule:** Zero stubs, zero `queued:*`, zero `TODO`, zero `console.log("clicked")`, zero `href="#"`, zero external CDN requests.
-Every interactive control across the 16 Stitch screens maps to a real Tauri v2 IPC command and Rust engine handler in `crates/cleargrid-studio/src/studio_state.rs`.
+Every interactive control across ClearGrid Studio maps to a real Tauri v2 IPC command and Rust engine handler in `crates/cleargrid-studio/src/studio_state/`.
 
 **Summary:** `109 / 109` controls wired · `0` stubs · `0` dead controls.
 
-| # | UI Control | Screen / Tab | Tauri IPC Command | Rust Handler (`studio_state.rs` / `main.rs`) | Observable Effect | Test Coverage |
+| # | UI Control | Screen / Tab | Tauri IPC Command | Rust Handler (`studio_state/` / `main.rs`) | Observable Effect | Test Coverage |
 |---|---|---|---|---|---|---|
 | 1 | AutoSave pill switch | Title Bar | `dispatch_command("file.toggle_autosave")` | `settings.autosave` toggle | Toggles pill state & toast | `all_catalog_commands_are_wired_with_zero_unknowns` |
 | 2 | Save QAT icon | Title Bar | `dispatch_command("file.save")` | `save_path()` (`xlsx-io`) | Saves `.xlsx` / `.cgrid` via `rfd` | `all_catalog_commands_are_wired_with_zero_unknowns` |

@@ -33,7 +33,7 @@ Native, zero-bloat spreadsheet engine and desktop app built via strict clean-roo
 ## Checkpoint Execution (1 Step per Run, Raw Proof Always)
 - Check `ROADMAP.md` first. Execute ONLY the next single unchecked item (`Bootstrap` first, then 1 module per turn).
 - Do NOT ask routine design, crate selection, or implementation questions inside a step — decide sensibly and finish the step.
-- After completing the step, STOP and output raw logs: `firewall` verdict, `cargo test --workspace` output, `oracle_diff.py` output, `git diff --stat`, and updated `ROADMAP.md` status. Wait for user `дальше`/`работай` before starting the next module.
+- After completing the step, STOP and output raw logs: `firewall` verdict, `cargo test --workspace` output, `oracle_diff.py` output, `git diff --stat`, and updated `ROADMAP.md` status. Wait for explicit approval before starting the next module.
 - Whenever `analyst` or `oracle` discovers a missing standard Excel/ECMA-376 feature, function, quirk, or edge case not listed in this spec, add it automatically to `ROADMAP.md` (`[ ] gap: <name>`) and run `/clone-module` on it until `0 mismatches`.
 - Stop and ask the user ONLY for: destructive/irreversible deletions, legal/IP ambiguity that `firewall` rejects twice, or missing external credentials.
 
