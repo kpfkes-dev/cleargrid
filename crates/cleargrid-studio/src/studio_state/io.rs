@@ -28,56 +28,13 @@ impl StudioState {
         self.cycle_nodes.clear();
         match cmd {
             "file.new_budget" => {
-                *self = Self::new_demo();
-                self.file_name = "Monthly_Budget.xlsx".to_owned();
+                self.load_monthly_budget_template();
             }
             "file.new_tracker" => {
-                self.file_name = "Task_Tracker.xlsx".to_owned();
-                self.sheets_order = vec!["Tasks".to_owned()];
-                self.active_sheet = "Tasks".to_owned();
-                let mut ex = SheetExtra::default();
-                for (c, h) in ["Task", "Owner", "Status", "Done", "Hours"].iter().enumerate() {
-                    ex.raw_cells.insert((0, c as u32), (*h).to_owned());
-                    ex.meta.entry((0, c as u32)).or_default().bold = true;
-                }
-                let items = [("Q4 audit", "Alex", "In Progress", false, 8.0), ("Board slides", "Maya", "Done", true, 5.0), ("SQL sync", "Leo", "Open", false, 12.0)];
-                for (i, (t, o, s, d, h)) in items.iter().enumerate() {
-                    let r = (i + 1) as u32;
-                    ex.raw_cells.insert((r, 0), (*t).to_owned());
-                    ex.raw_cells.insert((r, 1), (*o).to_owned());
-                    ex.raw_cells.insert((r, 2), (*s).to_owned());
-                    ex.raw_cells.insert((r, 3), if *d { "TRUE" } else { "FALSE" }.to_owned());
-                    ex.meta.entry((r, 3)).or_default().checkbox = Some(*d);
-                    ex.raw_cells.insert((r, 4), format!("{}", h));
-                }
-                ex.raw_cells.insert((4, 0), "Total Hours".to_owned());
-                ex.raw_cells.insert((4, 4), "=SUM(E2:E4)".to_owned());
-                self.extras.insert("Tasks".to_owned(), ex);
-                self.recalc_all();
+                self.load_task_tracker_template();
             }
             "file.new_schedule" => {
-                self.file_name = "Project_Schedule.xlsx".to_owned();
-                self.sheets_order = vec!["Schedule".to_owned()];
-                self.active_sheet = "Schedule".to_owned();
-                let mut ex = SheetExtra::default();
-                for (c, h) in ["Phase", "Start Day", "Duration", "End Day"].iter().enumerate() {
-                    ex.raw_cells.insert((0, c as u32), (*h).to_owned());
-                    ex.meta.entry((0, c as u32)).or_default().bold = true;
-                }
-                ex.raw_cells.insert((1, 0), "Discovery".to_owned());
-                ex.raw_cells.insert((1, 1), "1".to_owned());
-                ex.raw_cells.insert((1, 2), "5".to_owned());
-                ex.raw_cells.insert((1, 3), "=B2+C2".to_owned());
-                ex.raw_cells.insert((2, 0), "Build".to_owned());
-                ex.raw_cells.insert((2, 1), "=D2".to_owned());
-                ex.raw_cells.insert((2, 2), "14".to_owned());
-                ex.raw_cells.insert((2, 3), "=B3+C3".to_owned());
-                ex.raw_cells.insert((3, 0), "Launch".to_owned());
-                ex.raw_cells.insert((3, 1), "=D3".to_owned());
-                ex.raw_cells.insert((3, 2), "3".to_owned());
-                ex.raw_cells.insert((3, 3), "=B4+C4".to_owned());
-                self.extras.insert("Schedule".to_owned(), ex);
-                self.recalc_all();
+                self.load_project_schedule_template();
             }
             _ => {
                 self.file_name = "Book1.xlsx".to_owned();

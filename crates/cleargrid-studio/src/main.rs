@@ -1368,4 +1368,107 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn starter_templates_recalc_zero_errors_and_roundtrip_xlsx() {
+        let cell_disp = |snap: &WorkbookSnapshotDto, addr: &str| -> String {
+            snap.cells
+                .iter()
+                .find(|c| c.addr == addr)
+                .map(|c| c.display.clone())
+                .unwrap_or_default()
+        };
+
+        for lang in ["en", "ru"] {
+            for (cmd, expected_file, expected_freeze, expect_filter, expect_chart, expect_dv) in [
+                ("file.new_budget", "Monthly_Budget.xlsx", 5u32, true, true, false),
+                ("file.new_tracker", "Task_Tracker.xlsx", 7u32, true, false, true),
+                ("file.new_schedule", "Project_Schedule.xlsx", 7u32, true, false, false),
+            ] {
+                let mut st = StudioState::new_demo();
+                st.settings.language = lang.to_owned();
+                let res = st.dispatch(cmd, json!({})).unwrap();
+                let snap = res.snapshot;
+                assert_eq!(snap.file_name, expected_file, "{lang}/{cmd}");
+                assert_eq!(snap.freeze_rows, expected_freeze, "{lang}/{cmd} freeze");
+                assert_eq!(snap.filter_range.is_some(), expect_filter, "{lang}/{cmd} filter");
+                assert_eq!(!snap.charts.is_empty(), expect_chart, "{lang}/{cmd} chart");
+                assert_eq!(!snap.data_validations.is_empty(), expect_dv, "{lang}/{cmd} dv");
+
+                let errs: Vec<_> = snap
+                    .cells
+                    .iter()
+                    .filter(|c| c.is_error)
+                    .map(|c| format!("{}:{}", c.addr, c.display))
+                    .collect();
+                assert!(errs.is_empty(), "{lang}/{cmd} formula errors: {errs:?}");
+                assert!(
+                    snap.sheets.iter().all(|sh| sh.error_count == 0),
+                    "{lang}/{cmd} sheet error count != 0"
+                );
+
+                match cmd {
+                    "file.new_budget" => {
+                        assert_eq!(cell_disp(&snap, "A5"), "$6,395.00", "{lang} income KPI");
+                        assert_eq!(cell_disp(&snap, "B5"), "$4,427.00", "{lang} expenses KPI");
+                        assert_eq!(cell_disp(&snap, "C5"), "$1,968.00", "{lang} balance KPI");
+                        assert_eq!(cell_disp(&snap, "D5"), "30.8%", "{lang} savings rate KPI");
+                        assert_eq!(snap.charts[0].labels.len(), 9, "{lang} budget chart categories");
+                        assert_eq!(snap.charts[0].series.len(), 2, "{lang} budget chart series");
+                        assert!(snap.cond_rules.len() >= 4, "{lang} budget cond rules");
+                    }
+                    "file.new_tracker" => {
+                        assert_eq!(cell_disp(&snap, "A5"), "13", "{lang} total tasks KPI");
+                        assert_eq!(cell_disp(&snap, "C5"), "5", "{lang} done tasks KPI");
+                        assert_eq!(cell_disp(&snap, "D5"), "3", "{lang} in-progress KPI");
+                        assert_eq!(cell_disp(&snap, "E5"), "7", "{lang} high-priority KPI");
+                        assert_eq!(cell_disp(&snap, "G5"), "38.5%", "{lang} completion KPI");
+                        assert_eq!(snap.data_validations.len(), 2, "{lang} tracker DVs");
+                        assert!(
+                            snap.cells.iter().filter(|c| c.checkbox.is_some()).count() == 13,
+                            "{lang} tracker checkboxes"
+                        );
+                    }
+                    "file.new_schedule" => {
+                        assert_eq!(cell_disp(&snap, "A5"), "11", "{lang} phases KPI");
+                        assert_eq!(cell_disp(&snap, "D5"), "5-Jan-26", "{lang} start KPI");
+                        assert_eq!(cell_disp(&snap, "F5"), "13-Mar-26", "{lang} finish KPI");
+                        assert_eq!(cell_disp(&snap, "I5"), "68", "{lang} span KPI");
+                        assert_eq!(cell_disp(&snap, "M5"), "3", "{lang} milestones KPI");
+                        assert!(
+                            snap.cells.iter().any(|c| c.data_bar_pct.is_some()),
+                            "{lang} schedule progress dataBar"
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+
+                // Save and reload .xlsx round-trip check
+                let path = std::env::temp_dir().join(format!("cleargrid_tpl_{lang}_{expected_file}"));
+                let path_s = path.to_string_lossy().to_string();
+                st.save_path(&path_s).unwrap();
+
+                let mut reopened = StudioState::new_demo();
+                reopened.open_path(&path_s).unwrap();
+                let rsnap = reopened.snapshot();
+                assert_eq!(rsnap.freeze_rows, expected_freeze, "rt {lang}/{cmd} freeze");
+                assert_eq!(rsnap.filter_range.is_some(), expect_filter, "rt {lang}/{cmd} filter");
+                assert_eq!(!rsnap.charts.is_empty(), expect_chart, "rt {lang}/{cmd} chart");
+                assert_eq!(!rsnap.data_validations.is_empty(), expect_dv, "rt {lang}/{cmd} dv");
+                let rerrs: Vec<_> = rsnap
+                    .cells
+                    .iter()
+                    .filter(|c| c.is_error)
+                    .map(|c| format!("{}:{}", c.addr, c.display))
+                    .collect();
+                assert!(rerrs.is_empty(), "rt {lang}/{cmd} formula errors: {rerrs:?}");
+                assert_eq!(
+                    cell_disp(&rsnap, "A5"),
+                    cell_disp(&snap, "A5"),
+                    "rt {lang}/{cmd} A5"
+                );
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
 }

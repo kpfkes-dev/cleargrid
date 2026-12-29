@@ -62,7 +62,15 @@ window.CG_VIEWS = (function () {
     const allVals = series.flatMap((s) => s.values || []);
     const stackedMax = labels.reduce((mx, _, i) => Math.max(mx, series.reduce((acc, s) => acc + Math.max(0, (s.values && s.values[i]) || 0), 0)), 10);
     const rawMax = ch.chartType === "stacked_bar" ? stackedMax : Math.max(10, ...allVals, 1);
-    const maxV = Math.ceil(rawMax / 20) * 20;
+    let maxV;
+    if (rawMax >= 100) {
+      const mag = Math.pow(10, Math.floor(Math.log10(rawMax)));
+      const norm = rawMax / mag;
+      const nice = norm <= 1 ? 1 : norm <= 1.2 ? 1.2 : norm <= 1.6 ? 1.6 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 4 ? 4 : norm <= 5 ? 5 : norm <= 8 ? 8 : 10;
+      maxV = nice * mag;
+    } else {
+      maxV = Math.ceil(rawMax / 20) * 20;
+    }
 
     if (ch.chartType === "pie" || ch.chartType === "doughnut") {
       const vals = (series[0] && series[0].values) || [1];
@@ -186,11 +194,15 @@ window.CG_VIEWS = (function () {
       });
     }
 
+    const xFont = n >= 7 ? 7.6 : 9.5;
+    const xSlice = n >= 8 ? 10 : 12;
     const xLabels = labels.map((l, i) => {
       const x = ch.chartType === "scatter"
         ? padL + (n > 1 ? (pw * i) / (n - 1) : pw / 2)
         : padL + slotW * i + slotW / 2;
-      return `<text x="${x.toFixed(1)}" y="${h - 7}" text-anchor="middle" font-size="9.5" fill="${textCol}">${esc(String(l).slice(0, 12))}</text>`;
+      const txt = String(l);
+      const disp = txt.length > xSlice ? txt.slice(0, xSlice - 1) + "…" : txt;
+      return `<text x="${x.toFixed(1)}" y="${h - 7}" text-anchor="middle" font-size="${xFont}" fill="${textCol}">${esc(disp)}</text>`;
     }).join("");
 
     return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(ch.title)}">${grid}${body}${xLabels}</svg>`;
