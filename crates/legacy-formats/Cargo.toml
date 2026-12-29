@@ -4,9 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+parquet = ["dep:parquet", "dep:arrow-array"]
+
 [dependencies]
 engine-core = { path = "../engine-core" }
 xlsx-io = { path = "../xlsx-io" }
+parquet = { version = "59", default-features = false, features = ["arrow", "snap", "zstd", "flate2-rust_backend"], optional = true }
+arrow-array = { version = "59", default-features = false, optional = true }
 
 [lints]
 workspace = true

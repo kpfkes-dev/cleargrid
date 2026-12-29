@@ -178,14 +178,183 @@ fn sql_workbook_and_external_csv_tsv_and_binary_parquet_probe() {
     assert_eq!(res.rows[0], vec![CellValue::Text("North".into()), CellValue::Number(120.0), CellValue::Number(100.0)]);
     assert_eq!(res.rows[1], vec![CellValue::Text("East".into()), CellValue::Number(80.0), CellValue::Number(90.0)]);
 
-    // Binary Parquet file returns ParquetRequiresPlugin instead of UTF-8 error
+    // Binary Parquet file: without feature `parquet` returns ParquetRequiresPlugin;
+    // with feature `parquet` corrupt PAR1 bytes return an I/O parquet error (not UTF-8 panic).
+    #[cfg(not(feature = "parquet"))]
+    {
+        assert_eq!(
+            SqlTable::from_csv_file("p", &pq_path),
+            Err(SqlError::ParquetRequiresPlugin)
+        );
+        assert_eq!(
+            execute_sql_with_base_dir(&[], "SELECT * FROM 'data.parquet'", Some(&dir)),
+            Err(SqlError::ParquetRequiresPlugin)
+        );
+    }
+    #[cfg(feature = "parquet")]
+    {
+        assert!(matches!(
+            SqlTable::from_csv_file("p", &pq_path),
+            Err(SqlError::Io(_))
+        ));
+        assert!(matches!(
+            execute_sql_with_base_dir(&[], "SELECT * FROM 'data.parquet'", Some(&dir)),
+            Err(SqlError::Io(_))
+        ));
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "parquet")]
+#[test]
+fn sql_reads_real_parquet_codecs_types_and_joins() {
+    use std::sync::Arc;
+
+    use arrow_array::array::{
+        Array, BooleanArray, Date32Array, Date64Array, DictionaryArray, Float32Array, Float64Array,
+        Int16Array, Int32Array, Int64Array, Int8Array, LargeStringArray, NullArray, StringArray,
+        TimestampMicrosecondArray, TimestampMillisecondArray, TimestampNanosecondArray,
+        TimestampSecondArray, UInt16Array, UInt32Array, UInt64Array, UInt8Array,
+    };
+    use arrow_array::types::Int32Type;
+    use arrow_array::RecordBatch;
+    use parquet::arrow::ArrowWriter;
+    use parquet::basic::Compression;
+    use parquet::file::properties::WriterProperties;
+
+    let dir = std::env::temp_dir().join(format!("cleargrid_pq_real_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let dict_cat: DictionaryArray<Int32Type> =
+        ["alpha", "beta", "alpha", "beta"].into_iter().collect();
+
+    let cols: Vec<(&str, Arc<dyn Array>)> = vec![
+        ("region", Arc::new(StringArray::from(vec![Some("North"), Some("South"), Some("North"), None]))),
+        ("note", Arc::new(LargeStringArray::from(vec![Some("ok"), None, Some("fast"), Some("late")]))),
+        ("category", Arc::new(dict_cat)),
+        ("active", Arc::new(BooleanArray::from(vec![Some(true), Some(false), Some(true), None]))),
+        ("qty", Arc::new(Int32Array::from(vec![Some(10), Some(4), Some(6), Some(2)]))),
+        ("i8_v", Arc::new(Int8Array::from(vec![Some(-1), Some(0), Some(2), None]))),
+        ("i16_v", Arc::new(Int16Array::from(vec![Some(-300), Some(10), Some(20), Some(30)]))),
+        ("i64_v", Arc::new(Int64Array::from(vec![Some(1_000_000), Some(2), Some(3), Some(4)]))),
+        ("u8_v", Arc::new(UInt8Array::from(vec![Some(1), Some(2), Some(3), Some(4)]))),
+        ("u16_v", Arc::new(UInt16Array::from(vec![Some(10), Some(20), Some(30), Some(40)]))),
+        ("u32_v", Arc::new(UInt32Array::from(vec![Some(100), Some(200), Some(300), Some(400)]))),
+        ("u64_v", Arc::new(UInt64Array::from(vec![Some(1000), Some(2000), Some(3000), Some(4000)]))),
+        ("f32_v", Arc::new(Float32Array::from(vec![Some(1.5), Some(2.5), None, Some(4.0)]))),
+        ("price", Arc::new(Float64Array::from(vec![Some(5.0), Some(12.5), Some(12.5), Some(5.0)]))),
+        ("d32", Arc::new(Date32Array::from(vec![Some(19723), Some(19724), None, Some(19726)]))), // 2024-01-01..
+        ("d64", Arc::new(Date64Array::from(vec![Some(1_704_067_200_000), None, Some(1_704_153_600_000), Some(1_704_240_000_000)]))),
+        ("ts_s", Arc::new(TimestampSecondArray::from(vec![Some(1_704_067_205), None, Some(1_704_067_210), Some(1_704_067_215)]).with_timezone("UTC"))),
+        ("ts_ms", Arc::new(TimestampMillisecondArray::from(vec![Some(1_704_067_205_250), None, Some(1_704_067_210_000), Some(1_704_067_215_500)]))),
+        ("ts_us", Arc::new(TimestampMicrosecondArray::from(vec![Some(1_704_067_205_123_456), None, Some(1_704_067_210_000_000), Some(1_704_067_215_000_000)]))),
+        ("ts_ns", Arc::new(TimestampNanosecondArray::from(vec![Some(1_704_067_205_000_000_001), None, Some(1_704_067_210_000_000_000), Some(1_704_067_215_000_000_000)]))),
+        ("empty_col", Arc::new(NullArray::new(4))),
+    ];
+    let batch = RecordBatch::try_from_iter(cols).unwrap();
+
+    let codecs = [
+        ("uncompressed.parquet", Compression::UNCOMPRESSED),
+        ("snappy.parquet", Compression::SNAPPY),
+        ("zstd.parquet", Compression::ZSTD(Default::default())),
+        ("gzip.parquet", Compression::GZIP(Default::default())),
+    ];
+
+    for (fname, codec) in codecs {
+        let pq_path = dir.join(fname);
+        let props = WriterProperties::builder()
+            .set_compression(codec)
+            .set_dictionary_enabled(true)
+            .build();
+        let file = std::fs::File::create(&pq_path).unwrap();
+        let mut writer = ArrowWriter::try_new(file, batch.schema(), Some(props)).unwrap();
+        writer.write(&batch).unwrap();
+        writer.close().unwrap();
+
+        // Direct read & type verification
+        let tbl = SqlTable::from_parquet_file("sales", &pq_path).unwrap();
+        assert_eq!(tbl.row_count(), 4, "codec {fname}");
+        assert_eq!(tbl.rows()[0][0], CellValue::Text("North".into()));
+        assert_eq!(tbl.rows()[3][0], CellValue::Empty); // null string
+        assert_eq!(tbl.rows()[0][2], CellValue::Text("alpha".into())); // dictionary
+        assert_eq!(tbl.rows()[0][3], CellValue::Bool(true));
+        assert_eq!(tbl.rows()[1][3], CellValue::Bool(false));
+        assert_eq!(tbl.rows()[3][3], CellValue::Empty); // null bool
+        assert_eq!(tbl.rows()[0][4], CellValue::Number(10.0)); // int32
+        assert_eq!(tbl.rows()[0][5], CellValue::Number(-1.0)); // int8
+        assert_eq!(tbl.rows()[0][6], CellValue::Number(-300.0)); // int16
+        assert_eq!(tbl.rows()[0][7], CellValue::Number(1_000_000.0)); // int64
+        assert_eq!(tbl.rows()[0][8], CellValue::Number(1.0)); // uint8
+        assert_eq!(tbl.rows()[0][9], CellValue::Number(10.0)); // uint16
+        assert_eq!(tbl.rows()[0][10], CellValue::Number(100.0)); // uint32
+        assert_eq!(tbl.rows()[0][11], CellValue::Number(1000.0)); // uint64
+        assert_eq!(tbl.rows()[0][12], CellValue::Number(1.5)); // float32
+        assert_eq!(tbl.rows()[2][12], CellValue::Empty); // null float32
+        assert_eq!(tbl.rows()[0][13], CellValue::Number(5.0)); // float64
+        assert_eq!(tbl.rows()[0][14], CellValue::Text("2024-01-01".into())); // date32
+        assert_eq!(tbl.rows()[0][15], CellValue::Text("2024-01-01".into())); // date64
+        assert_eq!(tbl.rows()[0][16], CellValue::Text("2024-01-01T00:00:05Z".into())); // ts_s UTC
+        assert_eq!(tbl.rows()[0][17], CellValue::Text("2024-01-01T00:00:05.25".into())); // ts_ms
+        assert_eq!(tbl.rows()[0][18], CellValue::Text("2024-01-01T00:00:05.123456".into())); // ts_us
+        assert_eq!(tbl.rows()[0][19], CellValue::Text("2024-01-01T00:00:05.000000001".into())); // ts_ns
+        assert_eq!(tbl.rows()[0][20], CellValue::Empty); // null array
+
+        // SQL SELECT / WHERE / GROUP BY / ORDER BY
+        let grp = execute_sql(
+            &tbl,
+            "SELECT region, SUM(qty) AS total_qty, COUNT(*) AS cnt FROM sales WHERE active = TRUE GROUP BY region ORDER BY total_qty DESC",
+        )
+        .unwrap();
+        assert_eq!(grp.row_count(), 1, "codec {fname}");
+        assert_eq!(
+            grp.rows[0],
+            vec![
+                CellValue::Text("North".into()),
+                CellValue::Number(16.0),
+                CellValue::Number(2.0),
+            ]
+        );
+    }
+
+    // JOIN SNAPPY parquet with CSV via execute_sql_with_base_dir
+    let regions_csv = dir.join("regions.csv");
+    std::fs::write(&regions_csv, "region,manager\nNorth,Alice\nSouth,Bob\n").unwrap();
+    let join_csv = execute_sql_with_base_dir(
+        &[],
+        "SELECT s.region, r.manager, SUM(s.qty) AS total_qty FROM 'snappy.parquet' AS s INNER JOIN 'regions.csv' AS r ON s.region = r.region GROUP BY s.region, r.manager ORDER BY total_qty DESC",
+        Some(&dir),
+    )
+    .unwrap();
+    assert_eq!(join_csv.row_count(), 2);
     assert_eq!(
-        SqlTable::from_csv_file("p", &pq_path),
-        Err(SqlError::ParquetRequiresPlugin)
+        join_csv.rows[0],
+        vec![CellValue::Text("North".into()), CellValue::Text("Alice".into()), CellValue::Number(16.0)]
     );
     assert_eq!(
-        execute_sql_with_base_dir(&[], "SELECT * FROM 'data.parquet'", Some(&dir)),
-        Err(SqlError::ParquetRequiresPlugin)
+        join_csv.rows[1],
+        vec![CellValue::Text("South".into()), CellValue::Text("Bob".into()), CellValue::Number(4.0)]
+    );
+
+    // JOIN SNAPPY parquet with a workbook sheet via execute_sql_workbook
+    let mut pkg = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+    let mut sh = SheetModel::new("Managers");
+    sh.set_cell(CellCoord::new(1, 1).unwrap(), CellValue::Text("region".into()), None);
+    sh.set_cell(CellCoord::new(1, 2).unwrap(), CellValue::Text("lead".into()), None);
+    sh.set_cell(CellCoord::new(2, 1).unwrap(), CellValue::Text("North".into()), None);
+    sh.set_cell(CellCoord::new(2, 2).unwrap(), CellValue::Text("Alice".into()), None);
+    pkg.sheets.push(sh);
+
+    let join_sheet = execute_sql_workbook(
+        &pkg,
+        "SELECT s.region, m.lead, SUM(s.qty) AS total_qty FROM 'snappy.parquet' AS s INNER JOIN Managers AS m ON s.region = m.region GROUP BY s.region, m.lead ORDER BY total_qty DESC",
+        Some(&dir),
+    )
+    .unwrap();
+    assert_eq!(join_sheet.row_count(), 1);
+    assert_eq!(
+        join_sheet.rows[0],
+        vec![CellValue::Text("North".into()), CellValue::Text("Alice".into()), CellValue::Number(16.0)]
     );
 
     let _ = std::fs::remove_dir_all(&dir);

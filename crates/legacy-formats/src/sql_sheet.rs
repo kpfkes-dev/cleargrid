@@ -8,7 +8,7 @@
 //! - `INNER JOIN` / `LEFT [OUTER] JOIN ... ON <left_col> = <right_col>` (including chained joins)
 //! - `WHERE` (`=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, `LIKE`)
 //! - `GROUP BY`, `ORDER BY` (`ASC`/`DESC`), `LIMIT`, `OFFSET`
-//! - Apache Parquet `PAR1` magic detection returning `SqlError::ParquetRequiresPlugin`.
+//! - Apache Parquet `PAR1` reading behind optional Cargo feature `parquet` (otherwise returns `SqlError::ParquetRequiresPlugin`).
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -205,8 +205,10 @@ impl SqlTable {
     }
 
     /// Streams a CSV/TSV file from disk via `BufReader`. Checks raw `PAR1` magic bytes first
-    /// so binary Parquet files report `SqlError::ParquetRequiresPlugin` instead of UTF-8 error.
+    /// so binary Parquet files either delegate to the Arrow Parquet reader (with feature `parquet`)
+    /// or report `SqlError::ParquetRequiresPlugin` instead of a UTF-8 error.
     pub fn from_csv_file(name: impl Into<String>, path: impl AsRef<Path>) -> Result<Self, SqlError> {
+        let name = name.into();
         let path = path.as_ref();
         let mut probe = [0u8; 4];
         let mut file = File::open(path).map_err(|e| SqlError::Io(e.to_string()))?;
@@ -215,7 +217,7 @@ impl SqlTable {
             return Err(SqlError::Syntax("empty CSV file".to_owned()));
         }
         if is_parquet_magic(&probe[..probe_len]) {
-            return Err(SqlError::ParquetRequiresPlugin);
+            return Self::from_parquet_file(name, path);
         }
 
         // Re-open so BufReader starts at byte 0 cleanly without needing Seek.
@@ -262,10 +264,30 @@ impl SqlTable {
             buf.clear();
         }
         Ok(Self {
-            name: name.into(),
+            name,
             columns,
             rows,
         })
+    }
+
+    /// Reads an Apache Parquet file (`PAR1`) into a `SqlTable` when built with the optional
+    /// `parquet` feature. Without that feature, returns `SqlError::ParquetRequiresPlugin`.
+    #[cfg(feature = "parquet")]
+    pub fn from_parquet_file(
+        name: impl Into<String>,
+        path: impl AsRef<Path>,
+    ) -> Result<Self, SqlError> {
+        parquet_reader::read_parquet_table(name.into(), path.as_ref())
+    }
+
+    /// Reads an Apache Parquet file (`PAR1`) into a `SqlTable` when built with the optional
+    /// `parquet` feature. Without that feature, returns `SqlError::ParquetRequiresPlugin`.
+    #[cfg(not(feature = "parquet"))]
+    pub fn from_parquet_file(
+        _name: impl Into<String>,
+        _path: impl AsRef<Path>,
+    ) -> Result<Self, SqlError> {
+        Err(SqlError::ParquetRequiresPlugin)
     }
 
     /// Builds a `SqlTable` from a workbook `SheetModel` (row 1 = headers, rows 2..N = data).
@@ -1398,4 +1420,204 @@ fn split_keyword(haystack: &str, kw: &str) -> Vec<String> {
     }
     out.push(rest.to_owned());
     out
+}
+
+#[cfg(feature = "parquet")]
+mod parquet_reader {
+    use std::fs::File;
+    use std::path::Path;
+
+    use arrow_array::array::{
+        Array, BooleanArray, Date32Array, Date64Array, DictionaryArray, Float32Array, Float64Array,
+        Int16Array, Int32Array, Int64Array, Int8Array, LargeStringArray, NullArray, StringArray,
+        StringViewArray, TimestampMicrosecondArray, TimestampMillisecondArray,
+        TimestampNanosecondArray, TimestampSecondArray, UInt16Array, UInt32Array, UInt64Array,
+        UInt8Array,
+    };
+    use arrow_array::types::{
+        Int16Type, Int32Type, Int64Type, Int8Type, UInt16Type, UInt32Type, UInt64Type, UInt8Type,
+    };
+    use engine_core::CellValue;
+    use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+
+    use super::{SqlError, SqlTable};
+
+    pub(super) fn read_parquet_table(name: String, path: &Path) -> Result<SqlTable, SqlError> {
+        let file = File::open(path).map_err(|e| SqlError::Io(format!("parquet open error: {e}")))?;
+        let builder = ParquetRecordBatchReaderBuilder::try_new(file)
+            .map_err(|e| SqlError::Io(format!("parquet read error: {e}")))?;
+        let schema = builder.schema().clone();
+        let columns: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
+        let reader = builder
+            .build()
+            .map_err(|e| SqlError::Io(format!("parquet reader build error: {e}")))?;
+
+        let mut rows: Vec<Vec<CellValue>> = Vec::new();
+        for batch_res in reader {
+            let batch =
+                batch_res.map_err(|e| SqlError::Io(format!("parquet batch error: {e}")))?;
+            let num_rows = batch.num_rows();
+            let num_cols = batch.num_columns();
+            rows.reserve(num_rows);
+            for r in 0..num_rows {
+                let mut row = Vec::with_capacity(num_cols);
+                for c in 0..num_cols {
+                    row.push(array_value_to_cell(batch.column(c).as_ref(), r));
+                }
+                rows.push(row);
+            }
+        }
+
+        Ok(SqlTable::new(name, columns, rows))
+    }
+
+    fn array_value_to_cell(array: &dyn Array, row: usize) -> CellValue {
+        if array.is_null(row) {
+            return CellValue::Empty;
+        }
+        let any = array.as_any();
+
+        if any.downcast_ref::<NullArray>().is_some() {
+            return CellValue::Empty;
+        }
+        if let Some(a) = any.downcast_ref::<BooleanArray>() {
+            return CellValue::Bool(a.value(row));
+        }
+        if let Some(a) = any.downcast_ref::<Int8Array>() {
+            return CellValue::number(a.value(row) as f64);
+        }
+        if let Some(a) = any.downcast_ref::<Int16Array>() {
+            return CellValue::number(a.value(row) as f64);
+        }
+        if let Some(a) = any.downcast_ref::<Int32Array>() {
+            return CellValue::number(a.value(row) as f64);
+        }
+        if let Some(a) = any.downcast_ref::<Int64Array>() {
+            return CellValue::number(a.value(row) as f64);
+        }
+        if let Some(a) = any.downcast_ref::<UInt8Array>() {
+            return CellValue::number(a.value(row) as f64);
+        }
+        if let Some(a) = any.downcast_ref::<UInt16Array>() {
+            return CellValue::number(a.value(row) as f64);
+        }
+        if let Some(a) = any.downcast_ref::<UInt32Array>() {
+            return CellValue::number(a.value(row) as f64);
+        }
+        if let Some(a) = any.downcast_ref::<UInt64Array>() {
+            return CellValue::number(a.value(row) as f64);
+        }
+        if let Some(a) = any.downcast_ref::<Float32Array>() {
+            return CellValue::number(a.value(row) as f64);
+        }
+        if let Some(a) = any.downcast_ref::<Float64Array>() {
+            return CellValue::number(a.value(row));
+        }
+        if let Some(a) = any.downcast_ref::<StringArray>() {
+            return CellValue::Text(a.value(row).to_owned());
+        }
+        if let Some(a) = any.downcast_ref::<LargeStringArray>() {
+            return CellValue::Text(a.value(row).to_owned());
+        }
+        if let Some(a) = any.downcast_ref::<StringViewArray>() {
+            return CellValue::Text(a.value(row).to_owned());
+        }
+        if let Some(a) = any.downcast_ref::<Date32Array>() {
+            return CellValue::Text(format_date_days(a.value(row) as i64));
+        }
+        if let Some(a) = any.downcast_ref::<Date64Array>() {
+            return CellValue::Text(format_timestamp_millis(a.value(row), None, true));
+        }
+        if let Some(a) = any.downcast_ref::<TimestampSecondArray>() {
+            return CellValue::Text(format_timestamp_parts(a.value(row), 0, 0, a.timezone()));
+        }
+        if let Some(a) = any.downcast_ref::<TimestampMillisecondArray>() {
+            return CellValue::Text(format_timestamp_millis(a.value(row), a.timezone(), false));
+        }
+        if let Some(a) = any.downcast_ref::<TimestampMicrosecondArray>() {
+            let v = a.value(row);
+            let secs = v.div_euclid(1_000_000);
+            let micros = v.rem_euclid(1_000_000) as u32;
+            return CellValue::Text(format_timestamp_parts(secs, micros, 6, a.timezone()));
+        }
+        if let Some(a) = any.downcast_ref::<TimestampNanosecondArray>() {
+            let v = a.value(row);
+            let secs = v.div_euclid(1_000_000_000);
+            let nanos = v.rem_euclid(1_000_000_000) as u32;
+            return CellValue::Text(format_timestamp_parts(secs, nanos, 9, a.timezone()));
+        }
+
+        macro_rules! try_dict {
+            ($($kt:ty),+ $(,)?) => {
+                $(
+                    if let Some(d) = any.downcast_ref::<DictionaryArray<$kt>>() {
+                        let raw_key = d.keys().value(row);
+                        return match usize::try_from(raw_key) {
+                            Ok(key_idx) if key_idx < d.values().len() => {
+                                array_value_to_cell(d.values().as_ref(), key_idx)
+                            }
+                            _ => CellValue::Empty,
+                        };
+                    }
+                )+
+            };
+        }
+        try_dict!(
+            Int8Type, Int16Type, Int32Type, Int64Type, UInt8Type, UInt16Type, UInt32Type,
+            UInt64Type
+        );
+
+        CellValue::Text(format!("<unsupported:{:?}>", array.data_type()))
+    }
+
+    /// Howard Hinnant's proleptic Gregorian `civil_from_days` algorithm (zero deps).
+    fn civil_from_days(days_since_unix_epoch: i64) -> (i64, u32, u32) {
+        let z = days_since_unix_epoch + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097) as u64;
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+        let y = yoe as i64 + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let d = doy - (153 * mp + 2) / 5 + 1;
+        let m = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = if m <= 2 { y + 1 } else { y };
+        (year, m as u32, d as u32)
+    }
+
+    fn format_date_days(days: i64) -> String {
+        let (y, m, d) = civil_from_days(days);
+        format!("{y:04}-{m:02}-{d:02}")
+    }
+
+    fn format_timestamp_millis(ms: i64, tz: Option<&str>, date_only_if_midnight: bool) -> String {
+        let secs = ms.div_euclid(1_000);
+        let rem_ms = ms.rem_euclid(1_000) as u32;
+        if date_only_if_midnight && secs.rem_euclid(86_400) == 0 && rem_ms == 0 {
+            return format_date_days(secs.div_euclid(86_400));
+        }
+        format_timestamp_parts(secs, rem_ms, 3, tz)
+    }
+
+    fn format_timestamp_parts(secs: i64, frac: u32, frac_width: usize, tz: Option<&str>) -> String {
+        let days = secs.div_euclid(86_400);
+        let sec_of_day = secs.rem_euclid(86_400) as u32;
+        let hour = sec_of_day / 3600;
+        let minute = (sec_of_day % 3600) / 60;
+        let second = sec_of_day % 60;
+        let (y, m, d) = civil_from_days(days);
+        let suffix = match tz {
+            Some(t) if t.eq_ignore_ascii_case("UTC") || t == "+00:00" => "Z",
+            _ => "",
+        };
+        if frac == 0 || frac_width == 0 {
+            format!("{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}{suffix}")
+        } else {
+            let frac_full = format!("{frac:0width$}", width = frac_width);
+            let frac_trimmed = frac_full.trim_end_matches('0');
+            format!(
+                "{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}.{frac_trimmed}{suffix}"
+            )
+        }
+    }
 }

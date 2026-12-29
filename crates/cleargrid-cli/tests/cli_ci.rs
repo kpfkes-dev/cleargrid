@@ -336,5 +336,53 @@ B3 s Bob
     fs::write(&pq, b"PAR1\x00\xff").expect("write parquet");
     let pq_out = run_cli(&["sql", pq.to_str().unwrap(), "SELECT * FROM data"]);
     assert_eq!(pq_out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&pq_out.stderr).contains("Parquet"));
+    let pq_err = String::from_utf8_lossy(&pq_out.stderr);
+    #[cfg(not(feature = "parquet"))]
+    assert!(pq_err.contains("Parquet"), "unexpected stderr: {pq_err}");
+    #[cfg(feature = "parquet")]
+    assert!(
+        pq_err.to_ascii_lowercase().contains("parquet"),
+        "unexpected stderr: {pq_err}"
+    );
+}
+
+#[cfg(feature = "parquet")]
+#[test]
+fn sql_subcommand_reads_real_snappy_parquet_and_joins_csv() {
+    let dir = TempDir::new("sql_parquet_cli");
+    let regions_csv = dir.path("regions.csv");
+    fs::write(&regions_csv, "region,manager\nNorth,Alice\nSouth,Bob\n").expect("write csv");
+
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("sales_snappy.parquet");
+    let pq_copy = dir.path("data.parquet");
+    fs::copy(&fixture, &pq_copy).expect("copy snappy parquet fixture");
+
+    // GROUP BY + ORDER BY markdown
+    let md = run_cli(&[
+        "sql",
+        pq_copy.to_str().unwrap(),
+        "SELECT region, SUM(qty) AS total_qty FROM data GROUP BY region ORDER BY total_qty DESC",
+        "--format",
+        "markdown",
+    ]);
+    assert_eq!(md.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&md.stderr));
+    let md_out = String::from_utf8_lossy(&md.stdout);
+    assert!(md_out.contains("| North | 16 |"), "stdout: {md_out}");
+    assert!(md_out.contains("| South | 4 |"), "stdout: {md_out}");
+
+    // JOIN parquet with CSV in temp dir
+    let join_out = run_cli(&[
+        "sql",
+        pq_copy.to_str().unwrap(),
+        "SELECT d.region, r.manager, d.category, d.qty FROM data AS d INNER JOIN 'regions.csv' AS r ON d.region = r.region WHERE d.active = TRUE ORDER BY d.qty DESC",
+        "--format",
+        "tsv",
+    ]);
+    assert_eq!(join_out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&join_out.stderr));
+    let tsv = String::from_utf8_lossy(&join_out.stdout);
+    assert!(tsv.contains("North\tAlice\talpha\t10"), "stdout: {tsv}");
+    assert!(tsv.contains("North\tAlice\talpha\t6"), "stdout: {tsv}");
 }
