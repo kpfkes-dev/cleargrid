@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "tables-charts"
 version.workspace = true
 edition.workspace = true

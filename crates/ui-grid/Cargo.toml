@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "ui-grid"
 version.workspace = true
 edition.workspace = true

@@ -2023,7 +2023,9 @@
           </div>
         </div>
         <div class="chart-body">${renderChartSvg(ch, dark)}
-          <div class="chart-legend">${(ch.series || []).map((sr) => `<span><i class="chart-dot" style="background:${sr.color}"></i>${esc(sr.name)}</span>`).join("")}</div>
+          <div class="chart-legend">${(ch.chartType === "pie" || ch.chartType === "doughnut")
+            ? (ch.labels || []).map((lbl, i) => `<span><i class="chart-dot" style="background:${["#0F7643", "#2563EB", "#D97706", "#7C3AED", "#DC2626", "#0D9488"][i % 6]}"></i>${esc(lbl)}</span>`).join("")
+            : (ch.series || []).map((sr) => `<span><i class="chart-dot" style="background:${sr.color}"></i>${esc(sr.name)}</span>`).join("")}</div>
         </div>
         <div class="chart-selection" aria-hidden="true"></div>
         ${CHART_HANDLES.map(([dir, cur]) => `<span class="chart-handle ${dir}" data-chart-resize="${ch.id}" data-resize-dir="${dir}" style="cursor:${cur}" aria-hidden="true"></span>`).join("")}

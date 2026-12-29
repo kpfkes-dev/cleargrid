@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "i18n-locales"
 version.workspace = true
 edition.workspace = true

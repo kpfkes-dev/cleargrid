@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "auditing-views"
 version.workspace = true
 edition.workspace = true

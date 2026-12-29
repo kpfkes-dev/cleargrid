@@ -5616,10 +5616,10 @@ impl StudioState {
                             "pie" => 2,
                             _ => 0,
                         },
-                        r0: b.0,
-                        c0: b.1,
-                        r1: b.2,
-                        c1: b.3,
+                        r0: b.0 + 1,
+                        c0: b.1 + 1,
+                        r1: b.2 + 1,
+                        c1: b.3 + 1,
                         pos_x: ch.x,
                         pos_y: ch.y,
                         width: ch.w,
@@ -5721,7 +5721,7 @@ impl StudioState {
         }
     }
 
-    fn from_workbook_package(&mut self, pkg: &WorkbookPackage) {
+    pub fn from_workbook_package(&mut self, pkg: &WorkbookPackage) {
         self.sheets_order.clear();
         self.extras.clear();
         self.pkg_kind = pkg.kind;
@@ -5874,7 +5874,12 @@ impl StudioState {
                     title: ch.title.clone(),
                     subtitle: sh.name.clone(),
                     chart_type: ctype.to_owned(),
-                    range: range_a1(ch.r0, ch.c0, ch.r1, ch.c1),
+                    range: range_a1(
+                        ch.r0.saturating_sub(1),
+                        ch.c0.saturating_sub(1),
+                        ch.r1.saturating_sub(1),
+                        ch.c1.saturating_sub(1),
+                    ),
                     x: ch.pos_x,
                     y: ch.pos_y,
                     w: ch.width.max(260.0),

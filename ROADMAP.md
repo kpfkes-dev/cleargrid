@@ -1,49 +1,64 @@
 # ClearGrid Roadmap
 
-Progress: **Completed: 14/14 Base + `agent-bridge` + `cleargrid-desktop` + `cleargrid-studio` Phase 4 (`505` functions in Studio catalog, `50/50` Excel COM parity harness, `9/9` Studio locales at `492/492` keys)**
+Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 prototypes) | `172 passed, 0 failed, 1 ignored` (`83` test targets, `173` `#[test]` attrs) | `505` catalog functions | `591/591` i18n keys (`9/9` locales) | `50/50 MATCH, 0 DIFF` Excel COM parity | `100/100` dirty `.xlsx` open/save/Excel reopen (`92/100` formula parity, `0` panics)**
 
-## Phase 0 — Bootstrap
+## Versioning Policy
+- Current workspace version: **`v0.3.0-alpha`** (`Cargo.toml` + `crates/cleargrid-studio/tauri.conf.json`).
+- Releases stay on **`v0.x.y-alpha`** (and later `beta`/`rc`) until stable production readiness.
+- Historical tags `v1.0.0`, `v1.0.1`, `v1.1.0`, and `v1.2.0` (2026-12-25) are archived early experiments. They are intentionally preserved as git history and do not represent a stable v1 release.
+
+## Next Priorities (Active Focus)
+1. [ ] **Split Studio monoliths:** decompose `crates/cleargrid-studio/src/studio_state.rs` (`6,015` lines) and `crates/cleargrid-studio/ui/app.js` (`3,869` lines) into focused modules without changing behavior.
+2. [ ] **`<canvas>` grid renderer in Studio:** replace DOM `<table>` rendering to remove WebView2 layout reflow limits and reach locked 60+ FPS scrolling.
+3. [ ] **Real public `.xlsx` corpus:** expand verification beyond the 100 clean-room generated stress workbooks with redistributable real-world `.xlsx` files.
+4. [ ] **Core corpus parity gaps (closes remaining 8/100 diffs):**
+   - [ ] Structured table references (`Table[Column]`) in ListObject formulas (5 files).
+   - [ ] `INDIRECT` / `OFFSET` range and blank-reference semantics (2 files).
+   - [ ] `SUBTOTAL(109)` over hidden rows and preserving `hidden_rows` / `hidden_cols` / `merges` on Studio open and round-trip (2 files).
+5. [ ] **Display formatting parity (`66/90` strict):** apply date/time/duration number formats to formula results and handle locale-aware decimal/thousands display cleanly.
+
+## Phase 0 - Bootstrap
 - [x] Git repository, `.gitignore`, workspace scaffold, clean-room agents/rules, oracle runner, README, licenses
 
-## Phase 1 — Maximum Clean-Room Parity (14 Modules)
-- [x] `engine-core` — Sparse tiled grid (`1,048,576 x 16,384`), sheets, `CellValue`, A1/R1C1, 3D refs, named ranges (`5/5 conformance tests`, `51/51 oracle vectors`, `0 mismatches`)
-- [x] `formula-parser` — Lexer, AST, precedence, `@` implicit intersection, array literals, structured refs (`4/4 conformance tests`, `52/52 oracle vectors`, `0 mismatches`)
-- [x] `calc-graph` — Dependency DAG, topological/parallel wave eval, cycles, iterative mode, volatility, spill (`6/6 conformance tests`, `41/41 oracle vectors`, `0 mismatches`)
-- [x] `functions-core` — Core 10-category registry (~130 built-in functions, zero stubs) (`3/3 conformance tests`, `69/69 oracle vectors`, `0 mismatches`)
-- [x] `functions-core-extended-pack` — Added `extended.rs`..`extended_pack5.rs`: **505 catalog functions** in Studio (`>= 478` parity floor), including `BESSELY`/`BESSELK`, full `IM*` complex suite, `BIN2*`/`OCT2*`/`DEC2*`/`HEX2*`, matrix ops (`MMULT`/`MDETERM`/`MINVERSE`/`MUNIT`), bond/coupon financial suite, full statistical distributions & legacy aliases, `REGEXTEST`/`REGEXEXTRACT`/`REGEXREPLACE`, 12 Database `D*`, nested `LET`/`LAMBDA`, eta-reduced `GROUPBY`/`PIVOTBY`, dynamic arrays, `FILTERXML`, sandboxed offline `WEBSERVICE`/`IMPORT*` (`13/13 conformance tests`, `69/69 oracle vectors`, `0 mismatches`)
-- [x] `i18n-locales` — Multi-language UI, bidirectional localized formulas, RTL mirroring, CJK/IME, CLDR separators (`2/2 conformance tests`, `46/46 oracle vectors`, `0 mismatches`)
-- [x] `xlsx-io` — ECMA-376 `.xlsx`/`.xltx` ZIP (method 0 & method 8 DEFLATE read/write) + `xl/sharedStrings.xml` + `xl/metadata.xml` (`cm`), security guards, passthrough of common OOXML parts (`6/6 conformance tests`, `42/42 oracle vectors`, `0 mismatches`)
-- [x] `xlsx-deflate-write-xmlmaps` — Pure-Rust RFC 1951 DEFLATE (fixed-Huffman LZ77) compress on write, `write_zip_deflate`, `xl/xmlMaps.xml` parser, CFB magic detection & `[MS-OFFCRYPTO]` Agile `EncryptionInfo` XML descriptor reader (`3/3 conformance tests`, `>=3x` XML compression)
-- [x] `xlsx-agile-aes256-decrypt` — `[MS-OFFCRYPTO]` §2.3.4.10–§2.3.4.15 Agile Encryption (AES-256-CBC / SHA-512 / 4096-byte segment IVs / CFB container) via audited RustCrypto (`aes`, `cbc`, `sha2`, `cfb`, `base64`, `#![forbid(unsafe_code)]`) (`1/1 end-to-end multi-segment conformance test`)
-- [x] `legacy-formats` — CSV/TSV/Fixed-Width (encoding/delimiter sniff, RFC-4180, type inference), SpreadsheetML 2003 XML, BIFF8 RK/record framing, XLSB VLQ ID/len, ODS cell value typing (`2/2 conformance tests`, `45/45 oracle vectors`, `0 mismatches`)
-- [x] `formatting-print-review` — 4-section number format engine, conditions, colors, dates/elapsed `[h]:mm:ss`, metric-compatible font fallbacks, print headers/footers & page count, protection & threaded comments (`2/2 conformance tests`, `41/41 oracle vectors`, `0 mismatches`)
-- [x] `settings-engine` — App & workbook options (calc mode, iterative, A1/R1C1, 1900/1904, recovery, themes, keybinds) (`3/3 conformance tests`, `40/40 oracle vectors`, `0 mismatches`)
-- [x] `analytics-solver` — Goal Seek, Data Tables, Scenario Manager, Solver (Simplex/NLP), Analysis ToolPak (`3/3 conformance tests`, `41/41 oracle vectors`, `0 mismatches`)
-- [x] `solver-phase1-nlp-integer` — Two-Phase Simplex (`<=`/`>=`/`=`/negative-RHS), MILP/Binary branch-and-bound, box-constrained NLP projected gradient (`3/3 conformance tests`)
-- [x] `auditing-views` — Precedents/dependents, Show Formulas, Evaluate Formula, Watch Window, error flags, views, status aggregates (`3/3 conformance tests`, `37/37 oracle vectors`, `0 mismatches`)
-- [x] `evaluate-formula-stepper` — Step-by-step sub-expression reduction tracer for Evaluate Formula / X-Ray Debugger (`2/2 conformance tests`)
-- [x] `ui-grid` — Headless virtualized grid model, ribbon UX, Command Palette, formula bar, Flash Fill, checkboxes, shortcuts (`3/3 conformance tests`, `32/32 oracle vectors`, `0 mismatches` — headless core)
-- [x] `cleargrid-studio` (Phase 4) — Tauri v2 + WebView2 offline UI (`#![forbid(unsafe_code)]`, 505 catalog functions, OS clipboard TSV integration, dynamic array spill + `#SPILL!` blocking, 2D row+column virtualization: `15.7 → 34.8–40.5 FPS` on `1000×50` jump-scroll, `27.64 MB` host / `387.01 MB` WS / `248.57 MB` Private WebView2 tree, `9/9` locales at `492/492` keys incl. Arabic RTL chrome, `50/50` parity harness, Windows + experimental Linux AppImage CI)
-- [x] `ui-grid-gpu-window` — Native OS window (`crates/cleargrid-desktop`, `winit 0.30` + `softbuffer 0.4` + `fontdue 0.9`, `#![forbid(unsafe_code)]`), full Phase 2 desktop integration (`app_model.rs`: `Workbook`, `CommandHistory`, `CalcEngine`, `UdfRegistry`, `audit_workbook_risk` Risk badge, `xray_trace_formula`, `BridgeSession` PR diff, `.xlsx`/`.cgrid` open/save via CLI/drag-and-drop/`Ctrl+O`/`Ctrl+S`/`Ctrl+Z`/`Ctrl+Y`/`Ctrl+D`/`Ctrl+B`/`F5`): `2.515 MB` stripped binary, `614.8 FPS` scroll bench (`1.63 ms/frame`), `37.75 MB` WorkingSet / `26.08 MB` Private idle RAM (`< 40 MB` PASS)
-- [x] `tables-charts` — Tables, AutoFilter, Data Validation, CondFmt (`priority`/`stopIfTrue`/`dxf`), Pivot Tables, Slicers, Sparklines, Charts (`3/3 conformance tests`, `33/33 oracle vectors`, `0 mismatches`)
-- [x] `parity-hardening` — Stress/fuzz suite, 100k+ row & 100MB+ `.xlsx` benchmarks, cold-start/RAM/binary size gates, gap sweep (`3/3 hardening tests`, `628/628 oracle vectors across 14 modules`, `0 mismatches`, `0 stubs`, `560.5 KB` stripped binary, `10.4 ms` avg cold start, `59.27 ms` 100k CSV)
-- [x] `phase1-audit-hardening` — Exact ECMA-376 `DAYS360` (30U/360 & 30E/360) and coupon schedule (`basis` 0–4, `0`-day tolerance), `#NUM!` propagation in `year_frac`, native JSON 2D arrays in `cleargrid-cli` & `oracle_diff.py`, real `LAMBDA` closures for `MAP`/`REDUCE`/`SCAN`/`BYROW`/`BYCOL`/`MAKEARRAY`, live sheet context in `calc-graph` (`ROW`/`COLUMN`/`ISREF`/`ISFORMULA`/`FORMULATEXT`/`OFFSET`/`INDIRECT`), runtime clock/RNG with `CLEARGRID_DETERMINISTIC=1`, and honest audit in `docs/excel_parity_audit.md`
+## Phase 1 - Core Parity (14 Modules + Studio/Desktop)
+- [x] `engine-core` - Sparse tiled grid (`1,048,576 x 16,384`), sheets, `CellValue`, A1/R1C1, 3D refs, named ranges
+- [x] `formula-parser` - Lexer, AST, precedence, `@` implicit intersection, array literals, structured ref syntax
+- [x] `calc-graph` - Dependency DAG, topological/parallel wave eval, cycles, iterative mode, volatility, spill
+- [x] `functions-core` - Core 10-category registry + extended packs: **505 unique catalog functions** (`crates/cleargrid-desktop/src/fn_catalog.rs`)
+- [x] `i18n-locales` - Multi-language UI, bidirectional localized formulas, RTL mirroring, CJK/IME, CLDR separators (`9/9` Studio locales at `591/591` keys)
+- [x] `xlsx-io` - ECMA-376 `.xlsx`/`.xltx` ZIP (method 0 & method 8 DEFLATE read/write), `sharedStrings.xml`, `metadata.xml`, security guards, common OOXML passthrough, `xmlMaps.xml`, `[MS-OFFCRYPTO]` Agile AES-256-CBC decryption
+- [x] `legacy-formats` - CSV/TSV/Fixed-Width, SpreadsheetML 2003 XML, BIFF8 framing, XLSB VLQ framing, ODS value typing
+- [x] `formatting-print-review` - 4-section number format engine, conditions, colors, dates/elapsed `[h]:mm:ss`, font fallbacks, print headers/footers, protection & threaded comments
+- [x] `settings-engine` - App & workbook options (calc mode, iterative, A1/R1C1, 1900/1904, recovery, themes, keybinds)
+- [x] `analytics-solver` - Goal Seek, Data Tables, Scenario Manager, Solver (Two-Phase Simplex, MILP/Binary branch-and-bound, box-constrained NLP), Analysis ToolPak
+- [x] `auditing-views` - Precedents/dependents, Show Formulas, Evaluate Formula stepper, Watch Window, error flags, views, status aggregates
+- [x] `ui-grid` - Headless virtualized grid model, ribbon UX, Command Palette, formula bar, Flash Fill, checkboxes, shortcuts
+- [x] `tables-charts` - Tables, AutoFilter, Data Validation, CondFmt (`priority`/`stopIfTrue`/`dxf`), Pivot Tables, Slicers, Sparklines, Charts
+- [x] `agent-bridge` - Built-in MCP server + JSON-RPC API (`read_only` default, undoable transactional edits)
+- [x] `cleargrid-studio` - Primary Tauri v2 offline UI (`#![forbid(unsafe_code)]`, `505` functions, OS clipboard TSV, dynamic array spill, 2D row+column virtualization, `9/9` locales at `591/591` keys, Windows + Linux AppImage CI with `Categories=Office;Spreadsheet;`)
+- [x] `cleargrid-desktop` - Experimental lightweight `egui`/`glow` desktop client sharing the core engine
+- [x] `parity-hardening` - Stress/fuzz suite, `50/50 MATCH, 0 DIFF` black-box `EXCEL.EXE` COM parity harness, `phase1-audit-hardening`
+- [x] **Corpus Wave 1 (`docs/xlsx_corpus_100_report.md`)** - `100/100` open without errors (`0` panics), `100/100` round-trip saved, `100/100` reopened in live `EXCEL.EXE` (`CorruptLoad=0`), `92/100` formula value parity (`fix/corpus-wave-1`, merged at `dfbadd2`)
+- [x] **UI Parity Wave 1 (`feat/ui-parity-wave1`, merged at `3850216`)** - 19-item Borders menu (presets + draw/erase + color/style submenus + More Borders), `.b-edge` shared border edges, 4-tier color palette, live number format previews, selection mini-toolbar, freeze divider `#666666`
 
-## Additional Modules (Integrated in Phase 1 Track)
-- [x] `agent-bridge` — Built-in MCP server + JSON-RPC API (`read_only` default, undoable transactional edits) (`3/3 conformance tests`, `13/13 oracle vectors`, `0 mismatches`)
+## Phase 2 - Formula Auditing & Safe Editing (Shipped in Core / Studio)
+- [x] Agent Sandbox Branches & PR-style diff review (`Accept / Reject`) - `crates/agent-bridge/src/sandbox.rs`
+- [x] X-Ray Formula Debugger & recalc heatmap - `crates/auditing-views/src/xray.rs`, `crates/calc-graph/src/graph.rs`
+- [x] Non-linear time-travel history (event-sourced `Command` log) - `crates/engine-core/src/history.rs`
+- [x] Native `SQL` sheet over streaming CSV (`PAR1` Parquet fails cleanly) - `crates/legacy-formats/src/sql_sheet.rs`
+- [x] Instant Workbook Risk X-Ray (1-second audit on open) - `crates/auditing-views/src/risk_xray.rs`
+- [x] Git-diffable `.cgrid` format - `crates/xlsx-io/src/cgrid.rs`
+- [x] Sandboxed WASM / local Python custom function validator - `crates/agent-bridge/src/udf_sandbox.rs`
 
-## Phase 2 — Beyond Parity (Locked until Phase 1 = 100%)
-- [x] Agent Sandbox Branches & PR-style diff review (`Accept / Reject`) — `crates/agent-bridge/src/sandbox.rs` (`create_branch`, `branch_set_cell`, `branch_clear_cell`, `branch_get_cell`, `diff_branch` with formula/error/dependent/conflict tracking, atomic `accept_branch` as 1 Undo/Redo entry, `reject_branch`, `accept_branch_cells`/`accept_branch_range`, MCP JSON-RPC wired; `7/7` conformance tests, `13/13` oracle vectors, `0 mismatches`)
-- [x] X-Ray Formula Debugger & recalc heatmap — `crates/auditing-views/src/xray.rs` (`xray_trace_formula` expanding live refs/ranges/nested calls/`LET`/`LAMBDA` + exact `error_origin` + JSON), `crates/calc-graph/src/graph.rs` (`CellMetrics`, `cell_metrics`, `recalc_heatmap`, `heatmap_to_json`, live `current_cell`/`get_cell_formula`), wired into `agent-bridge` (`18` MCP tools) and `cleargrid-cli` (`xray_formula`/`recalc_heatmap`)
-- [x] Non-linear time-travel history (event-sourced `Command` log) — `crates/engine-core/src/history.rs` (`CommandHistory` DAG, non-destructive branching on edit after undo, LCA `checkout`, named snapshots, `blame_cell`, `export_log_json`; `2/2` conformance tests)
-- [x] Native `SQL` sheet over million-row CSV / Parquet — `crates/legacy-formats/src/sql_sheet.rs` (streaming `SqlTable::from_csv_file`, `execute_sql`: `SELECT`/`WHERE`/`AND`/`OR`/`LIKE`/`GROUP BY`/`ORDER BY`/`LIMIT`/`OFFSET`, `COUNT`/`SUM`/`AVG`/`MIN`/`MAX`, `PAR1` Parquet magic detection failing cleanly with `ParquetRequiresPlugin`; `2/2` conformance tests)
-- [x] Instant Workbook Risk X-Ray (1-second audit on open) — `crates/auditing-views/src/risk_xray.rs` (`audit_workbook_risk`, scored `RiskReport` with errors, iterative DFS circular refs, volatile functions, external/network links, hardcoded constants, hidden sheets, JSON output; `2/2` conformance tests)
-- [x] Git-diffable `.cgrid` format — `crates/xlsx-io/src/cgrid.rs` (canonical sorted LF-only `.cgrid` v1 format, `export_cgrid`/`import_cgrid` byte-identical round-trip, `diff_cgrid`; `2/2` conformance tests)
-- [x] Sandboxed WASM / local Python custom functions — `crates/agent-bridge/src/udf_sandbox.rs` (`UdfRegistry` implementing `FunctionHandler`, native Rust UDFs, WASM magic/LEB128/import capability validator blocking WASI, fail-closed isolated `python -I` UDF runner; `3/3` conformance tests)
+## Phase 3 - Planned / Experimental (Not Wired)
+> Standalone prototype crates exist in `Cargo.toml` with `3` unit tests each, but none of them are referenced by `cleargrid-studio`, `cleargrid-desktop`, or `cleargrid-cli`.
 
-## Phase 3 — Separate Engines (Post-Phase 1)
-- [x] `cleargrid-vba` — `[MS-VBAL]` / `[MS-OVBA]` sandboxed macro VM + Office Scripts host API (`crates/cleargrid-vba`: `ovba.rs` §2.4.1 decompressor with bomb guard, `ast.rs`/`parser.rs` `Option Explicit`/`Sub`/`Function`/`Dim`/`If`/`For`/`Do While`/`Cells`/`Range`, `vm.rs` sandbox blocking `Shell`/`CreateObject`/`Kill`/`Open` with step/depth/write limits, `scripts.rs` Office Scripts action host API; `#![forbid(unsafe_code)]`, `3/3` conformance tests)
-- [x] `cleargrid-etl` — Power Query M lazy ETL engine (`crates/cleargrid-etl`: `table.rs` RFC-4180 CSV loader & `to_cell_array`, `pipeline.rs` lazy `QueryPlan` with `plan_explain`/`SelectColumns`/`RenameColumn`/`FilterRows`/`AddColumn`/`SortBy`/`GroupBy`/`Join`/`Distinct`/`Skip`/`Take`, `m_lang.rs` `let ... in ...` parser over `Table.*` & `List.*`; `#![forbid(unsafe_code)]`, `3/3` conformance tests)
-- [x] `cleargrid-olap` — Arrow columnar store + DAX + Cube functions (`crates/cleargrid-olap`: `columnar.rs` Arrow-layout `ColumnData`/`ColumnarTable` with validity bitmaps & `schema_json`, `dax.rs` star-schema `OlapModel`, filter propagation & `SUM`/`AVERAGE`/`COUNT`/`COUNTA`/`MIN`/`MAX`/`DISTINCTCOUNT`/`CALCULATE`, `cube.rs` `CUBEVALUE`/`CUBEMEMBER`/`CUBERANKEDMEMBER`/`CUBESETCOUNT`; `#![forbid(unsafe_code)]`, `3/3` conformance tests)
-- [x] `cleargrid-sync` — Optional self-hosted CRDT real-time collaboration (`crates/cleargrid-sync`: `clock.rs` Hybrid Logical Clock, `crdt.rs` LWW-Element-Map `CrdtWorkbook` with tombstones/deltas/JSONL codec, `presence.rs` cursor presence & stale pruning, `hub.rs` self-hosted `SyncHub` room broker; `#![forbid(unsafe_code)]`, `3/3` conformance tests)
-- [x] `cleargrid-plugin-sdk` — Cross-platform JSON-RPC/gRPC/WASM extension SDK (`crates/cleargrid-plugin-sdk`: `manifest.rs` schema/capabilities/validation, `host.rs` fail-closed `HostPolicy` & `PluginRegistry`, `jsonrpc.rs` JSON-RPC 2.0 wire dispatcher `plugin.list`/`plugin.manifest`/`plugin.call`, `wasm_abi.rs` header/version/import validator blocking WASI; `#![forbid(unsafe_code)]`, `3/3` conformance tests)
+- [ ] `cleargrid-vba` *(planned / experimental, not wired)* - `[MS-VBAL]` / `[MS-OVBA]` sandboxed macro VM prototype
+- [ ] `cleargrid-etl` *(planned / experimental, not wired)* - Power Query M lazy ETL prototype
+- [ ] `cleargrid-olap` *(planned / experimental, not wired)* - Arrow columnar store + DAX + Cube prototype
+- [ ] `cleargrid-sync` *(planned / experimental, not wired)* - Self-hosted CRDT collaboration prototype
+- [ ] `cleargrid-plugin-sdk` *(planned / experimental, not wired)* - JSON-RPC / WASM extension SDK prototype
+
+## Release Infrastructure
+- [x] `.github/workflows/release.yml` - Builds `cleargrid-cli`, `cleargrid-desktop`, and `cleargrid-studio` across Windows (`x86_64`), Linux (`x86_64`), and macOS (`aarch64`, `x86_64`) with SHA-256 checksums
+- [x] `.github/workflows/linux-appimage.yml` - Experimental Linux AppImage build with `Categories=Office;Spreadsheet;`, `X-AppImage-*` metadata, `.upd_info`, and `.zsync`

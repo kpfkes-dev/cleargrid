@@ -3,7 +3,7 @@ name = "cleargrid-studio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "ClearGrid Studio — Offline Tauri v2 desktop spreadsheet UI over the ClearGrid Rust engine"
+description = "ClearGrid Studio - Offline Tauri v2 desktop spreadsheet UI over the ClearGrid Rust engine"
 
 [[bin]]
 name = "cleargrid-studio"

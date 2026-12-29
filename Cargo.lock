@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "agent-bridge"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "auditing-views",
  "calc-graph",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "analytics-solver"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 
 [[package]]
 name = "android-activity"
@@ -368,7 +368,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "auditing-views"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 
 [[package]]
 name = "autocfg"
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "calc-graph"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "engine-core",
  "formula-parser",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "cleargrid-cli"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "agent-bridge",
  "analytics-solver",
@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "cleargrid-desktop"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "agent-bridge",
  "analytics-solver",
@@ -829,28 +829,28 @@ dependencies = [
 
 [[package]]
 name = "cleargrid-etl"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "engine-core",
 ]
 
 [[package]]
 name = "cleargrid-olap"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "engine-core",
 ]
 
 [[package]]
 name = "cleargrid-plugin-sdk"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "engine-core",
 ]
 
 [[package]]
 name = "cleargrid-studio"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "agent-bridge",
  "analytics-solver",
@@ -873,14 +873,14 @@ dependencies = [
 
 [[package]]
 name = "cleargrid-sync"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "engine-core",
 ]
 
 [[package]]
 name = "cleargrid-vba"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "engine-core",
 ]
@@ -1514,7 +1514,7 @@ checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
 name = "engine-core"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 
 [[package]]
 name = "enumflags2"
@@ -1717,21 +1717,21 @@ dependencies = [
 
 [[package]]
 name = "formatting-print-review"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "engine-core",
 ]
 
 [[package]]
 name = "formula-parser"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "engine-core",
 ]
 
 [[package]]
 name = "functions-core"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "calc-graph",
  "engine-core",
@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "i18n-locales"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 
 [[package]]
 name = "ico"
@@ -2737,7 +2737,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "legacy-formats"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "engine-core",
  "xlsx-io",
@@ -4310,7 +4310,7 @@ dependencies = [
 
 [[package]]
 name = "settings-engine"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "engine-core",
 ]
@@ -4669,7 +4669,7 @@ dependencies = [
 
 [[package]]
 name = "tables-charts"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 
 [[package]]
 name = "tao"
@@ -5280,7 +5280,7 @@ dependencies = [
 
 [[package]]
 name = "ui-grid"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 
 [[package]]
 name = "unicode-ident"
@@ -6470,7 +6470,7 @@ checksum = "b9cc00251562a284751c9973bace760d86c0276c471b4be569fe6b068ee97a56"
 
 [[package]]
 name = "xlsx-io"
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 dependencies = [
  "aes",
  "base64 0.22.1",

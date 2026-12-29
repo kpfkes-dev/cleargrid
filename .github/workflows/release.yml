@@ -14,21 +14,23 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+            targets: x86_64-pc-windows-msvc
             cli_bin: cleargrid-cli.exe
             desktop_bin: cleargrid-desktop.exe
+            studio_bin: cleargrid-studio.exe
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            targets: x86_64-unknown-linux-gnu
             cli_bin: cleargrid-cli
             desktop_bin: cleargrid-desktop
+            studio_bin: cleargrid-studio
           - os: macos-latest
             target: aarch64-apple-darwin
+            extra_target: x86_64-apple-darwin
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
             cli_bin: cleargrid-cli
             desktop_bin: cleargrid-desktop
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            cli_bin: cleargrid-cli
-            desktop_bin: cleargrid-desktop
-            cross_compile: true
+            studio_bin: cleargrid-studio
 
     runs-on: ${{ matrix.os }}
     steps:
@@ -48,25 +50,107 @@ jobs:
             pkg-config
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
       - name: Check workspace
         run: cargo check --workspace --locked
       - name: Test workspace
-        if: ${{ !matrix.cross_compile }}
         run: cargo test --workspace --locked
-      - name: Build release binaries
-        run: cargo build --release --target ${{ matrix.target }} -p cleargrid-cli -p cleargrid-desktop
-      - name: Generate SHA-256 checksums
+      - name: Build release binaries (${{ matrix.target }})
+        run: cargo build --release --target ${{ matrix.target }} -p cleargrid-cli -p cleargrid-desktop -p cleargrid-studio
+      - name: Generate SHA-256 checksums (${{ matrix.target }})
         shell: bash
         run: |
           cd "target/${{ matrix.target }}/release"
-          sha256sum "${{ matrix.cli_bin }}" "${{ matrix.desktop_bin }}" > "checksums-${{ matrix.target }}.sha256"
+          sha256sum "${{ matrix.cli_bin }}" "${{ matrix.desktop_bin }}" "${{ matrix.studio_bin }}" > "checksums-${{ matrix.target }}.sha256"
           cat "checksums-${{ matrix.target }}.sha256"
-      - name: Upload release artifacts
+      - name: Upload release artifacts (${{ matrix.target }})
         uses: actions/upload-artifact@v7
         with:
           name: cleargrid-${{ matrix.target }}
           path: |
             target/${{ matrix.target }}/release/${{ matrix.cli_bin }}
             target/${{ matrix.target }}/release/${{ matrix.desktop_bin }}
+            target/${{ matrix.target }}/release/${{ matrix.studio_bin }}
             target/${{ matrix.target }}/release/checksums-${{ matrix.target }}.sha256
+      - name: Build release binaries (${{ matrix.extra_target }})
+        if: ${{ matrix.extra_target != '' }}
+        run: cargo build --release --target ${{ matrix.extra_target }} -p cleargrid-cli -p cleargrid-desktop -p cleargrid-studio
+      - name: Generate SHA-256 checksums (${{ matrix.extra_target }})
+        if: ${{ matrix.extra_target != '' }}
+        shell: bash
+        run: |
+          cd "target/${{ matrix.extra_target }}/release"
+          sha256sum "${{ matrix.cli_bin }}" "${{ matrix.desktop_bin }}" "${{ matrix.studio_bin }}" > "checksums-${{ matrix.extra_target }}.sha256"
+          cat "checksums-${{ matrix.extra_target }}.sha256"
+      - name: Upload release artifacts (${{ matrix.extra_target }})
+        if: ${{ matrix.extra_target != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cleargrid-${{ matrix.extra_target }}
+          path: |
+            target/${{ matrix.extra_target }}/release/${{ matrix.cli_bin }}
+            target/${{ matrix.extra_target }}/release/${{ matrix.desktop_bin }}
+            target/${{ matrix.extra_target }}/release/${{ matrix.studio_bin }}
+            target/${{ matrix.extra_target }}/release/checksums-${{ matrix.extra_target }}.sha256
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+
+      - name: Rename artifacts with target-triple suffix and update checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for dir in artifacts/cleargrid-*; do
+            [ -d "$dir" ] || continue
+            name=$(basename "$dir")
+            target="${name#cleargrid-}"
+            bins=()
+            for file in "$dir"/*; do
+              [ -f "$file" ] || continue
+              base=$(basename "$file")
+              if [[ "$base" == *.sha256 ]]; then
+                continue
+              elif [[ "$base" == *.exe ]]; then
+                stem="${base%.exe}"
+                dest="${stem}-${target}.exe"
+              else
+                dest="${base}-${target}"
+              fi
+              cp "$file" "dist/${dest}"
+              bins+=("${dest}")
+            done
+            (
+              cd dist
+              sha256sum "${bins[@]}" > "checksums-${target}.sha256"
+            )
+          done
+          ls -lh dist
+
+      - name: Detect prerelease tag
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if [[ "$tag" == *-alpha* || "$tag" == *-beta* || "$tag" == *-rc* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
