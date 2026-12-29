@@ -65,6 +65,7 @@ pub fn run_cli_args(args: &[String]) -> i32 {
         }
         "diff" => run_diff(&args[1..]),
         "xray" => run_xray(&args[1..]),
+        "mcp" => crate::mcp::run_mcp(&args[1..]),
         other => {
             eprintln!("error: unknown subcommand '{other}'\n");
             print_usage();
@@ -82,6 +83,7 @@ Usage:
   cleargrid-cli                        Run JSON-RPC stdin mode (oracle harness)
   cleargrid-cli diff <before> <after> [options]
   cleargrid-cli xray <file> [options]
+  cleargrid-cli mcp [file.xlsx|file.cgrid] [--read-write]
   cleargrid-cli help
 
 Options for `diff`:
@@ -351,7 +353,7 @@ fn run_xray(args: &[String]) -> i32 {
     EXIT_OK
 }
 
-fn load_workbook(path: &Path) -> Result<WorkbookPackage, String> {
+pub(crate) fn load_workbook(path: &Path) -> Result<WorkbookPackage, String> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())

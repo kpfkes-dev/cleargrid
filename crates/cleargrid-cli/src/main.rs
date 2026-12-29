@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod ci;
+mod mcp;
 
 use std::io::{self, Read};
 
