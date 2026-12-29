@@ -1251,4 +1251,67 @@ mod tests {
         assert!(b2_rt.border.contains("dd=hair@#DC2626"));
         let _ = std::fs::remove_file(&path);
     }
+
+    #[test]
+    fn import_xlsx_preserves_hidden_rows_cols_merges_and_subtotal_109() {
+        use engine_core::{CellCoord, CellValue, DateSystem};
+        use xlsx_io::{
+            read_package, write_package, CellEntry, PackageKind, SheetModel, WorkbookPackage,
+            ZipLimits,
+        };
+
+        let mut sheet = SheetModel::new("Sheet1");
+        sheet.cells.insert(
+            CellCoord::new(2, 1).unwrap(),
+            CellEntry { value: CellValue::Number(10.0), formula: None },
+        );
+        sheet.cells.insert(
+            CellCoord::new(3, 1).unwrap(),
+            CellEntry { value: CellValue::Number(20.0), formula: None },
+        );
+        sheet.cells.insert(
+            CellCoord::new(4, 1).unwrap(),
+            CellEntry { value: CellValue::Number(30.0), formula: None },
+        );
+        sheet.cells.insert(
+            CellCoord::new(5, 1).unwrap(),
+            CellEntry {
+                value: CellValue::Empty,
+                formula: Some("SUBTOTAL(109,A2:A4)".to_owned()),
+            },
+        );
+        sheet.hidden_rows = vec![3]; // 1-based row 3 (A3 = 20)
+        sheet.hidden_cols = vec![2]; // 1-based col 2 (B)
+        sheet.merges = vec!["D1:E2".to_owned()];
+
+        let mut pkg = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        pkg.sheets.push(sheet);
+        let bytes = write_package(&pkg).expect("write test xlsx");
+
+        let src = std::env::temp_dir().join("cleargrid_import_hidden_src.xlsx");
+        let dst = std::env::temp_dir().join("cleargrid_import_hidden_rt.xlsx");
+        std::fs::write(&src, &bytes).unwrap();
+
+        let mut st = StudioState::new_demo();
+        st.open_path(&src.to_string_lossy()).unwrap();
+
+        let ex = st.active_extra();
+        assert!(ex.hidden_rows.contains(&2) && !ex.hidden_rows.contains(&3));
+        assert!(ex.hidden_cols.contains(&1) && !ex.hidden_cols.contains(&2));
+        assert_eq!(ex.merged, vec![(0, 3, 1, 4)]);
+
+        let snap = st.snapshot();
+        let a5 = snap.cells.iter().find(|c| c.addr == "A5").unwrap();
+        assert_eq!(a5.display, "40");
+
+        st.save_path(&dst.to_string_lossy()).unwrap();
+        let rt_bytes = std::fs::read(&dst).unwrap();
+        let rt_pkg = read_package(&rt_bytes, &ZipLimits::default()).unwrap();
+        assert_eq!(rt_pkg.sheets[0].hidden_rows, vec![3]);
+        assert_eq!(rt_pkg.sheets[0].hidden_cols, vec![2]);
+        assert_eq!(rt_pkg.sheets[0].merges, vec!["D1:E2".to_owned()]);
+
+        let _ = std::fs::remove_file(&src);
+        let _ = std::fs::remove_file(&dst);
+    }
 }

@@ -1,6 +1,6 @@
 # ClearGrid — Dirty XLSX Corpus 100 Report (Issue #2)
 
-Generated: `2026-12-28 14:07:48`  
+Generated: `2026-12-29 13:30:54`  
 Clean-room stress corpus: 100 generated `.xlsx` books (10 categories x 10), 
 no third-party proprietary files. `EXCEL.EXE` (COM, `CorruptLoad=0`) is used only as a black-box oracle.
 
@@ -9,20 +9,18 @@ no third-party proprietary files. `EXCEL.EXE` (COM, `CorruptLoad=0`) is used onl
 - **100 / 100** opened in ClearGrid without errors (panics: 0)
 - **100 / 100** round-tripped to `.xlsx` in ClearGrid
 - **100 / 100** round-tripped files opened in live `EXCEL.EXE` (`CorruptLoad=0`)
-- **92 / 100** matched on key formula values (ClearGrid vs Excel original oracle, plus round-trip value preservation)
-- **66 / 90** display-comparable files matched on key formula display text (strict; 10 load sheets and 1 unopened file skipped; host Excel locale included)
+- **98 / 100** matched on key formula values (ClearGrid vs Excel original oracle, plus round-trip value preservation)
+- **68 / 90** display-comparable files matched on key formula display text (strict; 10 load sheets and 1 unopened file skipped; host Excel locale included)
 - Original generated inputs opened in Excel: **100 / 100** (oracle baseline sanity check)
-- Headless ClearGrid sweep wall time: `78.0s`; Excel COM sweep: `33.2s`
+- Headless ClearGrid sweep wall time: `93.2s`; Excel COM sweep: `31.8s`
 
 ## Root causes (grouped)
 
 | Root cause | Files affected | Example file | Exact evidence |
 |---|---:|---|---|
-| Display: host Excel locale (comma decimal/thousands, localized TRUE) vs ClearGrid en-US formatting (values equal) | 9 | `041_cf_color_scale.xlsx` | `CF!C2: cg_display='8.9' vs excel='8,9'` |
+| Display: host Excel locale (comma decimal/thousands, localized TRUE) vs ClearGrid en-US formatting (values equal) | 13 | `008_merged_table_structured.xlsx` | `Merged!D2: cg_display='157.5' vs excel='157,5'` |
 | Display: date/time/duration number formats not applied to formula results (raw serial; negative dates not shown as ####) | 7 | `033_date1904_system_basic.xlsx` | `Dates!A1: cg_display='0' vs excel='1904-01-01'` |
-| Structured table references (`Table[Column]`) unsupported in ListObject formulas (`#REF!` / wrong counts) | 5 | `008_merged_table_structured.xlsx` | `Merged!D2: cg={'type': 'error', 'value': '#REF!'} vs excel={'type': 'number', 'value': 157.5} (raw='=SUM(Table1[Amount])', xl_formula='=SUM(Table1[Amount])')` |
 | INDIRECT/OFFSET range and missing-reference semantics differ (`SUM(INDIRECT(range))` -> `#REF!`, blank ref Empty vs 0) | 2 | `015_indirect_variants.xlsx` | `Data!C2: cg={'type': 'error', 'value': '#REF!'} vs excel={'type': 'number', 'value': 150.0} (raw='=SUM(INDIRECT("A1:A5"))', xl_formula='=SUM(INDIRECT("A1:A5"))')` |
-| SUBTOTAL(109) ignores hidden rows; Studio drops `hidden_rows`/`hidden_cols`/`merges` from read package on open and round-trip | 2 | `044_autofilter_hidden_rows_cols.xlsx` | `Filter!E2: cg={'type': 'number', 'value': 575.0} vs excel={'type': 'number', 'value': 547.5} (raw='=SUBTOTAL(109,C2:C21)', xl_formula='=SUBTOTAL(109,C2:C21)')` |
 
 Note: a single workbook can belong to more than one root-cause class (e.g. `050` combines structured table refs and hidden-row `SUBTOTAL(109)`).
 
@@ -34,11 +32,11 @@ Note: a single workbook can belong to more than one root-cause class (e.g. `050`
 | dates | 10/10 | 10/10 | 10/10 | 10/10 |
 | dynamic | 10/10 | 10/10 | 10/10 | 10/10 |
 | errors | 10/10 | 10/10 | 10/10 | 10/10 |
-| features | 10/10 | 10/10 | 10/10 | 7/10 |
+| features | 10/10 | 10/10 | 10/10 | 10/10 |
 | load | 10/10 | 10/10 | 10/10 | 10/10 |
-| merged | 10/10 | 10/10 | 10/10 | 9/10 |
+| merged | 10/10 | 10/10 | 10/10 | 10/10 |
 | shared_cross | 10/10 | 10/10 | 10/10 | 8/10 |
-| structures | 10/10 | 10/10 | 10/10 | 8/10 |
+| structures | 10/10 | 10/10 | 10/10 | 10/10 |
 | unicode | 10/10 | 10/10 | 10/10 | 10/10 |
 
 ## Per-file summary
@@ -52,7 +50,7 @@ Note: a single workbook can belong to more than one root-cause class (e.g. `050`
 | 005 | `005_merged_big_block_sizes.xlsx` | merged | OK | OK | OK | MATCH |  |
 | 006 | `006_merged_unicode_wrap_richish.xlsx` | merged | OK | OK | OK | MATCH |  |
 | 007 | `007_merged_cf_dv.xlsx` | merged | OK | OK | OK | MATCH |  |
-| 008 | `008_merged_table_structured.xlsx` | merged | OK | OK | OK | DIFF | structured_refs |
+| 008 | `008_merged_table_structured.xlsx` | merged | OK | OK | OK | MATCH | display_locale |
 | 009 | `009_merged_chart_anchor.xlsx` | merged | OK | OK | OK | MATCH |  |
 | 010 | `010_merged_multi_sheet.xlsx` | merged | OK | OK | OK | MATCH |  |
 | 011 | `011_shared_formula_chain_60.xlsx` | shared_cross | OK | OK | OK | MATCH |  |
@@ -88,13 +86,13 @@ Note: a single workbook can belong to more than one root-cause class (e.g. `050`
 | 041 | `041_cf_color_scale.xlsx` | features | OK | OK | OK | MATCH | display_locale |
 | 042 | `042_cf_data_bar_icon_set.xlsx` | features | OK | OK | OK | MATCH | display_locale |
 | 043 | `043_cf_formula_rules.xlsx` | features | OK | OK | OK | MATCH |  |
-| 044 | `044_autofilter_hidden_rows_cols.xlsx` | features | OK | OK | OK | DIFF | subtotal_hidden |
+| 044 | `044_autofilter_hidden_rows_cols.xlsx` | features | OK | OK | OK | MATCH | display_locale |
 | 045 | `045_freeze_hidden_sheets.xlsx` | features | OK | OK | OK | MATCH |  |
 | 046 | `046_dv_comments_hyperlinks.xlsx` | features | OK | OK | OK | MATCH |  |
-| 047 | `047_tables_listobjects.xlsx` | features | OK | OK | OK | DIFF | structured_refs |
+| 047 | `047_tables_listobjects.xlsx` | features | OK | OK | OK | MATCH |  |
 | 048 | `048_row_col_sizes_outline.xlsx` | features | OK | OK | OK | MATCH |  |
 | 049 | `049_cf_multiple_priority.xlsx` | features | OK | OK | OK | MATCH |  |
-| 050 | `050_features_kitchen_sink.xlsx` | features | OK | OK | OK | DIFF | structured_refs, subtotal_hidden |
+| 050 | `050_features_kitchen_sink.xlsx` | features | OK | OK | OK | MATCH | display_locale |
 | 051 | `051_rich_shared_strings.xlsx` | unicode | OK | OK | OK | MATCH |  |
 | 052 | `052_rich_inline_strings.xlsx` | unicode | OK | OK | OK | MATCH |  |
 | 053 | `053_unicode_scripts.xlsx` | unicode | OK | OK | OK | MATCH |  |
@@ -111,10 +109,10 @@ Note: a single workbook can belong to more than one root-cause class (e.g. `050`
 | 064 | `064_four_side_borders_styles.xlsx` | structures | OK | OK | OK | MATCH |  |
 | 065 | `065_comments_hyperlinks_many.xlsx` | structures | OK | OK | OK | MATCH |  |
 | 066 | `066_data_validations_all.xlsx` | structures | OK | OK | OK | MATCH |  |
-| 067 | `067_tables_totals_formulas.xlsx` | structures | OK | OK | OK | DIFF | structured_refs |
+| 067 | `067_tables_totals_formulas.xlsx` | structures | OK | OK | OK | MATCH | display_locale |
 | 068 | `068_hidden_veryhidden_sheets_3d.xlsx` | structures | OK | OK | OK | MATCH |  |
 | 069 | `069_named_ranges_3d_multi.xlsx` | structures | OK | OK | OK | MATCH |  |
-| 070 | `070_structures_kitchen_sink.xlsx` | structures | OK | OK | OK | DIFF | structured_refs |
+| 070 | `070_structures_kitchen_sink.xlsx` | structures | OK | OK | OK | MATCH |  |
 | 071 | `071_chart_bar_multi_series.xlsx` | charts | OK | OK | OK | MATCH | display_locale |
 | 072 | `072_chart_line_blanks_text.xlsx` | charts | OK | OK | OK | MATCH |  |
 | 073 | `073_chart_pie_unicode.xlsx` | charts | OK | OK | OK | MATCH | display_locale |
