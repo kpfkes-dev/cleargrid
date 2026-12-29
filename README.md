@@ -7,12 +7,12 @@
 </p>
 
 <p align="center">
-  Offline-first pure-Rust spreadsheet for formula auditing and safe <code>.xlsx</code> editing (<code>#![forbid(unsafe_code)]</code>).
+  Offline-first pure-Rust spreadsheet for formula auditing, CI PR diffs, SQL/Parquet queries, and low-token MCP editing (<code>#![forbid(unsafe_code)]</code>).
 </p>
 
 <p align="center">
-  <a href="https://github.com/kpfkes-dev/cleargrid/actions/workflows/release.yml"><img src="https://github.com/kpfkes-dev/cleargrid/actions/workflows/release.yml/badge.svg" alt="Release CI"></a>
-  <a href="https://github.com/kpfkes-dev/cleargrid/releases/tag/v0.3.0-alpha"><img src="https://img.shields.io/badge/release-v0.3.0--alpha-orange.svg" alt="v0.3.0-alpha"></a>
+  <a href="https://github.com/kpfkes-dev/cleargrid/actions/workflows/ci.yml"><img src="https://github.com/kpfkes-dev/cleargrid/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/kpfkes-dev/cleargrid/actions/workflows/release.yml"><img src="https://img.shields.io/badge/release-v0.4.0--alpha-orange.svg" alt="v0.4.0-alpha"></a>
   <img src="https://img.shields.io/badge/rust-1.85%2B-informational.svg" alt="Rust 1.85+">
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green.svg" alt="License MIT OR Apache-2.0"></a>
   <img src="https://img.shields.io/badge/unsafe-forbid-blue.svg" alt="Forbid Unsafe">
@@ -20,7 +20,9 @@
 
 <p align="center">
   <a href="#download">Download</a> ·
-  <a href="#highlights">Highlights</a> ·
+  <a href="#highlights">Why ClearGrid</a> ·
+  <a href="#verified-status">Status</a> ·
+  <a href="#mcp">MCP</a> ·
   <a href="#architecture">Architecture</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
@@ -37,23 +39,15 @@
 
 ---
 
-## Download
-
-**Current pre-release:** [`v0.3.0-alpha`](https://github.com/kpfkes-dev/cleargrid/releases/tag/v0.3.0-alpha) (alpha builds are published as pre-releases and may not appear as "Latest" in the GitHub sidebar).
-
-- **Windows:** `cleargrid-studio.exe` (`ClearGrid-Studio.exe` in tagged releases) built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
-- **Linux:** `ClearGrid.Studio_0.3.0-alpha_amd64.AppImage` (+ `.zsync` and `.sha256`) built by [`.github/workflows/linux-appimage.yml`](.github/workflows/linux-appimage.yml)
-- **CLI & experimental client:** `cleargrid-cli` (headless CI oracle) and `cleargrid-desktop` (lightweight `egui` client) built alongside Studio in `release.yml`
-
----
-
 <a id="highlights"></a>
 ## Why ClearGrid
 
-- **Risk X-Ray:** On open, scans workbooks and emits a scored report covering circular references, volatile functions, hardcoded constants in formulas, external links, hidden sheets, and cell errors.
-- **X-Ray Step Debugger:** Steps through nested expressions, `LET`/`LAMBDA`, ranges, and exact error origins with live Precedents/Dependents SVG arrows and a recalc heatmap.
-- **Git-diffable `.cgrid`:** Exports workbooks to a canonical, sorted, LF-only text format for clean pull request diffs, paired with a branch sandbox for atomic `Accept` / `Reject` review of AI/agent edits.
-- **`cleargrid-cli`:** Runs headless workbook checks and formula evaluation in CI with zero UI dependencies and a built-in MCP/JSON-RPC interface.
+ClearGrid is not trying to out-Excel Microsoft Office on every legacy corner case. It focuses on four workflows where Excel and browser spreadsheets fall short:
+
+1. **Risk X-Ray (v2):** On open or in CI, scans workbooks for circular references, volatile functions, hardcoded constants in formulas, external links, hidden sheets, and error cells. Supports deterministic JSON baselines to acknowledge known risks and fail only on new ones. Paired with the X-Ray step debugger and live Precedents/Dependents SVG arrows.
+2. **Git-friendly `.cgrid` + `cleargrid-cli` PR-diff:** Exports workbooks to a canonical, sorted, LF-only text format so spreadsheet changes read like normal code diffs. Run `cleargrid-cli diff --format markdown` in GitHub Actions to post cell and formula diffs straight to `$GITHUB_STEP_SUMMARY` (see [`docs/examples/cleargrid-pr-diff.yml`](docs/examples/cleargrid-pr-diff.yml)). Inside Studio, an Agent PR-Diff drawer lets you `Accept` or `Reject` sandbox edits as one undo frame.
+3. **SQL + Apache Arrow Parquet:** Run multi-sheet `INNER`/`LEFT JOIN` SQL directly over workbook sheets, CSV/TSV files, or optional Parquet files (`--features parquet`, codecs `UNCOMPRESSED`, `SNAPPY`, `ZSTD`, `GZIP`). Queries persist cleanly in `.cgrid` and run from both Studio's SQL drawer and `cleargrid-cli sql`.
+4. **Low-token MCP (`stdio`):** Built-in `cleargrid-cli mcp` server exposes schema-first outlines, R1C1-compressed TSV ranges, and dry-run delta patches so AI agents stop dumping entire JSON sheets into context. Defaults to `read_only` mode.
 
 ### What a silent formula break looks like in `.cgrid`
 
@@ -71,6 +65,80 @@ Replacing a live formula (`B1 f A1*2` with cached result `20`) with a hardcoded 
 +B1 n 20
 ```
 
+### PR Diff in CI
+
+```bash
+cleargrid-cli diff model.prev.xlsx model.xlsx \
+  --format markdown \
+  --baseline ci/risk-baseline.json \
+  --fail-on-new-risk >> "$GITHUB_STEP_SUMMARY"
+```
+
+Exit codes: `0` clean, `1` error, `2` new unacked Risk X-Ray finding, `3` unacked error cell/formula. Ready-to-copy workflow: [`docs/examples/cleargrid-pr-diff.yml`](docs/examples/cleargrid-pr-diff.yml).
+
+---
+
+<a id="download"></a>
+## Download
+
+**Current pre-release:** [`v0.4.0-alpha`](https://github.com/kpfkes-dev/cleargrid/releases/tag/v0.4.0-alpha) (alpha builds are published as pre-releases and may not appear as "Latest" in the GitHub sidebar).
+
+- **Windows:** `cleargrid-studio.exe` built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
+- **Linux:** `ClearGrid.Studio_0.4.0-alpha_amd64.AppImage` (+ `.zsync` and `.sha256`) built by [`.github/workflows/linux-appimage.yml`](.github/workflows/linux-appimage.yml)
+- **macOS:** `aarch64` and `x86_64` binaries built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
+- **Headless CLI:** `cleargrid-cli` (`3.03 MiB` release default / `6.57 MiB` with `--features parquet`) built alongside Studio and the experimental `egui` client `cleargrid-desktop`
+
+---
+
+<a id="verified-status"></a>
+## Verified Status
+
+All metrics below come from checked-in reports, benchmarks, or reproducible commands on `v0.4.0-alpha`:
+
+| Metric | Result | Source / Command |
+|---|---|---|
+| Workspace crates | `22` (`14` core, `3` binaries, `5` unwired Phase 3) | `Cargo.toml` |
+| Rust tests (`219` `#[test]` attrs) | `216 passed, 0 failed, 1 ignored` (`89` targets; 2 extra tests behind `--features parquet`) | `cargo test --workspace --locked --offline` |
+| Memory safety | `#![forbid(unsafe_code)]` across workspace | `Cargo.toml` |
+| Built-in function catalog | `505` unique functions | `crates/cleargrid-desktop/src/fn_catalog.rs` |
+| Studio i18n key parity | `9/9` locales, `718/718` keys (`missing=0, extra=0`) | `node scripts/check_i18n_parity.mjs` |
+| Black-box `EXCEL.EXE` COM parity | `50/50 MATCH, 0 DIFF` | `python scripts/parity_harness/run_parity.py` |
+| Real-world `.xlsx` corpus (`100` external books) | `100/100` open, `0` panics, `99/100` live `EXCEL.EXE` round-trip (`CorruptLoad=0`; Office 16 opens `97/100` originals), `2,960/3,977` (74.43%) strict / `2,960/3,975` (74.47%) excl. vol/loc | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
+| Real corpus wall time (baseline PR #33) | `11.19s` ClearGrid harness vs `26.39s` live `EXCEL.EXE` COM | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
+| Synthetic `.xlsx` stress corpus (`100` books) | `100/100` open/save/Excel reopen, `98/100` formula parity, `68/90` strict display match, DEFLATE `-76.9%` (`4.34x`: `85,760,036` -> `19,781,664` bytes) | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
+| Studio `<canvas>` HiDPI renderer | `1.94 ms` avg @ `dpr 2.0` (`30,000` cells, p50 `2.10 ms`, p95 `3.40 ms`, `515.5 FPS`) | WebView2 CDP benchmark (PR #28) |
+| `cleargrid-cli.exe` release size | `3.03 MiB` default / `6.57 MiB` with `--features parquet` (`UNCOMPRESSED`, `SNAPPY`, `ZSTD`, `GZIP`) | PR #32 |
+
+The single ignored Rust test (`tests::roundtrip_xlsx_for_excel_com_check`) is invoked directly by `scripts/parity_harness/run_parity.py` with `CLEARGRID_RT_IN`/`OUT`.
+
+---
+
+<a id="mcp"></a>
+## Low-Token MCP Server (`cleargrid-cli mcp`)
+
+Reproducible benchmark on a 200-row P&L workbook (2 sheets, `1,821` cells, `805` formulas) via `cargo run -p agent-bridge --example token_benchmark --locked --offline`:
+
+| Payload | Bytes | Est. Tokens (`bytes/4`) | vs Naive Full Dump |
+|---|---:|---:|---:|
+| Naive full JSON dump (all sheets) | `62,099` | `15,525` | baseline |
+| `get_outline` | `656` | `164` | `-98.9%` (`94.7x`) |
+| `read_range_compact` (TSV + R1C1) | `9,657` | `2,415` | `-84.4%` (`6.4x`) |
+| `read_range_compact` `E2:F201` (R1C1) | `137` | `35` | `-99.8%` (`453.3x`) |
+| `patch_cells` `dry_run` (2 edits) | `896` | `224` | `-98.6%` (`69.3x`) |
+
+Connect any `stdio` MCP client (read-only by default; pass `--read-write` only when you want atomic undoable commits):
+
+```json
+{
+  "mcpServers": {
+    "cleargrid": {
+      "command": "cleargrid-cli",
+      "args": ["mcp", "path/to/model.xlsx"]
+    }
+  }
+}
+```
+
 ---
 
 ## Architecture
@@ -84,9 +152,9 @@ flowchart TB
         Analysis["analytics-solver · auditing-views · tables-charts · i18n-locales · ui-grid · agent-bridge"]
     end
 
-    Studio["cleargrid-studio (Primary UI: Tauri v2, offline)"]
+    Studio["cleargrid-studio (Primary UI: Tauri v2 + HiDPI canvas)"]
     Desktop["cleargrid-desktop (Experimental: egui / glow)"]
-    CLI["cleargrid-cli (Headless CI & MCP oracle)"]
+    CLI["cleargrid-cli (Headless diff, xray, sql, mcp)"]
 
     Core --> Studio
     Core --> Desktop
@@ -97,31 +165,15 @@ Five additional Phase 3 crates (`cleargrid-vba`, `cleargrid-etl`, `cleargrid-ola
 
 ---
 
-## Verified Status
-
-| Metric | Result | Source / Command |
-|---|---|---|
-| Workspace crates | `22` (`14` core, `3` binaries, `5` unwired Phase 3) | `Cargo.toml` |
-| Rust tests (`192` `#[test]` attrs) | `191 passed, 0 failed, 1 ignored` (`85` targets) | `cargo test --workspace --locked --offline` |
-| Built-in function catalog | `505` unique functions | `crates/cleargrid-desktop/src/fn_catalog.rs` |
-| Studio i18n key parity | `9/9` locales, `710/710` keys (`missing=0, extra=0`) | `node scripts/check_i18n_parity.mjs` |
-| Black-box `EXCEL.EXE` COM parity | `50/50 MATCH, 0 DIFF` | `python scripts/parity_harness/run_parity.py` |
-| Dirty `.xlsx` stress corpus (`100` books) | `100/100` open/save/Excel reopen, `98/100` formula value parity, `0` panics | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
-| Strict display parity (corpus) | `68/90` display-comparable files | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
-
-The single ignored Rust test (`tests::roundtrip_xlsx_for_excel_com_check`) is invoked directly by `scripts/parity_harness/run_parity.py` with `CLEARGRID_RT_IN`/`OUT`.
-
----
-
 <details>
 <summary><strong>What Works Today</strong></summary>
 
-- **Calculation engine:** 505 catalog functions, dynamic arrays and spill (`#SPILL!` when blocked), `LET`/`LAMBDA`, `GROUPBY`/`PIVOTBY`, 9 exact Excel error codes, and 1900/1904 date systems.
-- **Auditing and safe editing:** Risk X-Ray audit badge, X-Ray step debugger, Precedents/Dependents SVG arrows, recalc heatmap, non-linear command history, `.cgrid` export/import/diff, and Agent PR-Diff drawer (`Accept` / `Reject` as one undo frame).
-- **Studio UI (`cleargrid-studio`, primary):** Offline Tauri v2 desktop app (zero external CDN requests), Backstage (`Home`, `Info`, `New`, `Open`, `Save As`, `Export`, `Print`, `Options` with 12 panels), 10 ribbon tabs, 2D row + column virtualized grid, `F2`/`F4` editing, autocomplete, OS clipboard TSV sync, AutoFilter, freeze panes (`#666666` divider), undo/redo, fill-handle series drag, Goal Seek, PivotTable Fields pane, and 8 draggable/resizable SVG chart types.
-- **UI Parity Wave 1:** 19-item Borders menu with shared `.b-edge` edge rendering, 4-tier color palette, live number format previews, selection mini-toolbar, and ECMA-376 `.xlsx` border/style round-trip.
-- **File I/O:** `.xlsx` round-trip verified against live `EXCEL.EXE` (`CorruptLoad=0`) for formulas, cached values, built-in `numFmtId` reuse, fonts, fills, 4-edge borders, alignment, comments, data validations, hyperlinks, tables, sheet protection, row heights, rich-text shared strings, conditional formatting, AutoFilter, freeze panes, column widths, array formulas, and multi-series charts. Also supports `.cgrid`, `.csv`, and `.tsv`.
-- **Localization:** `en`, `ru`, `uk`, `de`, `fr`, `es`, `ar` (RTL chrome), `ja`, and `zh` at `710/710` key parity.
+- **Calculation engine:** 505 catalog functions, dynamic arrays and spill (`#SPILL!` when blocked), `LET`/`LAMBDA`, `GROUPBY`/`PIVOTBY`, structured table references (`Table[Column]`), 9 exact Excel error codes, and 1900/1904 date systems.
+- **Auditing and safe editing:** Risk X-Ray v2 with deterministic baseline ack, X-Ray step debugger, Precedents/Dependents SVG arrows clipped cleanly to freeze-pane quadrants, recalc heatmap, non-linear command history, `.cgrid` export/import/diff, and Agent PR-Diff drawer (`Accept` / `Reject` as one undo frame).
+- **SQL & Parquet:** Multi-sheet `INNER`/`LEFT [OUTER] JOIN ... ON` SQL engine in `legacy-formats`, `.cgrid` saved query persistence, Studio SQL runner drawer, `cleargrid-cli sql`, and optional Apache Arrow Parquet reader (`--features parquet`, `UNCOMPRESSED`/`SNAPPY`/`ZSTD`/`GZIP`).
+- **Studio UI (`cleargrid-studio`, primary):** Offline Tauri v2 desktop app (zero external CDN requests), HiDPI `<canvas>` grid renderer (`canvas_geometry.js`, `canvas_paint.js`, `canvas_grid.js`), Backstage (`Home`, `Info`, `New`, `Open`, `Save As`, `Export`, `Print`, `Options` with 12 panels), 10 ribbon tabs, `F2`/`F4` editing, autocomplete, OS clipboard TSV sync, AutoFilter, freeze panes, undo/redo, fill-handle series drag, Goal Seek, PivotTable Fields pane, and 8 draggable/resizable SVG chart types.
+- **File I/O:** DEFLATE `.xlsx` write (`-76.9%` vs STORE), stale `xl/calcChain.xml` stripping, `<dxfs>`/`<tableStyles>`/`<cellStyles>` preservation in `xl/styles.xml`, UTF-8 BOM & `x:` namespace normalization, backslash ZIP path normalization, `CHAR()`/`xml_escape` XML 1.0 safety, hardened `dataValidation` XML, hidden rows/cols/merges/`<autoFilter>` round-trip, and `.cgrid`/`.csv`/`.tsv` support.
+- **Localization:** `en`, `ru`, `uk`, `de`, `fr`, `es`, `ar` (RTL chrome), `ja`, and `zh` at `718/718` key parity.
 - **Packaging:** Linux AppImage ships with freedesktop `Categories=Office;Spreadsheet;`, `X-AppImage-*` metadata, `.upd_info`, and `.zsync`.
 
 </details>
@@ -153,20 +205,19 @@ The single ignored Rust test (`tests::roundtrip_xlsx_for_excel_com_check`) is in
 </details>
 
 <details>
-<summary><strong>Early Alpha Limitations</strong></summary>
+<summary><strong>Honest Alpha Limitations</strong></summary>
 
+- **Real-world corpus open priorities ([`docs/real_xlsx_corpus_100_report.md`](docs/real_xlsx_corpus_100_report.md)):** After closing Top-3 (`100/100` open, `0` panics, `99/100` live Excel round-trip), two tracked priorities remain open:
+  - **Priority 4 (`chartsheets` / `drawings`):** `xl/chartsheets/*` (4 NY Fed books) and non-chart `xl/drawings/*` + `.rels` (POI `036`) are not yet preserved verbatim on round-trip. Office 16 opens them post-Top-3, but those parts are still dropped.
+  - **Priority 5 (formula semantics):** `TEXT()` date/number formatter (+ `date1904`), rare 2010+ functions (`CONFIDENCE.T`, `F.DIST`, `NETWORKDAYS.INTL`, `AGGREGATE`), legacy CSE matrix arrays, `MDETERM`/`MINVERSE`, `SUBTOTAL(9)` AutoFilter exclusion, and `AVERAGE`/`VLOOKUP`/`#NULL!` edge cases account for most of the remaining formula diffs (`2,960/3,977` strict vs live `EXCEL.EXE`, which also includes host RU-locale artifacts on `044`/`038`/`041`).
+- **Remaining synthetic corpus gaps:** 2 synthetic workbooks (`015`, `016`) still differ on `INDIRECT`/`OFFSET` range and blank-reference edge cases; strict display parity is `68/90`.
 - **Two frontends, unequal maturity:** `cleargrid-studio` (Tauri v2) is the primary UI. `cleargrid-desktop` (`egui`/`glow`) is an experimental lightweight client sharing the same core engine.
 - **Unwired Phase 3 crates:** `cleargrid-vba`, `cleargrid-etl`, `cleargrid-olap`, `cleargrid-sync`, and `cleargrid-plugin-sdk` are standalone prototypes with unit tests only; do not treat them as shipped features.
-- **Remaining corpus formula diffs (`98/100`):** 2 synthetic workbooks still differ from Excel on values:
-  - `INDIRECT` / `OFFSET` range and blank-reference edge cases (`015`, `016`)
-- **Strict display parity (`68/90`):** Host Excel locale separators and date/time/duration number formats on formula results still differ from ClearGrid's en-US display output.
-- **DOM grid ceiling in Studio:** 2D row/column virtualization helps, but aggressive jump-scrolling in WebView2 hits HTML `<table>` reflow limits. Locked 60+ FPS requires moving the grid to `<canvas>`.
-- **Monolith files in Studio:** `crates/cleargrid-studio/src/studio_state.rs` (`6,015` lines) and `crates/cleargrid-studio/ui/app.js` (`3,869` lines) still need splitting before larger refactors.
-- **Synthetic corpus only so far:** The 100-workbook corpus is clean-room generated. Testing against a real public `.xlsx` corpus is pending.
+- **Studio rounding bug:** `format_thousands` and percentage arms in `cleargrid-studio` still use banker's rounding instead of Excel half-away-from-zero (tracked as good first issue [`#13`](https://github.com/kpfkes-dev/cleargrid/issues/13)).
 - **Arabic RTL grid direction:** Chrome, ribbon, formula bar, sheet tabs, and status bar mirror RTL (`dir="rtl"`). The grid container stays LTR so column letters, sticky headers, charts, and trace arrows stay aligned.
 - **OOXML scope:** Common structures round-trip cleanly, not every ECMA-376 extension (no PivotTable caches, slicers, SmartArt, or macro execution in Studio).
 - **Offline sandbox:** `WEBSERVICE` / `IMPORT*` stay disabled offline by design.
-- **Linux AppImage:** Experimental CI build; verified on Ubuntu 26.10 / GNOME 51.0 (Wayland) by [@xmha97](https://github.com/xmha97).
+- **Linux AppImage:** Experimental CI build; verified on Ubuntu 26.10 / GNOME 51.0 (Wayland) by [@xmha97](https://github.com/xmha97). AppStream metadata (`.appdata.xml`) is still open ([`#8`](https://github.com/kpfkes-dev/cleargrid/issues/8)).
 
 </details>
 
@@ -177,7 +228,10 @@ The single ignored Rust test (`tests::roundtrip_xlsx_for_excel_com_check`) is in
 # Run workspace tests (locked, offline)
 cargo test --workspace --locked --offline
 
-# Verify Studio i18n key parity (9 locales)
+# Test optional Apache Arrow Parquet support
+cargo test -p legacy-formats -p cleargrid-cli --features parquet --locked --offline
+
+# Verify Studio i18n key parity (9 locales, 718 keys)
 node scripts/check_i18n_parity.mjs
 
 # Run Excel COM parity harness (requires Excel on Windows)
@@ -190,7 +244,7 @@ cargo build --release -p cleargrid-cli -p cleargrid-desktop -p cleargrid-studio
 Release artifacts are built by [`.github/workflows/release.yml`](.github/workflows/release.yml) and [`.github/workflows/linux-appimage.yml`](.github/workflows/linux-appimage.yml).
 
 For historical reference, **pre-Wave 1 Windows 11 baseline measurements** recorded:
-- `cleargrid-studio`: `27.64 MB` WS host process (`387.01 MB` WS / `248.57 MB` Private across 7 WebView2 processes); `34.8-40.5 FPS` jump-scroll on `1000x50` DOM grid.
+- `cleargrid-studio`: `27.64 MB` WS host process (`387.01 MB` WS / `248.57 MB` Private across 7 WebView2 processes); `34.8-40.5 FPS` jump-scroll on the old `1000x50` DOM grid (superseded by `<canvas>` Stage 2).
 - `cleargrid-desktop`: `87.30 MB` WS / `87.91 MB` Private total RAM.
 
 </details>
@@ -201,16 +255,12 @@ For historical reference, **pre-Wave 1 Windows 11 baseline measurements** record
 
 | File | Audience / Purpose |
 |---|---|
-| [README.md](README.md) | Overview, downloads, architecture, and verified status for users and evaluators |
+| [README.md](README.md) | Overview, differentiators, downloads, MCP setup, and verified status |
 | [ROADMAP.md](ROADMAP.md) | Active priorities, completed milestones, versioning policy, and unwired Phase 3 status |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Setup steps, clean-room PR rules, and ways to contribute |
 | [AGENTS.md](AGENTS.md) | Repository invariants, commands, and clean-room rules for AI coding agents |
-
-## Good First Issues
-
-- **`INDIRECT` / `OFFSET` edge cases:** Closes the 2 remaining corpus diffs (`015`, `016`).
-- **`<canvas>` grid renderer in Studio:** Replace the DOM `<table>` grid to clear the WebView2 reflow ceiling.
-- **Real public `.xlsx` corpus:** Add redistributable real-world `.xlsx` test files alongside the synthetic corpus.
+| [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) | Real-world 100 `.xlsx` crash test, ablation proof, and Top-3 fix results |
+| [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) | Clean-room synthetic 100 `.xlsx` stress report |
 
 ## Clean-Room Boundary
 
