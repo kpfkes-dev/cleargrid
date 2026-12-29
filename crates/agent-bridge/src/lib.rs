@@ -4,14 +4,20 @@
 //! undoable transactional edits, and isolated Agent Sandbox Branches with PR-style diff review.
 
 pub mod commands;
+mod compact;
 mod sandbox;
 pub mod udf_sandbox;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use commands::{
     all_commands, catalog_to_json, commands_in, dispatch_command, lookup_command,
     CommandCategory, CommandHandler, CommandSpec, DispatchResult, COMMAND_CATALOG,
+};
+pub use compact::{
+    formula_a1_to_r1c1, formula_r1c1_to_a1, CompactRange, DependentDelta, NamedRangeMeta,
+    PatchCellChange, PatchEdit, PatchResult, R1C1Block, SheetOutline, TableMeta, WorkbookOutline,
+    DEFAULT_SHEET_NAME,
 };
 pub use sandbox::{BranchDiff, CellDiff};
 use sandbox::SandboxBranch;
@@ -88,6 +94,9 @@ pub(crate) struct EditDelta {
 pub struct BridgeSession {
     mode: PermissionMode,
     pub(crate) cells: BTreeMap<String, String>,
+    pub(crate) tables: Vec<TableMeta>,
+    pub(crate) named_ranges: Vec<NamedRangeMeta>,
+    pub(crate) hidden_sheets: BTreeSet<String>,
     pub(crate) branches: BTreeMap<String, SandboxBranch>,
     pub(crate) undo_stack: Vec<Vec<EditDelta>>,
     pub(crate) redo_stack: Vec<Vec<EditDelta>>,
@@ -104,6 +113,9 @@ impl BridgeSession {
         Self {
             mode: PermissionMode::ReadOnly,
             cells: BTreeMap::new(),
+            tables: Vec::new(),
+            named_ranges: Vec::new(),
+            hidden_sheets: BTreeSet::new(),
             branches: BTreeMap::new(),
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
@@ -122,6 +134,9 @@ impl BridgeSession {
         &[
             "get_cell",
             "list_cells",
+            "get_outline",
+            "read_range_compact",
+            "patch_cells",
             "get_mode",
             "set_cell",
             "clear_cell",
@@ -316,6 +331,41 @@ impl BridgeSession {
                     .collect::<Vec<_>>()
                     .join(",");
                 jsonrpc_ok_str(id, &s)
+            }
+            "get_outline" => {
+                format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{}}}",
+                    self.get_outline().to_json()
+                )
+            }
+            "read_range_compact" => {
+                let sheet = extract_str(trimmed, "sheet");
+                let range = extract_str(trimmed, "range");
+                let compress = compact::extract_bool(trimmed, "compress_r1c1").unwrap_or(false);
+                match self.read_range_compact(sheet.as_deref(), range.as_deref(), compress) {
+                    Ok(res) => {
+                        format!(
+                            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{}}}",
+                            res.to_json()
+                        )
+                    }
+                    Err(e) => jsonrpc_err(id, &e),
+                }
+            }
+            "patch_cells" => {
+                let sheet = extract_str(trimmed, "sheet");
+                let dry_run = compact::extract_bool(trimmed, "dry_run").unwrap_or(true);
+                match compact::parse_patch_edits(trimmed)
+                    .and_then(|edits| self.patch_cells(sheet.as_deref(), &edits, dry_run))
+                {
+                    Ok(res) => {
+                        format!(
+                            "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{}}}",
+                            res.to_json()
+                        )
+                    }
+                    Err(e) => jsonrpc_err(id, &e),
+                }
             }
             "set_cell" => {
                 let r = extract_str(trimmed, "ref").unwrap_or_default();
