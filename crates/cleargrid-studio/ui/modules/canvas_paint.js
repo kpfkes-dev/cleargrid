@@ -477,7 +477,7 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
     const ownSpec = getBorderSpec(g, borderSpecCache, r, c);
     let bg = "";
     if (cell) {
-      bg = safeCssColor(cell.bgColor) || safeCssColor(cell.condBg);
+      bg = safeCssColor(cell.condBg) || safeCssColor(cell.bgColor);
     }
     if (ownSpec && ownSpec.bg && !bg) {
       bg = ownSpec.bg === "#F8FAFC" && tokens.isDark ? tokens.accountingBg : (safeCssColor(ownSpec.bg) || bg);
