@@ -715,9 +715,9 @@ def check_cleargrid_ui_capabilities() -> List[Tuple[str, str, str, str]]:
         ),
         (
             "L2-V. Virtualized grid (no 50k <td> render)",
-            "Visible window + overscan",
-            "Implemented" if ("buildGridRowsHtml" in app_js and "virtualMeta" in app_js and "overscanRows" in app_js) else "MISSING",
-            "MATCH" if ("buildGridRowsHtml" in app_js and "virtualMeta" in app_js and "overscanRows" in app_js) else "DIFF (P1)",
+            "Canvas visible window + row metrics",
+            "Implemented" if ("drawCanvasGrid" in app_js and "virtualMeta" in app_js and "overscanRows" in app_js) else "MISSING",
+            "MATCH" if ("drawCanvasGrid" in app_js and "virtualMeta" in app_js and "overscanRows" in app_js) else "DIFF (P1)",
         ),
         (
             "L2-F4. F4 cycles A1->$A$1->A$1->$A1->A1",

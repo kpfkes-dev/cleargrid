@@ -1,66 +1,6 @@
-// ClearGrid Studio — Virtualized grid metrics, HTML builders, canvas/chart layer, and trace arrows
-import { state, esc, ic, t, colLetters, parseRangeJs, safeCssColor, safeCssFontFamily, cellMap, renderChartSvg } from "./state.js";
-import { activeFormulaHighlightText, extractFormulaRefRanges } from "./formula.js";
-import { borderEdgeMetrics, pickStrongerEdge, borderSpecForCell, diagBorderSvgHtml } from "./borders.js";
-import { findDvRule } from "./data_validation.js";
-import { getCellScrollRect, getGridGeometry } from "./canvas_grid.js";
-
-export function buildRowMetrics(s, hiddenRows, numRows, scale) {
-  const baseH = Math.max(1, Math.round(20 * scale));
-  const specials = new Map();
-  const rh = s.rowHeights || {};
-  for (const key of Object.keys(rh)) {
-    const r = Number(key);
-    if (!Number.isInteger(r) || r < 0 || r >= numRows) continue;
-    const custom = Number(rh[key]);
-    const h = Math.max(0, Math.round((Number.isFinite(custom) && custom > 0 ? custom : 20) * scale));
-    if (h !== baseH) specials.set(r, h);
-  }
-  for (const r of hiddenRows) {
-    if (Number.isInteger(r) && r >= 0 && r < numRows) specials.set(r, 0);
-  }
-  const rows = [...specials.keys()].sort((a, b) => a - b);
-  const adj = [0];
-  for (const r of rows) adj.push(adj[adj.length - 1] + (specials.get(r) - baseH));
-  const totalH = Math.max(0, numRows * baseH + adj[adj.length - 1]);
-  const prefixAdjust = (r) => {
-    const rr = Math.max(0, Math.min(numRows, r));
-    let lo = 0, hi = rows.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (rows[mid] < rr) lo = mid + 1;
-      else hi = mid;
-    }
-    return adj[lo];
-  };
-  const topOf = (r) => Math.max(0, r * baseH + prefixAdjust(r));
-  const heightOf = (r) => (specials.has(r) ? specials.get(r) : baseH);
-  const rowAtY = (y) => {
-    if (numRows <= 0) return 0;
-    if (y <= 0) return 0;
-    if (y >= totalH) return numRows - 1;
-    let lo = 0, hi = numRows - 1;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (topOf(mid + 1) <= y) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
-  const rowWindow = (scrollTop, viewH, overscanRows) => {
-    const first = rowAtY(Math.max(0, scrollTop));
-    const last = rowAtY(Math.max(0, scrollTop + Math.max(1, viewH) - 0.001));
-    const rStart = Math.max(0, first - overscanRows);
-    const rEnd = Math.min(numRows - 1, last + overscanRows);
-    return {
-      rStart,
-      rEnd,
-      topSpacerH: topOf(rStart),
-      botSpacerH: Math.max(0, totalH - topOf(rEnd + 1)),
-    };
-  };
-  return { baseH, totalH, topOf, heightOf, rowAtY, rowWindow };
-}
+// ClearGrid Studio — Virtualized grid shell, ruler ticks, floating charts, and freeze-clipped trace/copy overlay
+import { state, esc, ic, t, renderChartSvg } from "./state.js";
+import { getGridGeometry, getCellViewportRect } from "./canvas_geometry.js";
 
 export function computeColWindow(scrollLeft, viewW, colLeft, colWArr, numCols, freezeCols, overscanCols) {
   const fCols = Math.max(0, Math.min(freezeCols || 0, numCols));
@@ -80,58 +20,6 @@ export function computeColWindow(scrollLeft, viewW, colLeft, colWArr, numCols, f
   const totalColsW = colLeft[numCols - 1] + colWArr[numCols - 1];
   const rightSpacerW = Math.max(0, totalColsW - (colLeft[cEnd] + colWArr[cEnd]));
   return { cStart, cEnd, leftSpacerW, rightSpacerW, frozenEndX };
-}
-
-export function buildGridColgroupHtml(showHeadings, freezeCols, colWArr, cStart, cEnd, leftSpacerW, rightSpacerW, hiddenCols) {
-  const hc = hiddenCols || new Set();
-  let html = showHeadings ? `<col style="width:38px">` : "";
-  for (let c = 0; c < freezeCols; c++) {
-    if (hc.has(c)) continue;
-    const w = colWArr[c];
-    html += `<col style="width:${w}px;min-width:${w}px">`;
-  }
-  if (leftSpacerW > 0) html += `<col style="width:${leftSpacerW}px;min-width:${leftSpacerW}px">`;
-  for (let c = cStart; c <= cEnd; c++) {
-    if (hc.has(c)) continue;
-    const w = colWArr[c];
-    html += `<col style="width:${w}px;min-width:${w}px">`;
-  }
-  if (rightSpacerW > 0) html += `<col style="width:${rightSpacerW}px;min-width:${rightSpacerW}px">`;
-  return html;
-}
-
-export function buildGridTheadHtml(s, freezeCols, colWArr, cStart, cEnd, leftSpacerW, rightSpacerW, hiddenCols) {
-  if (!s.settings.showHeadings) return "";
-  const hc = hiddenCols || new Set();
-  let thead = `<tr><th class="grid-corner"></th>`;
-  let leftAcc = 38;
-  const renderColHdr = (c, frozen) => {
-    const w = colWArr[c];
-    const isAct = c >= s.selC0 && c <= s.selC1;
-    const freezeColBorder = freezeCols > 0 && c === freezeCols - 1 ? "border-right:2px solid var(--freeze-line,#666666) !important;" : "";
-    const st = frozen
-      ? `style="position:sticky;left:${leftAcc}px;z-index:26;width:${w}px;min-width:${w}px;${freezeColBorder}"`
-      : `style="width:${w}px;min-width:${w}px;${freezeColBorder}"`;
-    leftAcc += w;
-    return `<th class="col-hdr ${isAct ? "active" : ""}" data-col-hdr="${c}" ${st}>${colLetters(c)}<span class="col-resize" data-resize-col="${c}" title="${esc(t("resize_col_tip"))}"></span></th>`;
-  };
-  for (let c = 0; c < freezeCols; c++) {
-    if (hc.has(c)) continue;
-    thead += renderColHdr(c, true);
-  }
-  if (leftSpacerW > 0) {
-    thead += `<th class="col-hdr col-spacer" aria-hidden="true" style="width:${leftSpacerW}px;min-width:${leftSpacerW}px;padding:0;border:none;background:transparent"></th>`;
-    leftAcc += leftSpacerW;
-  }
-  for (let c = cStart; c <= cEnd; c++) {
-    if (hc.has(c)) continue;
-    thead += renderColHdr(c, false);
-  }
-  if (rightSpacerW > 0) {
-    thead += `<th class="col-hdr col-spacer" aria-hidden="true" style="width:${rightSpacerW}px;min-width:${rightSpacerW}px;padding:0;border:none;background:transparent"></th>`;
-  }
-  thead += `</tr>`;
-  return thead;
 }
 
 export function buildRulerTicksHtml(s, totalTableW, rowMetrics, scale, scrollLeft, scrollTop, viewW, viewH) {
@@ -170,253 +58,8 @@ export function buildRulerTicksHtml(s, totalTableW, rowMetrics, scale, scrollLef
   return { top: topParts.join(""), left: leftParts.join("") };
 }
 
-export function buildGridRowsHtml(s, map, hiddenRows, hiddenCols, numRows, numCols, rStart, rEnd, cStart, cEnd, freezeCols, colWArr, leftSpacerW, rightSpacerW, scale, rowMetrics, hlRanges) {
-  const hc = hiddenCols || new Set();
-  const topSpacerH = rowMetrics ? rowMetrics.topOf(rStart) : 0;
-  const botSpacerH = rowMetrics ? Math.max(0, rowMetrics.totalH - rowMetrics.topOf(rEnd + 1)) : 0;
-  let visColCount = (s.settings.showHeadings ? 1 : 0) + (leftSpacerW > 0 ? 1 : 0) + (rightSpacerW > 0 ? 1 : 0);
-  for (let c = 0; c < freezeCols; c++) if (!hc.has(c)) visColCount++;
-  for (let c = cStart; c <= cEnd; c++) if (!hc.has(c)) visColCount++;
-  visColCount = Math.max(1, visColCount);
-  let tbody = "";
-  if (topSpacerH > 0) {
-    tbody += `<tr style="height:${topSpacerH}px" aria-hidden="true"><td colspan="${visColCount}" style="padding:0;border:none;background:transparent"></td></tr>`;
-  }
-  const multiSel = s.selR1 > s.selR0 || s.selC1 > s.selC0;
-  const rowHasSubtotal = new Set();
-  for (const rc of map.values()) {
-    if (rc && rc.border === "top_bottom" && /subtotal/i.test(String(rc.raw || ""))) rowHasSubtotal.add(rc.row);
-  }
-  const borderSpecCache = new Map();
-  const getBorderSpec = (rr, cc) => {
-    const k = `${rr}:${cc}`;
-    if (borderSpecCache.has(k)) return borderSpecCache.get(k);
-    const rc = map.get(k);
-    const sp = borderSpecForCell(rr, rc, rowHasSubtotal.has(rr));
-    borderSpecCache.set(k, sp);
-    return sp;
-  };
-  const getRightEdge = (rr, cc) => {
-    if (rr < 0) return null;
-    if (cc < 0) {
-      const sp = getBorderSpec(rr, 0);
-      return sp && sp.l;
-    }
-    const sp = getBorderSpec(rr, cc);
-    const rSp = getBorderSpec(rr, cc + 1);
-    return pickStrongerEdge(sp && sp.r, rSp && rSp.l);
-  };
-  const getBottomEdge = (rr, cc) => {
-    if (cc < 0) return null;
-    if (rr < 0) {
-      const sp = getBorderSpec(0, cc);
-      return sp && sp.t;
-    }
-    const sp = getBorderSpec(rr, cc);
-    const bSp = getBorderSpec(rr + 1, cc);
-    return pickStrongerEdge(sp && sp.b, bSp && bSp.t);
-  };
-  const edgeOverhang = (edge, isStart) => {
-    if (!edge || edge.style === "double") return 1;
-    const m = borderEdgeMetrics(edge);
-    if (!m) return 1;
-    return isStart ? Math.max(1, m.w - m.off) : Math.max(1, 1 + m.off);
-  };
-  const borderEdgeSpanHtml = (orient, edge, anchorPx, startPx, endPx) => {
-    const m = borderEdgeMetrics(edge);
-    if (!m) return "";
-    const posSide = orient === "r" ? "right" : orient === "l" ? "left" : orient === "t" ? "top" : "bottom";
-    const isV = orient === "r" || orient === "l";
-    const startSide = isV ? "top" : "left";
-    const endSide = isV ? "bottom" : "right";
-    const dim = isV ? "width" : "height";
-    const borderProp = isV ? "border-right" : "border-bottom";
-    const bg = m.line === "solid"
-      ? `background:${esc(m.color)};`
-      : (m.line === "double"
-        ? `background:var(--grid-bg,#FFFFFF);${borderProp}:${m.w}px double ${esc(m.color)};`
-        : `${borderProp}:${m.w}px ${m.line} ${esc(m.color)};`);
-    return `<span class="b-edge" style="${posSide}:-${anchorPx}px;${startSide}:-${startPx}px;${endSide}:-${endPx}px;${dim}:${m.w}px;${bg}"></span>`;
-  };
-  const renderCellTd = (r, c, frozenLeft) => {
-    const cell = map.get(`${r}:${c}`);
-    const isAct = r === s.activeRow && c === s.activeCol;
-    const inSel = r >= s.selR0 && r <= s.selR1 && c >= s.selC0 && c <= s.selC1;
-    const classes = ["cell"];
-    if (inSel && !isAct) classes.push("in-sel");
-    if (inSel && multiSel) {
-      if (r === s.selR0) classes.push("sel-top");
-      if (r === s.selR1) classes.push("sel-bot");
-      if (c === s.selC0) classes.push("sel-left");
-      if (c === s.selC1) classes.push("sel-right");
-    }
-    if (isAct) classes.push("active-cell");
-    for (const rg of hlRanges) {
-      if (r >= rg.r0 && r <= rg.r1 && c >= rg.c0 && c <= rg.c1) {
-        classes.push(`ref-hl-${rg.idx}`);
-      }
-    }
-    let extraAttrs = "";
-    if (cell) {
-      if (cell.wrap) classes.push("wrap");
-      if (cell.isError) classes.push("is-error");
-      if (cell.traceRole === "precedent") classes.push("trace-prec");
-      if (cell.traceRole === "dependent") classes.push("trace-dep");
-      if (cell.prStatus) classes.push("pr-cell");
-      if (cell.spillOrigin) {
-        classes.push("spill-child");
-        extraAttrs += ` data-spill-origin="${esc(cell.spillOrigin)}" title="${esc(t("spill_readonly", { origin: cell.spillOrigin }))}"`;
-      }
-    }
-    let style = "";
-    if (frozenLeft != null) {
-      style += `position:sticky;left:${frozenLeft}px;z-index:12;background:var(--grid-bg);`;
-    }
-    if (cell) {
-      const cellBg = safeCssColor(cell.bgColor) || safeCssColor(cell.condBg);
-      if (cellBg) style += `background:${esc(cellBg)};`;
-      const cellFg = safeCssColor(cell.fgColor) || safeCssColor(cell.condFg);
-      if (cellFg) style += `color:${esc(cellFg)};`;
-      if (cell.bold) style += `font-weight:700;`;
-      if (cell.italic) style += `font-style:italic;`;
-      if (cell.underline && cell.strikethrough) style += `text-decoration:underline line-through;`;
-      else if (cell.underline) style += `text-decoration:underline;`;
-      else if (cell.strikethrough) style += `text-decoration:line-through;`;
-      if (cell.fontSize && cell.fontSize !== 11) style += `font-size:${esc(cell.fontSize)}px;`;
-      const cellFont = safeCssFontFamily(cell.fontFamily);
-      if (cell.fontFamily && cell.fontFamily !== "Inter" && cellFont) style += `font-family:'${esc(cellFont)}',var(--font-ui);`;
-    } else {
-      if (s.settings.defaultFontSize && s.settings.defaultFontSize !== 11) style += `font-size:${esc(s.settings.defaultFontSize)}px;`;
-      const defFont = safeCssFontFamily(s.settings.defaultFont);
-      if (s.settings.defaultFont && s.settings.defaultFont !== "Inter" && defFont) style += `font-family:'${esc(defFont)}',var(--font-ui);`;
-    }
-    const ownSpec = getBorderSpec(r, c);
-    if (ownSpec && ownSpec.bg) {
-      const specBg = safeCssColor(ownSpec.bg);
-      if (specBg) style += `background:${esc(specBg)};`;
-    }
-    const rightEdge = getRightEdge(r, c);
-    const bottomEdge = getBottomEdge(r, c);
-    const onFreezeBot = s.freezeRows > 0 && r === s.freezeRows - 1;
-    const onFreezeRight = s.freezeCols > 0 && c === s.freezeCols - 1;
-    const onSelEdgeR = multiSel && r >= s.selR0 && r <= s.selR1 && (c === s.selC1 || c === s.selC0 - 1);
-    const onSelEdgeB = multiSel && c >= s.selC0 && c <= s.selC1 && (r === s.selR1 || r === s.selR0 - 1);
-    const onSelEdgeT = multiSel && c >= s.selC0 && c <= s.selC1 && r === s.selR0;
-    const onSelEdgeL = multiSel && r >= s.selR0 && r <= s.selR1 && c === s.selC0;
-    let borderEdgesHtml = "";
-    if (rightEdge && !onFreezeRight && !onSelEdgeR) {
-      const mr = borderEdgeMetrics(rightEdge);
-      const hTop = pickStrongerEdge(getBottomEdge(r - 1, c), getBottomEdge(r - 1, c + 1));
-      const hBot = pickStrongerEdge(getBottomEdge(r, c), getBottomEdge(r, c + 1));
-      borderEdgesHtml += borderEdgeSpanHtml("r", rightEdge, 1 + mr.off, edgeOverhang(hTop, true), edgeOverhang(hBot, false));
-    }
-    if (bottomEdge && !onFreezeBot && !onSelEdgeB) {
-      const mb = borderEdgeMetrics(bottomEdge);
-      const vLeft = pickStrongerEdge(getRightEdge(r, c - 1), getRightEdge(r + 1, c - 1));
-      const vRight = pickStrongerEdge(getRightEdge(r, c), getRightEdge(r + 1, c));
-      borderEdgesHtml += borderEdgeSpanHtml("b", bottomEdge, 1 + mb.off, edgeOverhang(vLeft, true), edgeOverhang(vRight, false));
-    }
-    const prevHidden = r > 0 && hiddenRows.has(r - 1);
-    const showTopEdge = (r === 0 || r === rStart || (s.freezeRows > 0 && r === s.freezeRows) || prevHidden) && ownSpec && ownSpec.t;
-    if (showTopEdge && !onSelEdgeT) {
-      const mt = borderEdgeMetrics(ownSpec.t);
-      const vLeft = pickStrongerEdge(getRightEdge(r - 1, c - 1), getRightEdge(r, c - 1));
-      const vRight = pickStrongerEdge(getRightEdge(r - 1, c), getRightEdge(r, c));
-      const anchorT = (r === 0 || (s.freezeRows > 0 && r === s.freezeRows)) ? 0 : Math.max(1, mt.w - mt.off);
-      borderEdgesHtml += borderEdgeSpanHtml("t", ownSpec.t, anchorT, edgeOverhang(vLeft, true), edgeOverhang(vRight, false));
-    }
-    const showLeftEdge = (c === 0 || c === cStart || (freezeCols > 0 && c === freezeCols)) && ownSpec && ownSpec.l;
-    if (showLeftEdge && !onSelEdgeL) {
-      const ml = borderEdgeMetrics(ownSpec.l);
-      const hTop = pickStrongerEdge(getBottomEdge(r - 1, c - 1), getBottomEdge(r - 1, c));
-      const hBot = pickStrongerEdge(getBottomEdge(r, c - 1), getBottomEdge(r, c));
-      const anchorL = (c === 0 || (freezeCols > 0 && c === freezeCols)) ? 0 : Math.max(1, ml.w - ml.off);
-      borderEdgesHtml += borderEdgeSpanHtml("l", ownSpec.l, anchorL, edgeOverhang(hTop, true), edgeOverhang(hBot, false));
-    }
-    if (borderEdgesHtml) classes.push("has-b-edge");
-    if (onFreezeBot) style += `border-bottom:2px solid var(--freeze-line,#666666) !important;`;
-    if (onFreezeRight) style += `border-right:2px solid var(--freeze-line,#666666) !important;`;
-
-    const hAlign = cell && cell.hAlign !== "auto" ? cell.hAlign : (cell && (cell.kind === "number" || cell.kind === "array") ? "right" : cell && cell.kind === "bool" ? "center" : "left");
-    let inner = "";
-    if (cell && cell.dataBarPct != null) {
-      const frac = Math.max(0, Math.min(1, Number(cell.dataBarPct) || 0));
-      const barColor = safeCssColor(cell.dataBarColor) || "#93C5FD";
-      inner += `<span class="data-bar" style="width:calc((100% - 12px) * ${frac.toFixed(4)});background:${esc(barColor)}"></span>`;
-    }
-    if (cell && cell.checkbox != null) {
-      inner += `<div class="cell-inner center"><input type="checkbox" ${cell.checkbox ? "checked" : ""} data-cb-cell="${r}:${c}"></div>`;
-    } else if (cell && cell.sparkline && cell.sparkline.length > 1) {
-      const mn = Math.min(...cell.sparkline), mx = Math.max(...cell.sparkline), sp = Math.max(1e-6, mx - mn);
-      const pts = cell.sparkline.map((v, i) => `${(i / (cell.sparkline.length - 1)) * 74},${15 - ((v - mn) / sp) * 13}`).join(" ");
-      inner += `<div class="cell-inner center"><svg width="78" height="16"><polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="1.5"/></svg></div>`;
-    } else {
-      const iconHtml = cell && cell.iconTier != null
-        ? `<span class="cond-arrow ${cell.iconTier > 0 ? "up" : cell.iconTier < 0 ? "down" : "flat"}" aria-hidden="true"></span>`
-        : "";
-      const disp = cell ? esc(cell.display) : "";
-      inner += `<div class="cell-inner ${hAlign}">${iconHtml}<span class="cell-text">${disp}</span></div>`;
-    }
-    if (cell && cell.comment) inner += `<span class="comment-tri" title="${esc(cell.comment)}"></span>`;
-    if (borderEdgesHtml) inner += borderEdgesHtml;
-    if (ownSpec && (ownSpec.dd || ownSpec.du)) inner += diagBorderSvgHtml(ownSpec);
-    if (cell && cell.inFilterRow) {
-      classes.push("has-filter-arrow");
-      const fcDef = (s.filterColumns || []).find((f) => f.col === c);
-      const fAct = !!(fcDef && fcDef.active);
-      inner += `<button class="filter-arrow ${fAct ? "active" : ""}" data-filter-col="${c}" title="${esc(t("filter_col_tip"))}">${fAct ? ic("filterFunnel") : "▾"}</button>`;
-    }
-    if (isAct && !state.editing) {
-      const dvRule = findDvRule(s, r, c);
-      if (dvRule && dvRule.kind === "list" && dvRule.showDropdown !== false) {
-        inner += `<button class="dv-arrow" data-dv-open="${r}:${c}" title="${esc(t("dv_btn"))}">▾</button>`;
-      }
-    }
-    if (isAct && state.editing && state.editing.row === r && state.editing.col === c) {
-      inner += `<input id="inline-editor" class="inline-editor" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(state.editing.text)}">`;
-    }
-    if (isAct && !state.editing) inner += `<span class="fill-handle" data-fill-handle="1" title="${esc(t("fill_handle_tip"))}"></span>`;
-    return `<td class="${classes.join(" ")}" data-r="${r}" data-c="${c}"${extraAttrs} style="${style}">${inner}</td>`;
-  };
-  const anyFilterActive = (s.filterColumns || []).some((fc) => fc.active);
-  const fltRangeB = anyFilterActive && s.filterRange ? parseRangeJs(s.filterRange) : null;
-  for (let r = rStart; r <= rEnd; r++) {
-    if (hiddenRows.has(r)) continue;
-    const rh = rowMetrics ? rowMetrics.heightOf(r) : Math.round((s.rowHeights[r] || 20) * scale);
-    const isRowAct = r >= s.selR0 && r <= s.selR1;
-    const isRowFiltered = fltRangeB && r > fltRangeB.r0 && r <= fltRangeB.r1;
-    tbody += `<tr style="height:${rh}px">`;
-    if (s.settings.showHeadings) {
-      const freezeRowStyle = s.freezeRows > 0 && r === s.freezeRows - 1 ? ` style="border-bottom:2px solid var(--freeze-line,#666666) !important"` : "";
-      tbody += `<th class="row-hdr ${isRowAct ? "active" : ""} ${isRowFiltered ? "filter-row-active" : ""}" data-row-hdr="${r}"${freezeRowStyle}>${r + 1}</th>`;
-    }
-    let fLeft = s.settings.showHeadings ? 38 : 0;
-    for (let c = 0; c < freezeCols; c++) {
-      if (hc.has(c)) continue;
-      tbody += renderCellTd(r, c, fLeft);
-      fLeft += colWArr[c];
-    }
-    if (leftSpacerW > 0) {
-      tbody += `<td aria-hidden="true" style="padding:0;border:none;background:transparent"></td>`;
-    }
-    for (let c = cStart; c <= cEnd; c++) {
-      if (hc.has(c)) continue;
-      tbody += renderCellTd(r, c, null);
-    }
-    if (rightSpacerW > 0) {
-      tbody += `<td aria-hidden="true" style="padding:0;border:none;background:transparent"></td>`;
-    }
-    tbody += `</tr>`;
-  }
-  if (botSpacerH > 0) {
-    tbody += `<tr style="height:${botSpacerH}px" aria-hidden="true"><td colspan="${visColCount}" style="padding:0;border:none;background:transparent"></td></tr>`;
-  }
-  return tbody;
-}
-
 export function renderGrid() {
   const s = state.snap;
-  const hiddenRows = new Set(s.hiddenRows || []);
   const hiddenCols = new Set(s.hiddenCols || []);
   const scale = (s.zoom || 100) / 100;
   const scrollEl = document.getElementById("grid-scroll");
@@ -458,7 +101,7 @@ export function renderGrid() {
     ["line", t("chart_type_line")], ["area", t("chart_type_area")], ["pie", t("chart_type_pie")],
     ["doughnut", t("chart_type_doughnut")], ["scatter", t("chart_type_scatter")],
   ];
-  const CHART_HANDLES = [["n", "ns-resize"], ["s", "ns-resize"], ["e", "ew-resize"], ["w", "ew-resize"], ["nw", "nwse-resize"], ["ne", "nesw-resize"], ["sw", "nesw-resize"], ["se", "nwse-resize"]];
+  const CHART_HANDLES = [["n", "ns-resize"], ["s", "ns-resize"], ["e", "ew-resize"], ["w", "ew-resize"], ["nw", "nwse-resize"], ["ne", "nesw-resize"], ["sw", "nwse-resize"], ["se", "nwse-resize"]];
   const charts = (s.charts || []).map((ch) => `
     <div class="chart-card ${state.selectedChart === ch.id ? "selected" : ""}" data-chart-id="${ch.id}" data-chart-move="${ch.id}" style="left:${ch.x}px;top:${ch.y}px;width:${ch.w}px;height:${ch.h}px">
       <div class="chart-head">
@@ -488,7 +131,7 @@ export function renderGrid() {
     <div class="grid-container ${state.borderDrawMode ? `border-mode-${state.borderDrawMode}` : ""}" id="grid-scroll">
       <div class="grid-sizer" id="grid-sizer" style="width:${totalTableW}px;height:${theadH + rowMetrics.totalH}px"></div>
       <div class="grid-sticky-layer"><canvas id="grid-canvas" class="grid-canvas"></canvas></div>
-      <svg class="trace-overlay" id="trace-overlay"></svg>
+      <div class="trace-sticky-layer"><svg class="trace-overlay" id="trace-overlay"></svg></div>
       ${charts}
       <svg class="draw-overlay ${drawActive ? "active" : ""}" id="draw-overlay">${strokes}</svg>
     </div>
@@ -505,13 +148,45 @@ export function drawTraceArrows() {
   const cr = state.copyRange && state.copyRange.sheet === state.snap.activeSheet ? state.copyRange : null;
   if (!precs.length && !deps.length && !cr) {
     svg.innerHTML = "";
+    svg.setAttribute("width", "0");
+    svg.setAttribute("height", "0");
     return;
   }
   const g = getGridGeometry(state.snap);
-  if (g) {
-    svg.setAttribute("width", String(g.totalTableW));
-    svg.setAttribute("height", String(g.theadH + g.rowMetrics.totalH));
-  }
+  if (!g) return;
+
+  const viewW = gs.clientWidth || 1280;
+  const viewH = gs.clientHeight || 640;
+  const scrollLeft = gs.scrollLeft || 0;
+  const scrollTop = gs.scrollTop || 0;
+  svg.setAttribute("width", String(viewW));
+  svg.setAttribute("height", String(viewH));
+  svg.style.width = `${viewW}px`;
+  svg.style.height = `${viewH}px`;
+
+  const bodyW = Math.max(0, viewW - g.headW);
+  const bodyH = Math.max(0, viewH - g.theadH);
+  const scrollX = g.headW + g.frozenW;
+  const scrollY = g.theadH + g.frozenH;
+  const scrollW = Math.max(0, viewW - scrollX);
+  const scrollH = Math.max(0, viewH - scrollY);
+
+  const qDefs = [
+    { id: "cg-clip-tl", x: g.headW, y: g.theadH, w: g.frozenW, h: g.frozenH, isTop: true, isLeft: true },
+    { id: "cg-clip-tr", x: scrollX, y: g.theadH, w: scrollW, h: g.frozenH, isTop: true, isLeft: false },
+    { id: "cg-clip-bl", x: g.headW, y: scrollY, w: g.frozenW, h: scrollH, isTop: false, isLeft: true },
+    { id: "cg-clip-br", x: scrollX, y: scrollY, w: scrollW, h: scrollH, isTop: false, isLeft: false },
+  ];
+
+  const quadOf = (r, c) => {
+    const isTop = r < g.freezeRows;
+    const isLeft = c < g.freezeCols;
+    if (isTop && isLeft) return "cg-clip-tl";
+    if (isTop) return "cg-clip-tr";
+    if (isLeft) return "cg-clip-bl";
+    return "cg-clip-br";
+  };
+
   const parseAddr = (addr) => {
     const m = String(addr).match(/^([A-Za-z]+)(\d+)$/);
     if (!m) return null;
@@ -519,41 +194,78 @@ export function drawTraceArrows() {
     for (const ch of m[1].toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64);
     return [Number(m[2]) - 1, c - 1];
   };
-  const centerOf = (r, c) => {
-    const rect = getCellScrollRect(r, c);
+
+  const centerInfo = (r, c) => {
+    const rect = getCellViewportRect(r, c, scrollLeft, scrollTop, true);
     if (!rect || !(rect.w > 0 && rect.h > 0)) return null;
-    return [rect.x + rect.w / 2, rect.y + rect.h / 2];
+    const x = rect.x + rect.w * 0.5;
+    const y = rect.y + rect.h * 0.5;
+    const hiddenByFreeze =
+      (r >= g.freezeRows && y < scrollY) ||
+      (c >= g.freezeCols && x < scrollX);
+    return { x, y, r, c, q: quadOf(r, c), hiddenByFreeze };
   };
+
   let out = `<defs>
     <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#2563EB"/></marker>
     <marker id="arr-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#7C3AED"/></marker>
+    <clipPath id="cg-clip-body"><rect x="${g.headW}" y="${g.theadH}" width="${bodyW}" height="${bodyH}"/></clipPath>
+    ${qDefs.map((q) => `<clipPath id="${q.id}"><rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}"/></clipPath>`).join("")}
   </defs>`;
+
+  // Marching-ants copy frame clipped cleanly per freeze-pane quadrant
   if (cr) {
-    const b1 = getCellScrollRect(cr.r0, cr.c0);
-    const b2 = getCellScrollRect(cr.r1, cr.c1);
-    if (b1 && b2) {
-      const x = b1.x + 1;
-      const y = b1.y + 1;
-      const w = Math.max(0, b2.x + b2.w - b1.x - 2);
-      const h = Math.max(0, b2.y + b2.h - b1.y - 2);
-      out += `<rect class="marching-ants-rect" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"/>`;
+    const cr0 = Math.max(0, Math.min(g.numRows - 1, Math.min(cr.r0, cr.r1)));
+    const cr1 = Math.max(0, Math.min(g.numRows - 1, Math.max(cr.r0, cr.r1)));
+    const cc0 = Math.max(0, Math.min(g.numCols - 1, Math.min(cr.c0, cr.c1)));
+    const cc1 = Math.max(0, Math.min(g.numCols - 1, Math.max(cr.c0, cr.c1)));
+    const docX0 = g.colLeft[cc0];
+    const docX1 = g.colLeft[Math.min(g.numCols, cc1 + 1)];
+    const docY0 = g.rowMetrics.topOf(cr0);
+    const docY1 = g.rowMetrics.topOf(Math.min(g.numRows, cr1 + 1));
+
+    for (const q of qDefs) {
+      if (q.w <= 0 || q.h <= 0) continue;
+      if (q.isTop && cr0 >= g.freezeRows) continue;
+      if (!q.isTop && cr1 < g.freezeRows) continue;
+      if (q.isLeft && cc0 >= g.freezeCols) continue;
+      if (!q.isLeft && cc1 < g.freezeCols) continue;
+      const offX = q.isLeft ? g.headW : (g.headW - scrollLeft);
+      const offY = q.isTop ? g.theadH : (g.theadH - scrollTop);
+      const x = docX0 + offX + 1;
+      const y = docY0 + offY + 1;
+      const w = Math.max(0, docX1 - docX0 - 2);
+      const h = Math.max(0, docY1 - docY0 - 2);
+      if (w <= 0 || h <= 0) continue;
+      out += `<g clip-path="url(#${q.id})"><rect class="marching-ants-rect" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${h.toFixed(1)}"/></g>`;
     }
   }
-  const act = (precs.length || deps.length) ? centerOf(state.snap.activeRow, state.snap.activeCol) : null;
+
+  const pickLineClip = (a, b) => {
+    if (a.q === b.q) return a.q;
+    if (a.hiddenByFreeze && !b.hiddenByFreeze) return a.q;
+    if (b.hiddenByFreeze && !a.hiddenByFreeze) return b.q;
+    if (a.hiddenByFreeze && b.hiddenByFreeze) return a.q;
+    return "cg-clip-body";
+  };
+
+  const act = (precs.length || deps.length) ? centerInfo(state.snap.activeRow, state.snap.activeCol) : null;
   if (act) {
     precs.forEach((a) => {
       const rc = parseAddr(a);
-      const pt = rc && centerOf(rc[0], rc[1]);
+      const pt = rc && centerInfo(rc[0], rc[1]);
       if (!pt) return;
-      out += `<circle cx="${pt[0].toFixed(1)}" cy="${pt[1].toFixed(1)}" r="3.5" fill="#2563EB"/>`;
-      out += `<line x1="${pt[0].toFixed(1)}" y1="${pt[1].toFixed(1)}" x2="${act[0].toFixed(1)}" y2="${act[1].toFixed(1)}" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/>`;
+      const lineClip = pickLineClip(pt, act);
+      out += `<g clip-path="url(#${pt.q})"><circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3.5" fill="#2563EB"/></g>`;
+      out += `<g clip-path="url(#${lineClip})"><line x1="${pt.x.toFixed(1)}" y1="${pt.y.toFixed(1)}" x2="${act.x.toFixed(1)}" y2="${act.y.toFixed(1)}" stroke="#2563EB" stroke-width="2" marker-end="url(#arr-blue)"/></g>`;
     });
     deps.forEach((a) => {
       const rc = parseAddr(a);
-      const pt = rc && centerOf(rc[0], rc[1]);
+      const pt = rc && centerInfo(rc[0], rc[1]);
       if (!pt) return;
-      out += `<circle cx="${act[0].toFixed(1)}" cy="${act[1].toFixed(1)}" r="3.5" fill="#7C3AED"/>`;
-      out += `<line x1="${act[0].toFixed(1)}" y1="${act[1].toFixed(1)}" x2="${pt[0].toFixed(1)}" y2="${pt[1].toFixed(1)}" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-purple)"/>`;
+      const lineClip = pickLineClip(act, pt);
+      out += `<g clip-path="url(#${act.q})"><circle cx="${act.x.toFixed(1)}" cy="${act.y.toFixed(1)}" r="3.5" fill="#7C3AED"/></g>`;
+      out += `<g clip-path="url(#${lineClip})"><line x1="${act.x.toFixed(1)}" y1="${act.y.toFixed(1)}" x2="${pt.x.toFixed(1)}" y2="${pt.y.toFixed(1)}" stroke="#7C3AED" stroke-width="2" marker-end="url(#arr-purple)"/></g>`;
     });
   }
   svg.innerHTML = out;

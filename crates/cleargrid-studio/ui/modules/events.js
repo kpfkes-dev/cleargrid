@@ -1,12 +1,12 @@
 // ClearGrid Studio — Event wiring for tabs, ribbon, formula bar, grid, sheets, backstage, modals, draw, and global keys
-import { state, invoke, ui, t, showToast, closePopups, cellMap, activeCell } from "./state.js";
-import { activeFormulaHighlightText, extractFormulaRefRanges, highlightFormulaHtml, updateRefHighlightsOnGrid, currentFnAc, cancelFnAc, updateFnAutocomplete, renderFnAc, applyFnAutocomplete, cycleRefAbsMode } from "./formula.js";
+import { state, invoke, ui, t, showToast, closePopups, activeCell } from "./state.js";
+import { activeFormulaHighlightText, highlightFormulaHtml, updateRefHighlightsOnGrid, currentFnAc, cancelFnAc, updateFnAutocomplete, renderFnAc, applyFnAutocomplete, cycleRefAbsMode } from "./formula.js";
 import { optimisticActive, trackPendingCommit, commitInlineEdit, cancelInlineEdit, buildSelectionTsv, writeOsClipboard, runCmd, openXray, loadFunctions } from "./bridge.js";
 import { bindFilterEvents } from "./autofilter.js";
 import { openFormatCellsModal, bindFormatCellsEvents } from "./format_cells.js";
 import { findDvRule, resolveDvItems, bindDataValidationEvents } from "./data_validation.js";
-import { computeColWindow, buildGridColgroupHtml, buildGridTheadHtml, buildRulerTicksHtml, buildGridRowsHtml, drawTraceArrows } from "./grid.js";
-import { drawCanvasGrid, scheduleCanvasDraw, hitTestCanvas, getGridGeometry } from "./canvas_grid.js";
+import { buildRulerTicksHtml, drawTraceArrows } from "./grid.js";
+import { drawCanvasGrid, scheduleCanvasDraw, hitTestCanvas, getGridGeometry, scrollCellIntoView } from "./canvas_grid.js";
 import { bindChartEvents, bindChartGlobalListeners } from "./charts.js";
 
 const render = () => ui.render();
@@ -418,7 +418,7 @@ export function bindEvents() {
       state.fxOriginal = null;
       state.formulaFocused = false;
       cancelFnAc();
-      if (nav) optimisticActive(nav.row, nav.col);
+      if (nav) { optimisticActive(nav.row, nav.col); scrollCellIntoView(nav.row, nav.col); }
       fInp.blur();
       const p = (async () => {
         await runCmd("cell.set", { row: target.row, col: target.col, value });
@@ -533,211 +533,14 @@ export function bindEvents() {
       if (m) {
         let c = 0;
         for (const ch of m[1].toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64);
-        optimisticActive(Number(m[2]) - 1, c - 1);
-        runCmd("cell.select", { row: Number(m[2]) - 1, col: c - 1 }, { silent: true });
+        const row = Number(m[2]) - 1, col = c - 1;
+        optimisticActive(row, col);
+        scrollCellIntoView(row, col);
+        runCmd("cell.select", { row, col }, { silent: true });
       }
     }
   };
 
-  function bindGridCellHandlers() {
-    const tbodyEl = document.getElementById("grid-tbody");
-    if (!tbodyEl || tbodyEl.dataset.delegated === "1") return;
-    tbodyEl.dataset.delegated = "1";
-    const cellFromEvent = (e) => {
-      const td = e.target && e.target.closest ? e.target.closest("td.cell") : null;
-      if (!td || !tbodyEl.contains(td)) return null;
-      return { td, r: Number(td.dataset.r), c: Number(td.dataset.c) };
-    };
-    tbodyEl.addEventListener("mousedown", (e) => {
-      const fh = e.target && e.target.closest ? e.target.closest("[data-fill-handle]") : null;
-      if (fh) {
-        e.stopPropagation();
-        e.preventDefault();
-        const sr0 = state.snap.selR0, sc0 = state.snap.selC0;
-        const sr1 = state.snap.selR1, sc1 = state.snap.selC1;
-        let tr1 = sr1, tc1 = sc1;
-        const mv = (ev) => {
-          const el = document.elementFromPoint(ev.clientX, ev.clientY);
-          const td = el && el.closest("td.cell");
-          if (!td) return;
-          tr1 = Math.max(sr1, Number(td.dataset.r));
-          tc1 = Math.max(sc1, Number(td.dataset.c));
-          tbodyEl.querySelectorAll("td.cell").forEach((cell) => {
-            const cr = Number(cell.dataset.r), cc = Number(cell.dataset.c);
-            const inPreview = cr >= sr0 && cr <= tr1 && cc >= sc0 && cc <= tc1;
-            cell.classList.toggle("fill-preview", inPreview && (cr > sr1 || cc > sc1));
-          });
-        };
-        const up = () => {
-          window.removeEventListener("mousemove", mv);
-          window.removeEventListener("mouseup", up);
-          tbodyEl.querySelectorAll("td.cell.fill-preview").forEach((c) => c.classList.remove("fill-preview"));
-          if (tr1 > sr1 || tc1 > sc1) {
-            runCmd("home.fill_series", { sr0, sc0, sr1, sc1, tr1, tc1 });
-          }
-        };
-        window.addEventListener("mousemove", mv);
-        window.addEventListener("mouseup", up);
-        return;
-      }
-      if (e.button !== 0) return;
-      if (e.target.closest("[data-filter-col]") || e.target.closest("[data-cb-cell]") || e.target.closest("#inline-editor")) return;
-      const hit = cellFromEvent(e);
-      if (!hit) return;
-      const { r, c } = hit;
-      if (state.borderDrawMode) {
-        closePopups();
-        const td = e.target.closest("td.cell");
-        if (td && (state.borderDrawMode === "pencil" || state.borderDrawMode === "eraser")) {
-          const rect = td.getBoundingClientRect();
-          const dt = Math.abs(e.clientY - rect.top);
-          const db = Math.abs(rect.bottom - e.clientY);
-          const dl = Math.abs(e.clientX - rect.left);
-          const dr = Math.abs(rect.right - e.clientX);
-          const mn = Math.min(dt, db, dl, dr);
-          if (mn <= 8) {
-            const edge = mn === dt ? "t" : mn === db ? "b" : mn === dl ? "l" : "r";
-            runCmd("home.border_edge", {
-              row: r, col: c, edge,
-              erase: state.borderDrawMode === "eraser",
-              lineStyle: state.borderLineStyle,
-              color: state.borderLineColor,
-            });
-            return;
-          }
-        }
-        state.borderDrawDrag = { r0: r, c0: c, r1: r, c1: c };
-        return;
-      }
-      closePopups();
-      if (e.shiftKey) {
-        runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: r, colEnd: c }, { silent: true });
-      } else {
-        if (state.editing && (state.editing.row !== r || state.editing.col !== c)) {
-          commitInlineEdit(null, false);
-        }
-        state.tabAnchorCol = null;
-        state.draggingSel = { r0: r, c0: c, r1: r, c1: c };
-        optimisticActive(r, c);
-      }
-    });
-    tbodyEl.addEventListener("mouseover", (e) => {
-      if (state.borderDrawDrag) {
-        const hit = cellFromEvent(e);
-        if (!hit) return;
-        state.borderDrawDrag.r1 = hit.r;
-        state.borderDrawDrag.c1 = hit.c;
-        const sr0 = Math.min(state.borderDrawDrag.r0, hit.r), sr1 = Math.max(state.borderDrawDrag.r0, hit.r);
-        const sc0 = Math.min(state.borderDrawDrag.c0, hit.c), sc1 = Math.max(state.borderDrawDrag.c0, hit.c);
-        tbodyEl.querySelectorAll("td.cell").forEach((el) => {
-          const er = Number(el.dataset.r), ec = Number(el.dataset.c);
-          const inside = er >= sr0 && er <= sr1 && ec >= sc0 && ec <= sc1;
-          el.classList.toggle("fill-preview", inside);
-        });
-        return;
-      }
-      if (!state.draggingSel) return;
-      const hit = cellFromEvent(e);
-      if (!hit) return;
-      const { r, c } = hit;
-      if (state.draggingSel.r1 === r && state.draggingSel.c1 === c) return;
-      state.draggingSel.r1 = r;
-      state.draggingSel.c1 = c;
-      const sr0 = Math.min(state.draggingSel.r0, r), sr1 = Math.max(state.draggingSel.r0, r);
-      const sc0 = Math.min(state.draggingSel.c0, c), sc1 = Math.max(state.draggingSel.c0, c);
-      tbodyEl.querySelectorAll("td.cell").forEach((el) => {
-        const er = Number(el.dataset.r), ec = Number(el.dataset.c);
-        const inside = er >= sr0 && er <= sr1 && ec >= sc0 && ec <= sc1;
-        el.classList.toggle("in-sel", inside && !(er === state.draggingSel.r0 && ec === state.draggingSel.c0));
-        el.classList.toggle("sel-top", inside && er === sr0);
-        el.classList.toggle("sel-bot", inside && er === sr1);
-        el.classList.toggle("sel-left", inside && ec === sc0);
-        el.classList.toggle("sel-right", inside && ec === sc1);
-      });
-    });
-    tbodyEl.addEventListener("click", (e) => {
-      const fa = e.target && e.target.closest ? e.target.closest("[data-filter-col]") : null;
-      if (fa) {
-        e.stopPropagation();
-        const rect = fa.getBoundingClientRect();
-        const col = Number(fa.dataset.filterCol);
-        const colDef = (state.snap.filterColumns || []).find((f) => f.col === col);
-        closePopups();
-        state.fltSearch = "";
-        state.fltDraftHidden = new Set((colDef && colDef.hiddenValues) || []);
-        state.filterPop = { col, x: rect.left, y: rect.bottom + 2 };
-        render();
-        return;
-      }
-      if (e.target.closest("[data-cb-cell]") || e.target.closest("#inline-editor") || e.target.closest("[data-fill-handle]")) return;
-      const hit = cellFromEvent(e);
-      if (!hit) return;
-      const { r, c } = hit;
-      if (state.borderDrawMode) return;
-      if (state.draggingSel && (state.draggingSel.r0 !== state.draggingSel.r1 || state.draggingSel.c0 !== state.draggingSel.c1)) return;
-      if (e.shiftKey || e.detail > 1) return;
-      if (!(state.editing && state.editing.row === r && state.editing.col === c)) {
-        if (state.editing) commitInlineEdit(null, false);
-        else state.editing = null;
-      }
-      optimisticActive(r, c);
-      runCmd("cell.select", { row: r, col: c }, { silent: true });
-    });
-    tbodyEl.addEventListener("dblclick", (e) => {
-      const hit = cellFromEvent(e);
-      if (!hit) return;
-      const { r, c } = hit;
-      if (state.editing) commitInlineEdit(null, false);
-      const cell = state.snap.cells.find((x) => x.row === r && x.col === c);
-      if (cell && cell.spillOrigin) {
-        optimisticActive(r, c);
-        showToast(t("spill_readonly", { origin: cell.spillOrigin }));
-        return;
-      }
-      optimisticActive(r, c);
-      state.tabAnchorCol = null;
-      state.editing = { row: r, col: c, text: cell ? cell.raw : "" };
-      cancelFnAc();
-      render();
-      const ed = q("inline-editor");
-      if (ed) {
-        ed.focus();
-        ed.setSelectionRange(ed.value.length, ed.value.length);
-        updateRefHighlightsOnGrid(ed.value);
-      }
-    });
-    tbodyEl.addEventListener("contextmenu", (e) => {
-      const rowHdr = e.target && e.target.closest ? e.target.closest("th.row-hdr[data-row-hdr]") : null;
-      if (rowHdr) {
-        e.preventDefault();
-        state.ctxMenu = { x: e.clientX, y: e.clientY, kind: "row", index: Number(rowHdr.dataset.rowHdr) };
-        render();
-        return;
-      }
-      const hit = cellFromEvent(e);
-      if (!hit) return;
-      const { r, c } = hit;
-      e.preventDefault();
-      const snap = state.snap;
-      const insideSel = snap && r >= snap.selR0 && r <= snap.selR1 && c >= snap.selC0 && c <= snap.selC1;
-      if (insideSel) {
-        state.ctxMenu = { x: e.clientX, y: e.clientY };
-        render();
-        return;
-      }
-      optimisticActive(r, c);
-      runCmd("cell.select", { row: r, col: c }, { silent: true }).then(() => {
-        state.ctxMenu = { x: e.clientX, y: e.clientY };
-        render();
-      });
-    });
-    tbodyEl.addEventListener("change", (e) => {
-      const cb = e.target && e.target.closest ? e.target.closest("[data-cb-cell]") : null;
-      if (!cb) return;
-      const [r, c] = cb.dataset.cbCell.split(":").map(Number);
-      runCmd("cell.toggle_checkbox", { row: r, col: c });
-    });
-  }
   function bindCanvasGridHandlers() {
     const canvas = q("grid-canvas");
     if (!canvas || canvas.dataset.delegated === "1") return;
@@ -1022,17 +825,6 @@ export function bindEvents() {
     });
   }
   bindCanvasGridHandlers();
-  bindGridCellHandlers();
-  const theadElForCtx = q("grid-thead");
-  if (theadElForCtx) {
-    theadElForCtx.addEventListener("contextmenu", (e) => {
-      const colHdr = e.target && e.target.closest ? e.target.closest("th.col-hdr[data-col-hdr]") : null;
-      if (!colHdr) return;
-      e.preventDefault();
-      state.ctxMenu = { x: e.clientX, y: e.clientY, kind: "col", index: Number(colHdr.dataset.colHdr) };
-      render();
-    });
-  }
 
   const ed = q("inline-editor");
   if (ed) {
@@ -1064,12 +856,14 @@ export function bindEvents() {
         const nextCol = e.shiftKey ? col : (state.tabAnchorCol != null ? state.tabAnchorCol : col);
         const nextRow = e.shiftKey ? Math.max(0, row - 1) : row + 1;
         state.tabAnchorCol = null;
+        scrollCellIntoView(nextRow, nextCol);
         commitInlineEdit({ row: nextRow, col: nextCol }, true);
       } else if (e.key === "Tab") {
         e.preventDefault();
         const { row, col } = edit;
         if (state.tabAnchorCol == null) state.tabAnchorCol = col;
         const nextCol = e.shiftKey ? Math.max(0, col - 1) : col + 1;
+        scrollCellIntoView(row, nextCol);
         commitInlineEdit({ row, col: nextCol }, true);
       } else if (e.key === "Escape") {
         e.preventDefault();
@@ -1089,32 +883,6 @@ export function bindEvents() {
       }, 120);
     };
   }
-
-  // Column drag-to-resize + double-click AutoFit (UX5)
-  document.querySelectorAll("[data-resize-col]").forEach((el) => {
-    const col = Number(el.dataset.resizeCol);
-    el.ondblclick = (e) => { e.stopPropagation(); runCmd("home.autofit_col", { col }); };
-    el.onmousedown = (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      const startX = e.clientX;
-      const startW = state.snap.colWidths[col] || 96;
-      const cols = document.querySelectorAll(".grid-table colgroup col");
-      const colEl = cols[col + 1];
-      let lastW = startW;
-      const mv = (ev) => {
-        lastW = Math.max(42, Math.min(480, Math.round(startW + (ev.clientX - startX))));
-        if (colEl) colEl.style.width = `${lastW}px`;
-      };
-      const up = () => {
-        window.removeEventListener("mousemove", mv);
-        window.removeEventListener("mouseup", up);
-        if (lastW !== startW) runCmd("home.set_col_width", { col, width: lastW }, { silent: true });
-      };
-      window.addEventListener("mousemove", mv);
-      window.addEventListener("mouseup", up);
-    };
-  });
 
   // Sheet tabs
   document.querySelectorAll("[data-sheet]").forEach((el) => {
@@ -1345,52 +1113,7 @@ export function bindEvents() {
             const traceActive = s.traceMode && s.traceMode !== "none";
             const copyActive = !!(state.copyRange && state.copyRange.sheet === s.activeSheet);
             if (traceActive || copyActive) drawTraceArrows();
-            return;
           }
-          const rw = vm.rowMetrics
-            ? vm.rowMetrics.rowWindow(gs.scrollTop, viewH, vm.overscanRows)
-            : { rStart: Math.max(0, Math.floor(gs.scrollTop / vm.rowH) - vm.overscanRows), rEnd: Math.min(vm.numRows - 1, Math.ceil((gs.scrollTop + viewH) / vm.rowH) + vm.overscanRows) };
-          const newStart = rw.rStart;
-          const newEnd = rw.rEnd;
-          const cw = computeColWindow(gs.scrollLeft, viewW, vm.colLeft, vm.colWArr, vm.numCols, vm.freezeCols, vm.overscanCols);
-          const rowMoved = Math.abs(newStart - state.lastRStart) >= 2 || Math.abs(newEnd - state.lastREnd) >= 2;
-          const colMoved = cw.cStart !== state.lastCStart || cw.cEnd !== state.lastCEnd;
-          const hiddenRows = new Set(s.hiddenRows || []);
-          const hiddenCols = new Set(s.hiddenCols || []);
-          if (rowMoved || colMoved) {
-            state.lastRStart = newStart;
-            state.lastREnd = newEnd;
-            state.lastCStart = cw.cStart;
-            state.lastCEnd = cw.cEnd;
-            if (colMoved) {
-              const colgroupEl = document.getElementById("grid-colgroup");
-              const theadEl = document.getElementById("grid-thead");
-              if (colgroupEl) colgroupEl.innerHTML = buildGridColgroupHtml(s.settings.showHeadings, vm.freezeCols, vm.colWArr, cw.cStart, cw.cEnd, cw.leftSpacerW, cw.rightSpacerW, hiddenCols);
-              if (theadEl) theadEl.innerHTML = buildGridTheadHtml(s, vm.freezeCols, vm.colWArr, cw.cStart, cw.cEnd, cw.leftSpacerW, cw.rightSpacerW, hiddenCols);
-            }
-            const tbodyEl = document.getElementById("grid-tbody");
-            if (tbodyEl) {
-              const map = cellMap();
-              const hlRanges = extractFormulaRefRanges(activeFormulaHighlightText());
-              tbodyEl.innerHTML = buildGridRowsHtml(s, map, hiddenRows, hiddenCols, vm.numRows, vm.numCols, newStart, newEnd, cw.cStart, cw.cEnd, vm.freezeCols, vm.colWArr, cw.leftSpacerW, cw.rightSpacerW, vm.scale, vm.rowMetrics, hlRanges);
-            }
-            const rulerTopInner = document.getElementById("ruler-top-inner");
-            const rulerLeftInner = document.getElementById("ruler-left-inner");
-            if (rulerTopInner || rulerLeftInner) {
-              const ticks = buildRulerTicksHtml(s, vm.totalTableW, vm.rowMetrics, vm.scale, gs.scrollLeft, gs.scrollTop, viewW, viewH);
-              if (rulerTopInner) {
-                rulerTopInner.innerHTML = ticks.top;
-                rulerTopInner.style.transform = `translateX(-${gs.scrollLeft}px)`;
-              }
-              if (rulerLeftInner) {
-                rulerLeftInner.innerHTML = ticks.left;
-                rulerLeftInner.style.transform = `translateY(-${gs.scrollTop}px)`;
-              }
-            }
-          }
-          const traceActive = s.traceMode && s.traceMode !== "none";
-          const copyActive = !!(state.copyRange && state.copyRange.sheet === s.activeSheet);
-          if (traceActive || copyActive) drawTraceArrows();
         });
       }
     };
@@ -1430,14 +1153,17 @@ export function bindEvents() {
   }
 
   // Expose hook for automated E2E verification
-  window.__CG_APP__ = { state, runCmd, openXray, render, openFormatCellsModal, drawCanvasGrid, hitTestCanvas };
+  window.__CG_APP__ = { state, runCmd, openXray, render, openFormatCellsModal, drawCanvasGrid, hitTestCanvas, scrollCellIntoView, drawTraceArrows };
   drawCanvasGrid();
   drawTraceArrows();
 }
 
 export function bindGlobalListeners() {
   bindChartGlobalListeners();
-  window.addEventListener("resize", () => scheduleCanvasDraw());
+  window.addEventListener("resize", () => {
+    scheduleCanvasDraw();
+    drawTraceArrows();
+  });
 
 document.addEventListener("click", (e) => {
   if ((state.filterPop || state.ctxMenu || state.colorPop || state.borderPop || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.sheetListOpen) &&
@@ -1537,6 +1263,7 @@ window.addEventListener("keydown", async (e) => {
     const nextCol = e.shiftKey ? state.snap.activeCol : (state.tabAnchorCol != null ? state.tabAnchorCol : state.snap.activeCol);
     state.tabAnchorCol = null;
     optimisticActive(nextRow, nextCol);
+    scrollCellIntoView(nextRow, nextCol);
     runCmd("cell.select", { row: nextRow, col: nextCol }, { silent: true });
     return;
   }
@@ -1545,19 +1272,20 @@ window.addEventListener("keydown", async (e) => {
     if (state.tabAnchorCol == null) state.tabAnchorCol = state.snap.activeCol;
     const nextCol = e.shiftKey ? Math.max(0, state.snap.activeCol - 1) : state.snap.activeCol + 1;
     optimisticActive(state.snap.activeRow, nextCol);
+    scrollCellIntoView(state.snap.activeRow, nextCol);
     runCmd("cell.select", { row: state.snap.activeRow, col: nextCol }, { silent: true });
     return;
   }
-  if (e.key === "Home") { e.preventDefault(); state.tabAnchorCol = null; const r = e.ctrlKey ? 0 : state.snap.activeRow; optimisticActive(r, 0); runCmd("cell.select", { row: r, col: 0 }, { silent: true }); return; }
-  if (e.key === "End") { e.preventDefault(); state.tabAnchorCol = null; optimisticActive(state.snap.activeRow, 15); runCmd("cell.select", { row: state.snap.activeRow, col: 15 }, { silent: true }); return; }
-  if (e.shiftKey && e.key === "ArrowDown") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: Math.min(31, state.snap.selR1 + 1), colEnd: state.snap.selC1 }, { silent: true }); return; }
-  if (e.shiftKey && e.key === "ArrowUp") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: Math.max(0, state.snap.selR1 - 1), colEnd: state.snap.selC1 }, { silent: true }); return; }
-  if (e.shiftKey && e.key === "ArrowRight") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: Math.min(15, state.snap.selC1 + 1) }, { silent: true }); return; }
-  if (e.shiftKey && e.key === "ArrowLeft") { e.preventDefault(); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: Math.max(0, state.snap.selC1 - 1) }, { silent: true }); return; }
-  if (e.key === "ArrowDown") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow + 1, c = state.snap.activeCol; optimisticActive(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
-  if (e.key === "ArrowUp") { e.preventDefault(); state.tabAnchorCol = null; const r = Math.max(0, state.snap.activeRow - 1), c = state.snap.activeCol; optimisticActive(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
-  if (e.key === "ArrowRight") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow, c = state.snap.activeCol + 1; optimisticActive(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
-  if (e.key === "ArrowLeft") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow, c = Math.max(0, state.snap.activeCol - 1); optimisticActive(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+  if (e.key === "Home") { e.preventDefault(); state.tabAnchorCol = null; const r = e.ctrlKey ? 0 : state.snap.activeRow; optimisticActive(r, 0); scrollCellIntoView(r, 0); runCmd("cell.select", { row: r, col: 0 }, { silent: true }); return; }
+  if (e.key === "End") { e.preventDefault(); state.tabAnchorCol = null; optimisticActive(state.snap.activeRow, 15); scrollCellIntoView(state.snap.activeRow, 15); runCmd("cell.select", { row: state.snap.activeRow, col: 15 }, { silent: true }); return; }
+  if (e.shiftKey && e.key === "ArrowDown") { e.preventDefault(); const re = Math.min(31, state.snap.selR1 + 1); scrollCellIntoView(re, state.snap.selC1); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: re, colEnd: state.snap.selC1 }, { silent: true }); return; }
+  if (e.shiftKey && e.key === "ArrowUp") { e.preventDefault(); const re = Math.max(0, state.snap.selR1 - 1); scrollCellIntoView(re, state.snap.selC1); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: re, colEnd: state.snap.selC1 }, { silent: true }); return; }
+  if (e.shiftKey && e.key === "ArrowRight") { e.preventDefault(); const ce = Math.min(15, state.snap.selC1 + 1); scrollCellIntoView(state.snap.selR1, ce); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: ce }, { silent: true }); return; }
+  if (e.shiftKey && e.key === "ArrowLeft") { e.preventDefault(); const ce = Math.max(0, state.snap.selC1 - 1); scrollCellIntoView(state.snap.selR1, ce); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: ce }, { silent: true }); return; }
+  if (e.key === "ArrowDown") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow + 1, c = state.snap.activeCol; optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+  if (e.key === "ArrowUp") { e.preventDefault(); state.tabAnchorCol = null; const r = Math.max(0, state.snap.activeRow - 1), c = state.snap.activeCol; optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+  if (e.key === "ArrowRight") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow, c = state.snap.activeCol + 1; optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+  if (e.key === "ArrowLeft") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow, c = Math.max(0, state.snap.activeCol - 1); optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
   const altGraph = !!(e.getModifierState && e.getModifierState("AltGraph"));
   if (e.key.length === 1 && ((!e.ctrlKey && !e.metaKey && !e.altKey) || altGraph) && !e.metaKey) {
     e.preventDefault();
