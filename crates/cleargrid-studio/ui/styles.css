@@ -704,7 +704,8 @@ html.dark .border-glyph { border-color: #4B5563; }
 .chart-body svg { width: 100%; height: 100%; min-height: 100px; flex: 1; }
 
 /* Draw & Trace SVG Overlays */
-.trace-overlay { position: absolute; top: 0; left: 0; z-index: 17; pointer-events: none; overflow: visible; }
+.trace-sticky-layer { position: sticky; top: 0; left: 0; width: 0; height: 0; overflow: visible; z-index: 17; pointer-events: none; }
+.trace-overlay { position: absolute; top: 0; left: 0; pointer-events: none; overflow: hidden; }
 .draw-overlay { position: absolute; inset: 0; z-index: 19; pointer-events: none; }
 .draw-overlay.active { pointer-events: auto; cursor: crosshair; }
 
