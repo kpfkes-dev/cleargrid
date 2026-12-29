@@ -19,8 +19,8 @@ pub use deflate::deflate_raw;
 pub use inflate::inflate_raw;
 pub use ooxml::{
     content_type_for_ext, format_cell_xml, parse_shared_strings_xml, read_package, write_package,
-    CellEntry, CellStyleSpec, ChartAnchor, ChartSeriesSpec, PackageKind, SheetChartSpec,
-    SheetComment, SheetCondRule, SheetModel, WorkbookPackage,
+    CellEntry, CellStyleSpec, ChartAnchor, ChartSeriesSpec, PackageKind, SavedSqlQuery,
+    SheetChartSpec, SheetComment, SheetCondRule, SheetModel, WorkbookPackage,
 };
 pub use security::{
     check_zip_bomb, validate_xml_safety, validate_zip_path, xml_escape, xml_unescape, PackageError,

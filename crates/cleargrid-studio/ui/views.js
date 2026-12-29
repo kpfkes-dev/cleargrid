@@ -642,6 +642,31 @@ window.CG_VIEWS = (function () {
         </div>
       </section>`;
     }
+    if (state.drawer === "sql") {
+      const saved = state.snap.sqlQueries || [];
+      const d = state.sqlDraft || { name: "", targetSheet: "SQL", query: "" };
+      return `<section class="bottom-drawer">
+        <div class="drawer-head">
+          <div class="drawer-head-left">${ic("table")}<span>${esc(t("sql_title"))}</span>
+            <span class="badge-pill blue">${saved.length}</span>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="btn-secondary" style="height:24px" id="btn-sql-save">${esc(t("sql_save"))}</button>
+            <button class="btn-danger-outline" style="height:24px" id="btn-sql-delete">${esc(t("sql_delete"))}</button>
+            <button class="btn-accent-sm" id="btn-sql-run">${esc(t("sql_run"))}</button>
+            <button class="qat-btn" data-close-drawer="1">${ic("x")}</button>
+          </div>
+        </div>
+        <div class="drawer-body" style="display:flex;flex-direction:column;gap:6px">
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <input class="field-input" id="sql-name" style="width:180px;height:26px" placeholder="${esc(t("sql_name_ph"))}" value="${esc(d.name)}">
+            <input class="field-input" id="sql-target" style="width:140px;height:26px" placeholder="${esc(t("sql_target_ph"))}" value="${esc(d.targetSheet)}">
+            ${saved.length ? `<span style="font-size:11px;color:var(--text-muted)">${esc(t("sql_saved_lbl"))}:</span>${saved.map((q) => `<button class="badge-pill ${d.name === q.name ? "green" : "blue"}" data-sql-load="${esc(q.name)}">${esc(q.name)}</button>`).join("")}` : ""}
+          </div>
+          <textarea class="field-input" id="sql-query" rows="3" style="width:100%;font-family:var(--font-mono);resize:vertical;padding:6px 8px" spellcheck="false">${esc(d.query)}</textarea>
+        </div>
+      </section>`;
+    }
     return "";
   }
 

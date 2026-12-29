@@ -122,6 +122,7 @@ export function renderRibbon() {
       </div><div class="rib-group-foot">${esc(t("grp_data_tools"))}</div></div>
       <div class="rib-group"><div class="rib-group-body">
         <button class="rib-big ${s.pivot.open ? "active" : ""}" data-cmd="data.pivot_toggle">${ic("pivot")}<span>${esc(t("pivot_fields"))}</span></button>
+        <button class="rib-big ${state.drawer === "sql" ? "active" : ""}" data-open-sql="1">${ic("table")}<span>${esc(t("sql_btn"))}</span></button>
       </div><div class="rib-group-foot">${esc(t("grp_analyze"))}</div></div>`;
   }
 

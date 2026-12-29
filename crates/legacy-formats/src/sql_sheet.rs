@@ -1,17 +1,23 @@
 #![forbid(unsafe_code)]
 
-//! Native `SQL` sheet engine over columnar CSV tables (zero-bloat, `#![forbid(unsafe_code)]`).
+//! Native `SQL` sheet engine over workbook sheets and CSV/TSV files (zero-bloat, `#![forbid(unsafe_code)]`).
 //!
-//! Supports `SELECT ... FROM ... [WHERE ...] [GROUP BY ...] [ORDER BY ...] [LIMIT ...] [OFFSET ...]`,
-//! aggregates (`COUNT`, `SUM`, `AVG`, `MIN`, `MAX`), `AND`/`OR`, `LIKE`, and `PAR1` Parquet magic detection.
+//! Supports:
+//! - `SELECT` (columns, `AS` aliases, `*`, `table.*`, `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`)
+//! - `FROM` (workbook sheets, registered tables, or CSV/TSV file paths) with optional alias
+//! - `INNER JOIN` / `LEFT [OUTER] JOIN ... ON <left_col> = <right_col>` (including chained joins)
+//! - `WHERE` (`=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, `LIKE`)
+//! - `GROUP BY`, `ORDER BY` (`ASC`/`DESC`), `LIMIT`, `OFFSET`
+//! - Apache Parquet `PAR1` magic detection returning `SqlError::ParquetRequiresPlugin`.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
-use engine_core::CellValue;
+use engine_core::{CellCoord, CellValue, Col0, Row0};
+use xlsx_io::{SheetModel, WorkbookPackage};
 
 use crate::csv::{detect_delimiter, infer_csv_value, parse_csv_line};
 
@@ -20,17 +26,35 @@ use crate::csv::{detect_delimiter, infer_csv_value, parse_csv_line};
 pub enum SqlError {
     Syntax(String),
     UnknownColumn(String),
+    AmbiguousColumn(String),
     UnknownTable(String),
     Io(String),
     ParquetRequiresPlugin,
 }
+
+impl std::fmt::Display for SqlError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Syntax(m) => write!(f, "SQL syntax error: {m}"),
+            Self::UnknownColumn(c) => write!(f, "unknown column: '{c}'"),
+            Self::AmbiguousColumn(c) => write!(f, "ambiguous column: '{c}' (qualify with table name or alias)"),
+            Self::UnknownTable(t) => write!(f, "unknown table: '{t}'"),
+            Self::Io(m) => write!(f, "I/O error: {m}"),
+            Self::ParquetRequiresPlugin => {
+                write!(f, "Parquet (PAR1) binary reading is not enabled in this build")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SqlError {}
 
 /// Checks whether bytes begin with the Apache Parquet magic header `PAR1`.
 pub fn is_parquet_magic(bytes: &[u8]) -> bool {
     bytes.len() >= 4 && &bytes[..4] == b"PAR1"
 }
 
-/// Columnar in-memory table populated from CSV (supports streaming from file).
+/// Columnar in-memory table populated from CSV/TSV or a workbook sheet.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SqlTable {
     pub name: String,
@@ -38,7 +62,7 @@ pub struct SqlTable {
     rows: Vec<Vec<CellValue>>,
 }
 
-/// Result set returned by `execute_sql`.
+/// Result set returned by SQL execution functions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SqlResult {
     pub columns: Vec<String>,
@@ -69,9 +93,90 @@ impl SqlResult {
             values,
         }
     }
+
+    /// Formats result as TSV with header row.
+    pub fn to_tsv(&self) -> String {
+        let mut lines = Vec::with_capacity(1 + self.rows.len());
+        lines.push(
+            self.columns
+                .iter()
+                .map(|c| sanitize_tsv(c))
+                .collect::<Vec<_>>()
+                .join("\t"),
+        );
+        for row in &self.rows {
+            let line = (0..self.columns.len())
+                .map(|i| sanitize_tsv(&cell_to_string(row.get(i).unwrap_or(&CellValue::Empty))))
+                .collect::<Vec<_>>()
+                .join("\t");
+            lines.push(line);
+        }
+        lines.join("\n")
+    }
+
+    /// Formats result as a JSON object with `columns` and `rows`.
+    pub fn to_json(&self) -> String {
+        let cols = self
+            .columns
+            .iter()
+            .map(|c| format!("\"{}\"", json_escape(c)))
+            .collect::<Vec<_>>()
+            .join(",");
+        let rows = self
+            .rows
+            .iter()
+            .map(|r| {
+                let vals = (0..self.columns.len())
+                    .map(|i| cell_to_json(r.get(i).unwrap_or(&CellValue::Empty)))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("[{vals}]")
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!("{{\"columns\":[{cols}],\"rows\":[{rows}]}}")
+    }
+
+    /// Formats result as a GitHub-flavored Markdown table.
+    pub fn to_markdown(&self) -> String {
+        if self.columns.is_empty() {
+            return String::new();
+        }
+        let header = format!(
+            "| {} |",
+            self.columns
+                .iter()
+                .map(|c| escape_md(c))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        );
+        let sep = format!(
+            "| {} |",
+            self.columns.iter().map(|_| "---").collect::<Vec<_>>().join(" | ")
+        );
+        let mut lines = Vec::with_capacity(2 + self.rows.len());
+        lines.push(header);
+        lines.push(sep);
+        for row in &self.rows {
+            let line = (0..self.columns.len())
+                .map(|i| escape_md(&cell_to_string(row.get(i).unwrap_or(&CellValue::Empty))))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            lines.push(format!("| {line} |"));
+        }
+        lines.join("\n")
+    }
 }
 
 impl SqlTable {
+    pub fn new(name: impl Into<String>, columns: Vec<String>, rows: Vec<Vec<CellValue>>) -> Self {
+        Self {
+            name: name.into(),
+            columns,
+            rows,
+        }
+    }
+
     pub fn from_csv(name: impl Into<String>, csv: &str) -> Result<Self, SqlError> {
         if is_parquet_magic(csv.as_bytes()) {
             return Err(SqlError::ParquetRequiresPlugin);
@@ -99,9 +204,22 @@ impl SqlTable {
         })
     }
 
-    /// Streams a CSV file from disk via `BufReader` without loading raw text into memory twice.
+    /// Streams a CSV/TSV file from disk via `BufReader`. Checks raw `PAR1` magic bytes first
+    /// so binary Parquet files report `SqlError::ParquetRequiresPlugin` instead of UTF-8 error.
     pub fn from_csv_file(name: impl Into<String>, path: impl AsRef<Path>) -> Result<Self, SqlError> {
-        let file = File::open(path.as_ref()).map_err(|e| SqlError::Io(e.to_string()))?;
+        let path = path.as_ref();
+        let mut probe = [0u8; 4];
+        let mut file = File::open(path).map_err(|e| SqlError::Io(e.to_string()))?;
+        let probe_len = file.read(&mut probe).map_err(|e| SqlError::Io(e.to_string()))?;
+        if probe_len == 0 {
+            return Err(SqlError::Syntax("empty CSV file".to_owned()));
+        }
+        if is_parquet_magic(&probe[..probe_len]) {
+            return Err(SqlError::ParquetRequiresPlugin);
+        }
+
+        // Re-open so BufReader starts at byte 0 cleanly without needing Seek.
+        let file = File::open(path).map_err(|e| SqlError::Io(e.to_string()))?;
         let mut reader = BufReader::new(file);
         let mut first_line = String::new();
         let n = reader
@@ -110,11 +228,20 @@ impl SqlTable {
         if n == 0 {
             return Err(SqlError::Syntax("empty CSV file".to_owned()));
         }
-        if is_parquet_magic(first_line.as_bytes()) {
-            return Err(SqlError::ParquetRequiresPlugin);
-        }
-        let delim = detect_delimiter(&first_line);
-        let columns = parse_csv_line(first_line.trim_end_matches(['\r', '\n']), delim);
+        let header_clean = first_line
+            .strip_prefix('\u{feff}')
+            .unwrap_or(&first_line)
+            .trim_end_matches(['\r', '\n']);
+        let is_tsv = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("tsv"));
+        let delim = if is_tsv {
+            '\t'
+        } else {
+            detect_delimiter(header_clean)
+        };
+        let columns = parse_csv_line(header_clean, delim);
         let col_count = columns.len();
         let mut rows = Vec::new();
         let mut buf = String::new();
@@ -141,17 +268,184 @@ impl SqlTable {
         })
     }
 
+    /// Builds a `SqlTable` from a workbook `SheetModel` (row 1 = headers, rows 2..N = data).
+    pub fn from_sheet(sheet: &SheetModel) -> Result<Self, SqlError> {
+        if sheet.cells.is_empty() {
+            return Ok(Self {
+                name: sheet.name.clone(),
+                columns: Vec::new(),
+                rows: Vec::new(),
+            });
+        }
+        let mut max_r = 0u32;
+        let mut max_c = 0u32;
+        for coord in sheet.cells.keys() {
+            max_r = max_r.max(coord.row0().get());
+            max_c = max_c.max(coord.col0().get());
+        }
+        let width = (max_c + 1) as usize;
+        let mut columns = Vec::with_capacity(width);
+        for c in 0..width {
+            let raw = cell_to_string(&sheet_cell_value(sheet, 0, c as u32));
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                columns.push(format!("col_{}", c + 1));
+            } else {
+                columns.push(trimmed.to_owned());
+            }
+        }
+        let mut rows = Vec::new();
+        for r in 1..=max_r {
+            let mut row = Vec::with_capacity(width);
+            let mut any_non_empty = false;
+            for c in 0..width {
+                let v = sheet_cell_value(sheet, r, c as u32);
+                if !v.is_empty() {
+                    any_non_empty = true;
+                }
+                row.push(v);
+            }
+            if any_non_empty {
+                rows.push(row);
+            }
+        }
+        Ok(Self {
+            name: sheet.name.clone(),
+            columns,
+            rows,
+        })
+    }
+
     pub fn row_count(&self) -> usize {
         self.rows.len()
     }
 
-    fn col_index(&self, name: &str) -> Result<usize, SqlError> {
-        let clean = name.trim().trim_matches('"').trim_matches('`');
-        self.columns
-            .iter()
-            .position(|c| c.eq_ignore_ascii_case(clean))
-            .ok_or_else(|| SqlError::UnknownColumn(clean.to_owned()))
+    pub fn rows(&self) -> &[Vec<CellValue>] {
+        &self.rows
     }
+}
+
+fn sheet_cell_value(sheet: &SheetModel, r0: u32, c0: u32) -> CellValue {
+    let Ok(row0) = Row0::new(r0) else {
+        return CellValue::Empty;
+    };
+    let Ok(col0) = Col0::new(c0) else {
+        return CellValue::Empty;
+    };
+    let Ok(coord) = CellCoord::from_zero_based(row0, col0) else {
+        return CellValue::Empty;
+    };
+    sheet
+        .cells
+        .get(&coord)
+        .map(|entry| entry.value.clone())
+        .unwrap_or(CellValue::Empty)
+}
+
+#[derive(Debug, Clone)]
+struct BoundColumn {
+    table_alias: String,
+    table_name: String,
+    col_name: String,
+}
+
+#[derive(Debug, Clone)]
+struct WorkingTable {
+    columns: Vec<BoundColumn>,
+    rows: Vec<Vec<CellValue>>,
+}
+
+impl WorkingTable {
+    fn from_sql_table(table: &SqlTable, alias: Option<&str>) -> Self {
+        let al = alias.unwrap_or(&table.name).to_owned();
+        let columns = table
+            .columns
+            .iter()
+            .map(|c| BoundColumn {
+                table_alias: al.clone(),
+                table_name: table.name.clone(),
+                col_name: c.clone(),
+            })
+            .collect();
+        Self {
+            columns,
+            rows: table.rows.clone(),
+        }
+    }
+
+    fn resolve_col(&self, expr: &str) -> Result<usize, SqlError> {
+        let clean = strip_ident_quotes(expr);
+        if let Some((qualifier, col)) = split_qualified(&clean) {
+            let matches: Vec<usize> = self
+                .columns
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| {
+                    c.col_name.eq_ignore_ascii_case(&col)
+                        && (c.table_alias.eq_ignore_ascii_case(&qualifier)
+                            || c.table_name.eq_ignore_ascii_case(&qualifier))
+                })
+                .map(|(i, _)| i)
+                .collect();
+            return match matches.as_slice() {
+                [idx] => Ok(*idx),
+                [] => Err(SqlError::UnknownColumn(clean)),
+                _ => Err(SqlError::AmbiguousColumn(clean)),
+            };
+        }
+        let matches: Vec<usize> = self
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.col_name.eq_ignore_ascii_case(&clean))
+            .map(|(i, _)| i)
+            .collect();
+        match matches.as_slice() {
+            [idx] => Ok(*idx),
+            [] => Err(SqlError::UnknownColumn(clean)),
+            _ => Err(SqlError::AmbiguousColumn(clean)),
+        }
+    }
+
+    fn resolve_col_for_order(&self, expr: &str, out_cols: &[String]) -> Result<usize, SqlError> {
+        let clean = strip_ident_quotes(expr);
+        if let Some(idx) = out_cols.iter().position(|c| c.eq_ignore_ascii_case(&clean)) {
+            return Ok(idx);
+        }
+        if let Some((_, col)) = split_qualified(&clean) {
+            if let Some(idx) = out_cols.iter().position(|c| c.eq_ignore_ascii_case(&col)) {
+                return Ok(idx);
+            }
+        }
+        Err(SqlError::UnknownColumn(clean))
+    }
+
+    fn col_indices_for_star(&self, qualifier: Option<&str>) -> Result<Vec<usize>, SqlError> {
+        let Some(q) = qualifier else {
+            return Ok((0..self.columns.len()).collect());
+        };
+        let q_clean = strip_ident_quotes(q);
+        let idxs: Vec<usize> = self
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.table_alias.eq_ignore_ascii_case(&q_clean)
+                    || c.table_name.eq_ignore_ascii_case(&q_clean)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if idxs.is_empty() {
+            return Err(SqlError::UnknownTable(q_clean));
+        }
+        Ok(idxs)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JoinKind {
+    Inner,
+    Left,
 }
 
 #[derive(Debug, Clone)]
@@ -166,7 +460,7 @@ enum AggKind {
 
 #[derive(Debug, Clone)]
 enum SelectItem {
-    All,
+    All(Vec<usize>),
     Column { idx: usize, alias: String },
     Agg { kind: AggKind, alias: String },
 }
@@ -190,35 +484,70 @@ struct Predicate {
     rhs_num: Option<f64>,
 }
 
-/// Executes a SQL query against a `SqlTable`.
+/// Executes a SQL query against a single `SqlTable`.
 pub fn execute_sql(table: &SqlTable, query: &str) -> Result<SqlResult, SqlError> {
+    execute_sql_with_tables(std::slice::from_ref(table), query)
+}
+
+/// Executes a SQL query against multiple registered `SqlTable`s (supports `INNER`/`LEFT JOIN`).
+pub fn execute_sql_with_tables(tables: &[SqlTable], query: &str) -> Result<SqlResult, SqlError> {
+    execute_sql_internal(tables, query, None)
+}
+
+/// Executes a SQL query against multiple `SqlTable`s, resolving external CSV/TSV paths
+/// relative to `base_dir`.
+pub fn execute_sql_with_base_dir(
+    tables: &[SqlTable],
+    query: &str,
+    base_dir: Option<&Path>,
+) -> Result<SqlResult, SqlError> {
+    execute_sql_internal(tables, query, base_dir)
+}
+
+/// Executes a SQL query against all sheets of a `WorkbookPackage`, optionally resolving
+/// external CSV/TSV paths relative to `base_dir`.
+pub fn execute_sql_workbook(
+    pkg: &WorkbookPackage,
+    query: &str,
+    base_dir: Option<&Path>,
+) -> Result<SqlResult, SqlError> {
+    let mut tables = Vec::with_capacity(pkg.sheets.len());
+    for sheet in &pkg.sheets {
+        tables.push(SqlTable::from_sheet(sheet)?);
+    }
+    execute_sql_internal(&tables, query, base_dir)
+}
+
+fn execute_sql_internal(
+    tables: &[SqlTable],
+    query: &str,
+    base_dir: Option<&Path>,
+) -> Result<SqlResult, SqlError> {
     let q = query.trim().trim_end_matches(';').trim();
     let up = q.to_ascii_uppercase();
-    if !up.starts_with("SELECT ") {
+    if !up.starts_with("SELECT ") && !up.starts_with("SELECT\n") && !up.starts_with("SELECT\t") {
         return Err(SqlError::Syntax("query must start with SELECT".to_owned()));
     }
-    let rest = &q[7..];
+    let rest = &q[6..];
     let from_pos = find_keyword(rest, "FROM")
         .ok_or_else(|| SqlError::Syntax("missing FROM clause".to_owned()))?;
     let select_part = rest[..from_pos].trim();
     let after_from = rest[from_pos + 4..].trim();
 
-    // Locate optional clauses in canonical order.
     let where_pos = find_keyword(after_from, "WHERE");
     let group_pos = find_keyword(after_from, "GROUP BY");
     let order_pos = find_keyword(after_from, "ORDER BY");
     let limit_pos = find_keyword(after_from, "LIMIT");
     let offset_pos = find_keyword(after_from, "OFFSET");
 
-    let end_table = [where_pos, group_pos, order_pos, limit_pos, offset_pos]
+    let end_from = [where_pos, group_pos, order_pos, limit_pos, offset_pos]
         .into_iter()
         .flatten()
         .min()
         .unwrap_or(after_from.len());
-    let table_name = after_from[..end_table].trim().trim_matches('"');
-    if !table_name.eq_ignore_ascii_case(&table.name) && table_name != "*" {
-        return Err(SqlError::UnknownTable(table_name.to_owned()));
-    }
+    let from_clause = after_from[..end_from].trim();
+
+    let working = eval_from_and_joins(tables, from_clause, base_dir)?;
 
     let slice_clause = |start: Option<usize>, kw_len: usize| -> Option<&str> {
         let s = start?;
@@ -232,15 +561,15 @@ pub fn execute_sql(table: &SqlTable, query: &str) -> Result<SqlResult, SqlError>
         Some(after_from[after..end].trim())
     };
 
-    let select_items = parse_select_list(table, select_part)?;
+    let select_items = parse_select_list(&working, select_part)?;
     let has_agg = select_items
         .iter()
         .any(|it| matches!(it, SelectItem::Agg { .. }));
 
-    // Filter rows via WHERE (supports OR of AND-groups).
+    // Filter rows via WHERE (OR of AND-groups).
     let mut filtered: Vec<&Vec<CellValue>> = if let Some(wp) = slice_clause(where_pos, 5) {
-        let disj = parse_where_clause(table, wp)?;
-        table
+        let disj = parse_where_clause(&working, wp)?;
+        working
             .rows
             .iter()
             .filter(|row| {
@@ -249,28 +578,29 @@ pub fn execute_sql(table: &SqlTable, query: &str) -> Result<SqlResult, SqlError>
             })
             .collect()
     } else {
-        table.rows.iter().collect()
+        working.rows.iter().collect()
     };
 
     let group_cols: Vec<usize> = if let Some(gp) = slice_clause(group_pos, 8) {
-        gp.split(',')
-            .map(|c| table.col_index(c))
+        split_top_level_comma(gp)
+            .into_iter()
+            .filter(|s| !s.trim().is_empty())
+            .map(|c| working.resolve_col(c))
             .collect::<Result<Vec<_>, _>>()?
     } else {
         Vec::new()
     };
 
-    // Build output columns & rows.
     let (out_cols, mut out_rows) = if has_agg || !group_cols.is_empty() {
-        eval_grouped(table, &filtered, &select_items, &group_cols)?
+        eval_grouped(&working, &filtered, &select_items, &group_cols)?
     } else {
         let mut cols = Vec::new();
         let mut proj_idxs = Vec::new();
         for it in &select_items {
             match it {
-                SelectItem::All => {
-                    for (i, c) in table.columns.iter().enumerate() {
-                        cols.push(c.clone());
+                SelectItem::All(idxs) => {
+                    for &i in idxs {
+                        cols.push(working.columns[i].col_name.clone());
                         proj_idxs.push(i);
                     }
                 }
@@ -293,22 +623,30 @@ pub fn execute_sql(table: &SqlTable, query: &str) -> Result<SqlResult, SqlError>
         (cols, rows)
     };
 
-    // ORDER BY
+    // ORDER BY (supports multiple comma-separated sort keys)
     if let Some(op) = slice_clause(order_pos, 8) {
-        let mut parts = op.split_whitespace();
-        let col_name = parts
-            .next()
-            .ok_or_else(|| SqlError::Syntax("empty ORDER BY".to_owned()))?;
-        let desc = parts
-            .next()
-            .is_some_and(|d| d.eq_ignore_ascii_case("DESC"));
-        let ord_idx = out_cols
-            .iter()
-            .position(|c| c.eq_ignore_ascii_case(col_name))
-            .ok_or_else(|| SqlError::UnknownColumn(col_name.to_owned()))?;
+        let mut sort_keys: Vec<(usize, bool)> = Vec::new();
+        for item in split_top_level_comma(op) {
+            let trimmed = item.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let (col_tok, dir_tok) = split_last_direction(trimmed);
+            let ord_idx = working.resolve_col_for_order(col_tok, &out_cols)?;
+            let desc = dir_tok.is_some_and(|d| d.eq_ignore_ascii_case("DESC"));
+            sort_keys.push((ord_idx, desc));
+        }
+        if sort_keys.is_empty() {
+            return Err(SqlError::Syntax("empty ORDER BY".to_owned()));
+        }
         out_rows.sort_by(|a, b| {
-            let ord = cmp_cell(&a[ord_idx], &b[ord_idx]);
-            if desc { ord.reverse() } else { ord }
+            for &(idx, desc) in &sort_keys {
+                let ord = cmp_cell(&a[idx], &b[idx]);
+                if ord != Ordering::Equal {
+                    return if desc { ord.reverse() } else { ord };
+                }
+            }
+            Ordering::Equal
         });
     }
 
@@ -338,8 +676,176 @@ pub fn execute_sql(table: &SqlTable, query: &str) -> Result<SqlResult, SqlError>
     })
 }
 
+fn eval_from_and_joins(
+    tables: &[SqlTable],
+    from_clause: &str,
+    base_dir: Option<&Path>,
+) -> Result<WorkingTable, SqlError> {
+    let (base_spec, mut rest) = split_next_join(from_clause);
+    let (base_name, base_alias) = parse_table_ref(base_spec)?;
+    let base_table = resolve_table_source(tables, &base_name, base_dir)?;
+    let mut working = WorkingTable::from_sql_table(&base_table, base_alias.as_deref());
+
+    while let Some((kind, after_join)) = rest {
+        let (join_spec, next_rest) = split_next_join(after_join);
+        let on_pos = find_keyword(join_spec, "ON")
+            .ok_or_else(|| SqlError::Syntax("JOIN requires ON <left_col> = <right_col>".to_owned()))?;
+        let right_ref = join_spec[..on_pos].trim();
+        let on_expr = join_spec[on_pos + 2..].trim();
+        let (lhs_raw, rhs_raw) = on_expr
+            .split_once('=')
+            .ok_or_else(|| SqlError::Syntax(format!("JOIN ON requires '=' condition: '{on_expr}'")))?;
+
+        let (right_name, right_alias) = parse_table_ref(right_ref)?;
+        let right_table = resolve_table_source(tables, &right_name, base_dir)?;
+        let right_work = WorkingTable::from_sql_table(&right_table, right_alias.as_deref());
+
+        let left_width = working.columns.len();
+        let right_width = right_work.columns.len();
+        let mut combined_cols = working.columns.clone();
+        combined_cols.extend(right_work.columns.clone());
+        let combined_meta = WorkingTable {
+            columns: combined_cols.clone(),
+            rows: Vec::new(),
+        };
+
+        // Resolve ON keys strictly across the combined schema so either side order works.
+        let key_a = combined_meta.resolve_col(lhs_raw.trim())?;
+        let key_b = combined_meta.resolve_col(rhs_raw.trim())?;
+        let (left_key, right_key) = if key_a < left_width && key_b >= left_width {
+            (key_a, key_b - left_width)
+        } else if key_b < left_width && key_a >= left_width {
+            (key_b, key_a - left_width)
+        } else {
+            return Err(SqlError::Syntax(format!(
+                "JOIN ON must reference one column from each side: '{on_expr}'"
+            )));
+        };
+
+        let mut out_rows = Vec::new();
+        for lrow in &working.rows {
+            let lval = lrow.get(left_key).unwrap_or(&CellValue::Empty);
+            let mut matched = false;
+            for rrow in &right_work.rows {
+                let rval = rrow.get(right_key).unwrap_or(&CellValue::Empty);
+                if join_keys_equal(lval, rval) {
+                    matched = true;
+                    let mut merged = Vec::with_capacity(left_width + right_width);
+                    merged.extend_from_slice(lrow);
+                    merged.extend_from_slice(rrow);
+                    out_rows.push(merged);
+                }
+            }
+            if !matched && kind == JoinKind::Left {
+                let mut merged = Vec::with_capacity(left_width + right_width);
+                merged.extend_from_slice(lrow);
+                merged.resize(left_width + right_width, CellValue::Empty);
+                out_rows.push(merged);
+            }
+        }
+
+        working = WorkingTable {
+            columns: combined_cols,
+            rows: out_rows,
+        };
+        rest = next_rest;
+    }
+
+    Ok(working)
+}
+
+fn split_next_join(s: &str) -> (&str, Option<(JoinKind, &str)>) {
+    let candidates = [
+        ("LEFT OUTER JOIN", JoinKind::Left, 15usize),
+        ("LEFT JOIN", JoinKind::Left, 9usize),
+        ("INNER JOIN", JoinKind::Inner, 10usize),
+        ("JOIN", JoinKind::Inner, 4usize),
+    ];
+    let mut best: Option<(usize, JoinKind, usize)> = None;
+    for (kw, kind, len) in candidates {
+        if let Some(pos) = find_keyword(s, kw) {
+            match best {
+                Some((bpos, _, blen)) if pos > bpos || (pos == bpos && len <= blen) => {}
+                _ => best = Some((pos, kind, len)),
+            }
+        }
+    }
+    if let Some((pos, kind, len)) = best {
+        (s[..pos].trim(), Some((kind, s[pos + len..].trim())))
+    } else {
+        (s.trim(), None)
+    }
+}
+
+fn parse_table_ref(raw: &str) -> Result<(String, Option<String>), SqlError> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Err(SqlError::Syntax("missing table name".to_owned()));
+    }
+    let tokens = split_tokens_preserve_quotes(t);
+    if tokens.is_empty() {
+        return Err(SqlError::Syntax("missing table name".to_owned()));
+    }
+    let name = strip_ident_quotes(tokens[0]);
+    let alias = match tokens.len() {
+        1 => None,
+        2 => Some(strip_ident_quotes(tokens[1])),
+        3 if tokens[1].eq_ignore_ascii_case("AS") => Some(strip_ident_quotes(tokens[2])),
+        _ => {
+            return Err(SqlError::Syntax(format!("invalid table reference: '{t}'")));
+        }
+    };
+    Ok((name, alias))
+}
+
+fn resolve_table_source(
+    tables: &[SqlTable],
+    name: &str,
+    base_dir: Option<&Path>,
+) -> Result<SqlTable, SqlError> {
+    if name == "*" {
+        if let Some(first) = tables.first() {
+            return Ok(first.clone());
+        }
+        return Err(SqlError::UnknownTable("*".to_owned()));
+    }
+    if let Some(found) = tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)) {
+        return Ok(found.clone());
+    }
+    // Check external CSV / TSV / Parquet file paths.
+    let lower = name.to_ascii_lowercase();
+    let looks_like_file = lower.ends_with(".csv")
+        || lower.ends_with(".tsv")
+        || lower.ends_with(".parquet")
+        || name.contains('/')
+        || name.contains('\\');
+    let candidate = if Path::new(name).is_absolute() {
+        Path::new(name).to_path_buf()
+    } else if let Some(dir) = base_dir {
+        dir.join(name)
+    } else {
+        Path::new(name).to_path_buf()
+    };
+    if looks_like_file || candidate.is_file() {
+        let stem = Path::new(name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(name);
+        return SqlTable::from_csv_file(stem, &candidate);
+    }
+    Err(SqlError::UnknownTable(name.to_owned()))
+}
+
+fn join_keys_equal(a: &CellValue, b: &CellValue) -> bool {
+    match (a, b) {
+        (CellValue::Empty, _) | (_, CellValue::Empty) => false,
+        (CellValue::Number(x), CellValue::Number(y)) => x == y,
+        _ => cell_to_string(a).eq_ignore_ascii_case(&cell_to_string(b)),
+    }
+}
+
 fn eval_grouped(
-    table: &SqlTable,
+    working: &WorkingTable,
     rows: &[&Vec<CellValue>],
     select_items: &[SelectItem],
     group_cols: &[usize],
@@ -360,7 +866,11 @@ fn eval_grouped(
     let mut out_cols = Vec::new();
     for it in select_items {
         match it {
-            SelectItem::All => out_cols.extend(table.columns.clone()),
+            SelectItem::All(idxs) => {
+                for &i in idxs {
+                    out_cols.push(working.columns[i].col_name.clone());
+                }
+            }
             SelectItem::Column { alias, .. } | SelectItem::Agg { alias, .. } => {
                 out_cols.push(alias.clone())
             }
@@ -372,9 +882,11 @@ fn eval_grouped(
         let mut out_row = Vec::with_capacity(out_cols.len());
         for it in select_items {
             match it {
-                SelectItem::All => {
+                SelectItem::All(idxs) => {
                     if let Some(first) = g_rows.first() {
-                        out_row.extend((*first).clone());
+                        for &i in idxs {
+                            out_row.push(first.get(i).cloned().unwrap_or(CellValue::Empty));
+                        }
                     }
                 }
                 SelectItem::Column { idx, .. } => {
@@ -444,20 +956,26 @@ fn eval_agg(kind: &AggKind, rows: &[&Vec<CellValue>]) -> CellValue {
     }
 }
 
-fn parse_select_list(table: &SqlTable, part: &str) -> Result<Vec<SelectItem>, SqlError> {
+fn parse_select_list(working: &WorkingTable, part: &str) -> Result<Vec<SelectItem>, SqlError> {
     let mut items = Vec::new();
-    for raw in part.split(',') {
+    for raw in split_top_level_comma(part) {
         let t = raw.trim();
         if t.is_empty() {
             continue;
         }
         if t == "*" {
-            items.push(SelectItem::All);
+            items.push(SelectItem::All(working.col_indices_for_star(None)?));
             continue;
         }
-        // Optional `AS alias`
+        if let Some(prefix) = t.strip_suffix(".*") {
+            items.push(SelectItem::All(working.col_indices_for_star(Some(prefix))?));
+            continue;
+        }
         let (expr, alias_opt) = if let Some(pos) = find_keyword(t, "AS") {
-            (t[..pos].trim(), Some(t[pos + 2..].trim().to_owned()))
+            (
+                t[..pos].trim(),
+                Some(strip_ident_quotes(t[pos + 2..].trim())),
+            )
         } else {
             (t, None)
         };
@@ -468,11 +986,11 @@ fn parse_select_list(table: &SqlTable, part: &str) -> Result<Vec<SelectItem>, Sq
                 let arg = expr[lp + 1..rp].trim();
                 let kind = match fn_name {
                     "COUNT" if arg == "*" => AggKind::CountAll,
-                    "COUNT" => AggKind::CountCol(table.col_index(arg)?),
-                    "SUM" => AggKind::Sum(table.col_index(arg)?),
-                    "AVG" => AggKind::Avg(table.col_index(arg)?),
-                    "MIN" => AggKind::Min(table.col_index(arg)?),
-                    "MAX" => AggKind::Max(table.col_index(arg)?),
+                    "COUNT" => AggKind::CountCol(working.resolve_col(arg)?),
+                    "SUM" => AggKind::Sum(working.resolve_col(arg)?),
+                    "AVG" => AggKind::Avg(working.resolve_col(arg)?),
+                    "MIN" => AggKind::Min(working.resolve_col(arg)?),
+                    "MAX" => AggKind::Max(working.resolve_col(arg)?),
                     _ => return Err(SqlError::Syntax(format!("unsupported aggregate: {fn_name}"))),
                 };
                 items.push(SelectItem::Agg {
@@ -482,10 +1000,10 @@ fn parse_select_list(table: &SqlTable, part: &str) -> Result<Vec<SelectItem>, Sq
                 continue;
             }
         }
-        let idx = table.col_index(expr)?;
+        let idx = working.resolve_col(expr)?;
         items.push(SelectItem::Column {
             idx,
-            alias: alias_opt.unwrap_or_else(|| table.columns[idx].clone()),
+            alias: alias_opt.unwrap_or_else(|| working.columns[idx].col_name.clone()),
         });
     }
     if items.is_empty() {
@@ -494,12 +1012,15 @@ fn parse_select_list(table: &SqlTable, part: &str) -> Result<Vec<SelectItem>, Sq
     Ok(items)
 }
 
-fn parse_where_clause(table: &SqlTable, clause: &str) -> Result<Vec<Vec<Predicate>>, SqlError> {
+fn parse_where_clause(working: &WorkingTable, clause: &str) -> Result<Vec<Vec<Predicate>>, SqlError> {
     let mut disj = Vec::new();
     for or_part in split_keyword(clause, "OR") {
         let mut conj = Vec::new();
         for and_part in split_keyword(&or_part, "AND") {
-            conj.push(parse_predicate(table, and_part.trim())?);
+            let trimmed = and_part.trim();
+            if !trimmed.is_empty() {
+                conj.push(parse_predicate(working, trimmed)?);
+            }
         }
         if !conj.is_empty() {
             disj.push(conj);
@@ -508,10 +1029,10 @@ fn parse_where_clause(table: &SqlTable, clause: &str) -> Result<Vec<Vec<Predicat
     Ok(disj)
 }
 
-fn parse_predicate(table: &SqlTable, s: &str) -> Result<Predicate, SqlError> {
+fn parse_predicate(working: &WorkingTable, s: &str) -> Result<Predicate, SqlError> {
     if let Some(pos) = find_keyword(s, "LIKE") {
-        let col = table.col_index(&s[..pos])?;
-        let rhs = s[pos + 4..].trim().trim_matches('\'').trim_matches('"').to_owned();
+        let col = working.resolve_col(&s[..pos])?;
+        let rhs = strip_string_quotes(s[pos + 4..].trim());
         return Ok(Predicate {
             col_idx: col,
             op: CmpOp::Like,
@@ -528,9 +1049,9 @@ fn parse_predicate(table: &SqlTable, s: &str) -> Result<Predicate, SqlError> {
         (">", CmpOp::Gt),
         ("<", CmpOp::Lt),
     ] {
-        if let Some((lhs, rhs_raw)) = s.split_once(sym) {
-            let col = table.col_index(lhs)?;
-            let rhs_clean = rhs_raw.trim().trim_matches('\'').trim_matches('"').to_owned();
+        if let Some((lhs, rhs_raw)) = split_top_level_op(s, sym) {
+            let col = working.resolve_col(lhs)?;
+            let rhs_clean = strip_string_quotes(rhs_raw.trim());
             let rhs_num = rhs_clean.parse::<f64>().ok();
             return Ok(Predicate {
                 col_idx: col,
@@ -626,29 +1147,244 @@ fn cell_to_string(v: &CellValue) -> String {
     }
 }
 
+fn cell_to_json(v: &CellValue) -> String {
+    match v {
+        CellValue::Empty => "null".to_owned(),
+        CellValue::Number(n) => {
+            if !n.is_finite() {
+                "null".to_owned()
+            } else if n.fract() == 0.0 && n.abs() < 1e15 {
+                format!("{}", *n as i64)
+            } else {
+                format!("{n}")
+            }
+        }
+        CellValue::Bool(b) => if *b { "true" } else { "false" }.to_owned(),
+        CellValue::Text(s) => format!("\"{}\"", json_escape(s)),
+        CellValue::Error(e) => format!("\"{}\"", json_escape(e.as_str())),
+        _ => "null".to_owned(),
+    }
+}
+
+fn sanitize_tsv(s: &str) -> String {
+    s.replace(['\t', '\r', '\n'], " ")
+}
+
+fn escape_md(s: &str) -> String {
+    s.replace('|', "\\|").replace(['\r', '\n'], " ")
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn strip_ident_quotes(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2 {
+        let bytes = t.as_bytes();
+        let (first, last) = (bytes[0], bytes[bytes.len() - 1]);
+        if (first == b'"' && last == b'"')
+            || (first == b'`' && last == b'`')
+            || (first == b'\'' && last == b'\'')
+        {
+            return t[1..t.len() - 1].to_owned();
+        }
+    }
+    t.to_owned()
+}
+
+fn strip_string_quotes(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2 && t.starts_with('\'') && t.ends_with('\'') {
+        return t[1..t.len() - 1].replace("''", "'");
+    }
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        return t[1..t.len() - 1].replace("\"\"", "\"");
+    }
+    t.to_owned()
+}
+
+fn split_qualified(s: &str) -> Option<(String, String)> {
+    let (lhs, rhs) = s.rsplit_once('.')?;
+    Some((strip_ident_quotes(lhs), strip_ident_quotes(rhs)))
+}
+
+fn split_last_direction(s: &str) -> (&str, Option<&str>) {
+    let tokens = split_tokens_preserve_quotes(s);
+    if tokens.len() >= 2 {
+        let last = tokens[tokens.len() - 1];
+        if last.eq_ignore_ascii_case("ASC") || last.eq_ignore_ascii_case("DESC") {
+            let cut = s.len() - last.len();
+            return (s[..cut].trim(), Some(last));
+        }
+    }
+    (s.trim(), None)
+}
+
+fn split_tokens_preserve_quotes(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let start = i;
+        let mut quote: Option<u8> = None;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if let Some(q) = quote {
+                if b == q {
+                    if bytes.get(i + 1) == Some(&q) {
+                        i += 2;
+                        continue;
+                    }
+                    quote = None;
+                }
+                i += 1;
+            } else if b == b'\'' || b == b'"' || b == b'`' {
+                quote = Some(b);
+                i += 1;
+            } else if b.is_ascii_whitespace() {
+                break;
+            } else {
+                i += 1;
+            }
+        }
+        out.push(&s[start..i]);
+    }
+    out
+}
+
+fn split_top_level_comma(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = s.as_bytes();
+    let mut start = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut paren = 0i32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                if bytes.get(i + 1) == Some(&q) {
+                    i += 2;
+                    continue;
+                }
+                quote = None;
+            }
+        } else {
+            match b {
+                b'\'' | b'"' | b'`' => quote = Some(b),
+                b'(' => paren += 1,
+                b')' => paren -= 1,
+                b',' if paren == 0 => {
+                    out.push(&s[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    out.push(&s[start..]);
+    out
+}
+
+fn split_top_level_op<'a>(s: &'a str, op: &str) -> Option<(&'a str, &'a str)> {
+    let bytes = s.as_bytes();
+    let ob = op.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut paren = 0i32;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                if bytes.get(i + 1) == Some(&q) {
+                    i += 2;
+                    continue;
+                }
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\'' | b'"' | b'`' => quote = Some(b),
+            b'(' => paren += 1,
+            b')' => paren -= 1,
+            _ if paren == 0 && bytes[i..].starts_with(ob) => {
+                return Some((s[..i].trim(), s[i + ob.len()..].trim()));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
 fn find_keyword(haystack: &str, kw: &str) -> Option<usize> {
     let up = haystack.to_ascii_uppercase();
     let ku = kw.to_ascii_uppercase();
-    let mut from = 0;
-    let mut in_str = false;
     let bytes = up.as_bytes();
-    while from < bytes.len() {
-        if bytes[from] == b'\'' || bytes[from] == b'"' {
-            in_str = !in_str;
-            from += 1;
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut paren = 0i32;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                if bytes.get(i + 1) == Some(&q) {
+                    i += 2;
+                    continue;
+                }
+                quote = None;
+            }
+            i += 1;
             continue;
         }
-        if !in_str && up[from..].starts_with(&ku) {
-            let prev_ok = from == 0
-                || !(bytes[from - 1].is_ascii_alphanumeric() || bytes[from - 1] == b'_');
-            let end = from + ku.len();
+        if b == b'\'' || b == b'"' || b == b'`' {
+            quote = Some(b);
+            i += 1;
+            continue;
+        }
+        if b == b'(' {
+            paren += 1;
+            i += 1;
+            continue;
+        }
+        if b == b')' {
+            paren -= 1;
+            i += 1;
+            continue;
+        }
+        if paren == 0 && up[i..].starts_with(&ku) {
+            let prev_ok = i == 0
+                || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let end = i + ku.len();
             let next_ok =
                 end >= bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
             if prev_ok && next_ok {
-                return Some(from);
+                return Some(i);
             }
         }
-        from += 1;
+        i += 1;
     }
     None
 }

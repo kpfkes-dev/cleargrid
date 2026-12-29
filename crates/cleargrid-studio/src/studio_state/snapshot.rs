@@ -772,6 +772,15 @@ impl StudioState {
             cond_rules: ex.cond_rules.clone(),
             comments,
             named_ranges: self.named_ranges.clone(),
+            sql_queries: self
+                .sql_queries
+                .iter()
+                .map(|q| SavedSqlQueryDto {
+                    name: q.name.clone(),
+                    target_sheet: q.target_sheet.clone(),
+                    query: q.query.clone(),
+                })
+                .collect(),
             strokes: ex.strokes.clone(),
             protected: ex.protected,
             zoom: self.zoom,

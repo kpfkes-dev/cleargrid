@@ -8,6 +8,7 @@ use auditing_views::{
 use calc_graph::{CalcConfig, CalcEngine, CellKey};
 use engine_core::{CellCoord, CellValue, DateSystem};
 use functions_core::{enter_date_system_1904, CoreFunctions};
+use legacy_formats::{execute_sql_with_base_dir, execute_sql_workbook, SqlError, SqlTable};
 use xlsx_io::{import_cgrid, read_package, WorkbookPackage, ZipLimits};
 
 use crate::json_escape;
@@ -65,6 +66,7 @@ pub fn run_cli_args(args: &[String]) -> i32 {
         }
         "diff" => run_diff(&args[1..]),
         "xray" => run_xray(&args[1..]),
+        "sql" => run_sql(&args[1..]),
         "mcp" => crate::mcp::run_mcp(&args[1..]),
         other => {
             eprintln!("error: unknown subcommand '{other}'\n");
@@ -83,6 +85,7 @@ Usage:
   cleargrid-cli                        Run JSON-RPC stdin mode (oracle harness)
   cleargrid-cli diff <before> <after> [options]
   cleargrid-cli xray <file> [options]
+  cleargrid-cli sql <file> \"<query>\" [--format tsv|json|markdown]
   cleargrid-cli mcp [file.xlsx|file.cgrid] [--read-write]
   cleargrid-cli help
 
@@ -98,8 +101,118 @@ Options for `xray`:
   --baseline <path>               JSON baseline file of acknowledged risks
   --write-baseline <path>         Write deterministic JSON baseline from <file>
   --fail-on-new-risk              Exit 2 if unacked Risk X-Ray findings exist
-  --fail-on-error                 Exit 3 if unacked error cells/formulas exist"
+  --fail-on-error                 Exit 3 if unacked error cells/formulas exist
+
+Options for `sql`:
+  --format <tsv|json|markdown>    Output format (default: tsv)"
     );
+}
+
+fn run_sql(args: &[String]) -> i32 {
+    let mut positionals: Vec<&str> = Vec::new();
+    let mut format = "tsv";
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--format" => {
+                i += 1;
+                let Some(val) = args.get(i) else {
+                    eprintln!("error: --format requires a value");
+                    return EXIT_ERR;
+                };
+                format = match val.to_ascii_lowercase().as_str() {
+                    "tsv" => "tsv",
+                    "json" => "json",
+                    "markdown" | "md" => "markdown",
+                    other => {
+                        eprintln!("error: invalid --format '{other}' (expected tsv, json, or markdown)");
+                        return EXIT_ERR;
+                    }
+                };
+            }
+            flag if flag.starts_with('-') => {
+                eprintln!("error: unknown option '{flag}'");
+                return EXIT_ERR;
+            }
+            pos => positionals.push(pos),
+        }
+        i += 1;
+    }
+
+    if positionals.len() != 2 {
+        eprintln!("error: sql expects <file> and \"<query>\"");
+        return EXIT_ERR;
+    }
+    let path = Path::new(positionals[0]);
+    let query = positionals[1];
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let result = match ext.as_str() {
+        "parquet" => Err(SqlError::ParquetRequiresPlugin),
+        "csv" | "tsv" => {
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("data")
+                .to_owned();
+            match SqlTable::from_csv_file(&stem, path) {
+                Ok(tbl) => {
+                    let mut tables = vec![tbl.clone()];
+                    if !stem.eq_ignore_ascii_case("data") {
+                        let mut alias_tbl = tbl;
+                        alias_tbl.name = "data".to_owned();
+                        tables.push(alias_tbl);
+                    }
+                    execute_sql_with_base_dir(&tables, query, path.parent())
+                }
+                Err(e) => Err(e),
+            }
+        }
+        "xlsx" | "xltx" | "cgrid" => match load_workbook(path) {
+            Ok(mut pkg) => {
+                // Ensure formula cells have evaluated cached values before querying.
+                let computed = eval_missing_values(&pkg);
+                for ((si, coord), val) in computed {
+                    if let Some(sheet) = pkg.sheets.get_mut(si) {
+                        if let Some(entry) = sheet.cells.get_mut(&coord) {
+                            if entry.value.is_empty() {
+                                entry.value = val;
+                            }
+                        }
+                    }
+                }
+                execute_sql_workbook(&pkg, query, path.parent())
+            }
+            Err(msg) => {
+                eprintln!("error: {msg}");
+                return EXIT_ERR;
+            }
+        },
+        other => {
+            eprintln!("error: unsupported file extension '.{other}' (expected .xlsx, .xltx, .cgrid, .csv, or .tsv)");
+            return EXIT_ERR;
+        }
+    };
+
+    let res = match result {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e}");
+            return EXIT_ERR;
+        }
+    };
+
+    let out = match format {
+        "json" => res.to_json(),
+        "markdown" => res.to_markdown(),
+        _ => res.to_tsv(),
+    };
+    println!("{out}");
+    EXIT_OK
 }
 
 fn run_diff(args: &[String]) -> i32 {

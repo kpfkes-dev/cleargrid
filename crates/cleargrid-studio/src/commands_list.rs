@@ -132,6 +132,9 @@ pub fn command_catalog() -> Vec<CommandInfoDto> {
         ("data.goal_seek", "Goal Seek", "Data", ""),
         ("data.subtotal", "Insert Subtotal", "Data", ""),
         ("data.import_csv", "Import From CSV", "Data", ""),
+        ("data.sql_run", "Run SQL Query", "Data", ""),
+        ("data.sql_save", "Save SQL Query", "Data", ""),
+        ("data.sql_delete", "Delete SQL Query", "Data", ""),
         ("data.pivot_config", "Update PivotTable Fields", "Data", ""),
         ("data.pivot_toggle", "Toggle PivotTable Fields Pane", "Data", ""),
         // Review

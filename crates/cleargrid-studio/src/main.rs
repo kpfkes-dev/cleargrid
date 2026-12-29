@@ -276,6 +276,9 @@ mod tests {
                 "file.export_tsv" => json!({ "path": tsv_path }),
                 "file.pin_recent" => json!({ "path": xlsx_path }),
                 "data.import_csv" => json!({ "path": csv_path }),
+                "data.sql_run" => json!({ "targetSheet": "SQL", "query": "SELECT * FROM Sales LIMIT 2" }),
+                "data.sql_save" => json!({ "name": "SmokeSql", "targetSheet": "SQL", "query": "SELECT * FROM Sales LIMIT 2" }),
+                "data.sql_delete" => json!({ "name": "SmokeSql" }),
                 "insert.link" => json!({ "url": "https://cleargrid.dev", "text": "Docs" }),
                 "formulas.define_name" => json!({ "name": "TestRange", "refersTo": "Sales!$B$2:$B$5" }),
                 "formulas.delete_name" => json!({ "name": "TestRange" }),
@@ -1313,5 +1316,56 @@ mod tests {
 
         let _ = std::fs::remove_file(&src);
         let _ = std::fs::remove_file(&dst);
+    }
+
+    #[test]
+    fn sql_query_executes_and_round_trips_through_cgrid() {
+        let path = std::env::temp_dir().join("cleargrid_studio_sql_rt.cgrid");
+        let path_s = path.to_string_lossy().to_string();
+        let query = "SELECT Region, Account FROM SQL WHERE Region = 'AMER' ORDER BY Account ASC";
+
+        let mut st = StudioState::new_demo();
+        st.dispatch(
+            "data.sql_save",
+            json!({ "name": "AmerAccounts", "targetSheet": "SQL_Out", "query": query }),
+        )
+        .unwrap();
+        let run1 = st
+            .dispatch(
+                "data.sql_run",
+                json!({ "name": "AmerAccounts", "targetSheet": "SQL_Out", "query": query }),
+            )
+            .unwrap();
+        assert_eq!(run1.snapshot.active_sheet, "SQL_Out");
+        assert_eq!(run1.data.unwrap()["rows"], json!(2));
+        let out_ex = st.extras.get("SQL_Out").unwrap();
+        assert_eq!(out_ex.raw_cells.get(&(0, 0)).map(String::as_str), Some("Region"));
+        assert_eq!(out_ex.raw_cells.get(&(1, 1)).map(String::as_str), Some("Acme Corp"));
+        assert_eq!(out_ex.raw_cells.get(&(2, 1)).map(String::as_str), Some("Solis Inc"));
+
+        st.save_path(&path_s).unwrap();
+
+        let mut reopened = StudioState::new_demo();
+        reopened.open_path(&path_s).unwrap();
+        assert_eq!(reopened.sql_queries.len(), 1);
+        assert_eq!(reopened.sql_queries[0].name, "AmerAccounts");
+        assert_eq!(reopened.sql_queries[0].target_sheet, "SQL_Out");
+        assert_eq!(reopened.sql_queries[0].query, query);
+
+        // Re-run saved query after reopen
+        let saved = reopened.sql_queries[0].clone();
+        let run2 = reopened
+            .dispatch(
+                "data.sql_run",
+                json!({ "name": saved.name, "targetSheet": saved.target_sheet, "query": saved.query }),
+            )
+            .unwrap();
+        assert_eq!(run2.data.unwrap()["rows"], json!(2));
+        assert_eq!(
+            reopened.extras.get("SQL_Out").unwrap().raw_cells.get(&(1, 1)).map(String::as_str),
+            Some("Acme Corp")
+        );
+
+        let _ = std::fs::remove_file(&path);
     }
 }
