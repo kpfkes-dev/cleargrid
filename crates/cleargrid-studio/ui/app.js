@@ -574,9 +574,15 @@
 
   function openFormatCellsModal(tabName) {
     state.ctxMenu = null;
+    state.ctxPasteSub = false;
+    state.filterPop = null;
+    state.dvPop = null;
+    state.colorPop = null;
     state.borderPop = null;
     state.borderSubmenu = null;
     state.numFmtPop = null;
+    state.freezePop = null;
+    state.mergePop = null;
     state.pastePop = null;
     initFmtDraft();
     state.fmtTab = tabName || "Number";
@@ -624,14 +630,17 @@
         ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${active ? "var(--accent)" : "var(--text-muted)"}" stroke-width="${active ? 2 : 1.2}"/>`;
       }
     }
+    const rTextEnd = 31;
+    const lx = cx + rTextEnd * Math.cos(rad);
+    const ly = cy + rTextEnd * Math.sin(rad);
     return `<svg class="fmt-dial-svg" id="fmt-dial-svg" viewBox="0 0 124 156">
       <path d="M ${cx} ${cy - r} A ${r} ${r} 0 0 1 ${cx} ${cy + r}" fill="none" stroke="var(--ribbon-border)" stroke-width="1.5"/>
       <line x1="${cx}" y1="${cy - r}" x2="${cx}" y2="${cy + r}" stroke="var(--grid-line)" stroke-width="1"/>
       ${ticks}
-      <line x1="${cx}" y1="${cy}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
-      <circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--accent)"/>
+      <line x1="${lx.toFixed(1)}" y1="${ly.toFixed(1)}" x2="${tx.toFixed(1)}" y2="${ty.toFixed(1)}" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="${cx}" cy="${cy}" r="3" fill="var(--accent)"/>
       <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="4.5" fill="var(--accent)" stroke="#fff" stroke-width="1.2"/>
-      <text x="${cx + 10}" y="${cy + 3}" font-size="9.5" font-weight="700" fill="var(--text)" transform="rotate(${-deg} ${cx} ${cy})">Text</text>
+      <text x="${cx + 7}" y="${cy + 3}" font-size="9.5" font-weight="700" fill="var(--text)" transform="rotate(${-deg} ${cx} ${cy})">Text</text>
       <text x="${cx}" y="${cy - r - 19}" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">90°</text>
       <text x="${cx + r + 24}" y="${cy + 3}" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">0°</text>
       <text x="${cx}" y="${cy + r + 26}" text-anchor="middle" font-size="9.5" fill="var(--text-muted)">-90°</text>
@@ -1897,6 +1906,7 @@
       if (borderEdgesHtml) inner += borderEdgesHtml;
       if (ownSpec && (ownSpec.dd || ownSpec.du)) inner += diagBorderSvgHtml(ownSpec);
       if (cell && cell.inFilterRow) {
+        classes.push("has-filter-arrow");
         const fcDef = (s.filterColumns || []).find((f) => f.col === c);
         const fAct = !!(fcDef && fcDef.active);
         inner += `<button class="filter-arrow ${fAct ? "active" : ""}" data-filter-col="${c}" title="${esc(t("filter_col_tip"))}">${fAct ? ic("filterFunnel") : "▾"}</button>`;
@@ -2342,11 +2352,11 @@
           <label style="font-size:11px;font-weight:600">${esc(t("dv_allow"))}<select class="field-input" id="dv-kind" style="margin-top:3px">
             ${[["list", "dv_k_list"], ["whole", "dv_k_whole"], ["decimal", "dv_k_decimal"], ["date", "dv_k_date"], ["text_length", "dv_k_len"]].map(([v, lk]) => `<option value="${v}" ${kind === v ? "selected" : ""}>${esc(t(lk))}</option>`).join("")}
           </select></label>
-          <label style="font-size:11px;font-weight:600" id="dv-op-wrap">${esc(t("dv_data_op"))}<select class="field-input" id="dv-op" style="margin-top:3px">
+          <label style="font-size:11px;font-weight:600;${kind === "list" ? "display:none" : ""}" id="dv-op-wrap">${esc(t("dv_data_op"))}<select class="field-input" id="dv-op" style="margin-top:3px">
             ${[["between", "dv_op_between"], ["not_between", "dv_op_not_between"], ["equal", "flt_op_eq"], ["not_equal", "flt_op_neq"], ["greater_than", "flt_op_gt"], ["greater_or_equal", "flt_op_gte"], ["less_than", "flt_op_lt"], ["less_or_equal", "flt_op_lte"]].map(([v, lk]) => `<option value="${v}" ${op === v ? "selected" : ""}>${esc(t(lk))}</option>`).join("")}
           </select></label>
           <label style="font-size:11px;font-weight:600">${esc(t("dv_source_min"))}<input class="field-input" id="dv-f1" value="${esc(existing ? existing.formula1 : "Approved,Pending,Review")}" style="margin-top:3px"></label>
-          <label style="font-size:11px;font-weight:600">${esc(t("dv_max"))}<input class="field-input" id="dv-f2" value="${esc(existing ? existing.formula2 : "")}" style="margin-top:3px"></label>
+          <label style="font-size:11px;font-weight:600;${kind === "list" ? "display:none" : ""}" id="dv-f2-wrap">${esc(t("dv_max"))}<input class="field-input" id="dv-f2" value="${esc(existing ? existing.formula2 : "")}" style="margin-top:3px"></label>
           <label class="ps-radio-lbl"><input type="checkbox" id="dv-dropdown" ${!existing || existing.showDropdown !== false ? "checked" : ""}> ${esc(t("dv_in_cell_dd"))}</label>
           <label style="font-size:11px;font-weight:600">${esc(t("dv_err_msg"))}<input class="field-input" id="dv-err-msg" value="${esc(existing ? existing.errorMessage : "")}" placeholder="${esc(t("dv_err_ph"))}" style="margin-top:3px"></label>
         </div>
@@ -3009,6 +3019,16 @@
       el.onclick = async (e) => {
         e.stopPropagation();
         state.ctxMenu = null;
+        state.ctxPasteSub = false;
+        state.filterPop = null;
+        state.pastePop = null;
+        state.dvPop = null;
+        state.colorPop = null;
+        state.borderPop = null;
+        state.borderSubmenu = null;
+        state.numFmtPop = null;
+        state.freezePop = null;
+        state.mergePop = null;
         state.modal = el.dataset.openModal;
         if (state.modal === "palette" && !state.commands.length) state.commands = await invoke("list_commands");
         if (state.modal === "fn") { await loadFunctions(); return; }
@@ -4046,12 +4066,22 @@
     };
 
     // Data Validation config & error dialogs
+    if (q("dv-kind")) {
+      const syncDvFields = () => {
+        const isList = q("dv-kind").value === "list";
+        if (q("dv-op-wrap")) q("dv-op-wrap").style.display = isList ? "none" : "";
+        if (q("dv-f2-wrap")) q("dv-f2-wrap").style.display = isList ? "none" : "";
+      };
+      q("dv-kind").onchange = syncDvFields;
+      syncDvFields();
+    }
     if (q("btn-save-dv")) q("btn-save-dv").onclick = () => {
+      const kind = q("dv-kind").value;
       const p = {
-        kind: q("dv-kind").value,
-        operator: q("dv-op").value,
+        kind,
+        operator: kind === "list" ? "" : q("dv-op").value,
         formula1: q("dv-f1").value,
-        formula2: q("dv-f2").value,
+        formula2: kind === "list" ? "" : q("dv-f2").value,
         showDropdown: q("dv-dropdown").checked,
         errorMessage: q("dv-err-msg").value,
       };

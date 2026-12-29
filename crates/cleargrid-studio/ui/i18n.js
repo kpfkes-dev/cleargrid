@@ -4211,7 +4211,7 @@ window.CG_I18N = (function () {
     ul_none: "Нет", ul_single: "Одинарное", ul_double: "Двойное",
     ul_single_acc: "По ячейке", ul_double_acc: "Двойное по ячейке",
     fmt_effects: "Видоизменение", fmt_superscript: "Надстрочный", fmt_subscript: "Подстрочный",
-    fmt_presets: "Все", fmt_outline: "Внешние", fmt_inside: "Внутренние",
+    fmt_presets: "Заготовки", fmt_outline: "Внешние", fmt_inside: "Внутренние",
     fmt_border_preview: "Граница", fmt_border_hint: "Нажмите на ребро, чтобы применить линию и цвет",
     fmt_bg_color: "Цвет фона", fmt_pattern_style: "Узор", fmt_pattern_color: "Цвет узора",
     pat_none: "Нет", pat_solid: "Сплошной", pat_gray75: "75% серый", pat_gray50: "50% серый",

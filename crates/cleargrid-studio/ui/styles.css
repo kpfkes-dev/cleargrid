@@ -629,6 +629,8 @@ html.dark .border-glyph { border-color: #4B5563; }
   display: inline-flex; align-items: center; justify-content: center; z-index: 6;
 }
 .filter-arrow:hover { border-color: var(--accent); color: var(--accent); }
+.cell.has-filter-arrow .cell-inner { padding-right: 18px; }
+.cell.has-filter-arrow .cell-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .data-bar {
   position: absolute; left: 6px; top: 5px; bottom: 5px; max-width: calc(100% - 12px);
   border-radius: 4px; opacity: 0.55; pointer-events: none; z-index: 0;
@@ -841,7 +843,7 @@ html.dark .tpl-preview { background: #1B1D21; border-color: #353941; }
 
 /* Modals */
 .modal-backdrop {
-  position: fixed; inset: 0; z-index: 90;
+  position: fixed; inset: 0; z-index: 99;
   background: rgba(15, 23, 42, 0.32); display: flex; align-items: center; justify-content: center;
 }
 .modal-card {
@@ -979,6 +981,15 @@ html.dark .ctx-wrap { filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.55)); }
 .list-row-btn { width: 100%; padding: 6px 10px; border-radius: 4px; text-align: left; display: flex; justify-content: space-between; align-items: center; font-size: 12px; }
 .list-row-btn:hover { background: var(--ribbon-hover); }
 .list-row-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* Compact Russian ribbon spacing so right-most Home controls stay visible */
+html[lang="ru"] .rib-group { padding: 0 5px; }
+html[lang="ru"] .rib-group-body { gap: 2px; }
+html[lang="ru"] .rib-launcher { right: -2px; }
+html[lang="ru"] .rib-big { min-width: 42px; padding: 4px 3px 2px 3px; font-size: 9.8px; line-height: 1.1; }
+html[lang="ru"] .rib-sm { padding: 0 3px; font-size: 10.2px; gap: 3px; }
+html[lang="ru"] .rib-ico { width: 20px; }
+html[lang="ru"] .paste-split-big .ps-main { min-width: 46px; font-size: 10px; }
 
 /* RTL Support for Arabic */
 html[dir="rtl"] .bs-rail { border-left: 1px solid rgba(255,255,255,0.12); }
@@ -1123,15 +1134,17 @@ html.dark .row-hdr.filter-row-active {
 }
 .paste-split-big:hover { border-color: var(--ribbon-border); background: var(--ribbon-hover); }
 .paste-split-big .ps-main {
-  flex: 1; width: 100%; min-width: 50px; padding: 3px 5px 0 5px;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  flex: 1; width: 100%; min-width: 50px; padding: 4px 5px 0 5px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
   font-size: 10.5px; color: var(--text); line-height: 1.1;
 }
 .paste-split-big .ps-main svg { width: 21px; height: 21px; }
 .paste-split-big .ps-caret {
-  width: 100%; height: 14px; font-size: 10px; line-height: 1; color: var(--text-muted);
+  width: 100%; height: 15px; font-size: 12px; line-height: 1; color: var(--text-muted);
   display: flex; align-items: center; justify-content: center;
+  border-top: 1px solid transparent; padding-bottom: 1px;
 }
+.paste-split-big:hover .ps-caret { border-top-color: var(--grid-line); }
 .paste-split-big .ps-caret:hover { background: var(--accent-soft); color: var(--accent); }
 .paste-gallery-pop {
   position: fixed; z-index: 97; width: 244px;
