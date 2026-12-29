@@ -11,7 +11,7 @@ use dto::{CommandInfoDto, CommandResultDto, FindMatchDto, FnEntryDto, WorkbookSn
 use serde_json::Value;
 use std::sync::Mutex;
 use studio_state::StudioState;
-use tauri::State;
+use tauri::{Manager, State, WindowEvent};
 
 struct AppHandleState(Mutex<StudioState>);
 
@@ -82,10 +82,78 @@ fn set_window_title(window: tauri::Window, title: String) -> Result<(), String> 
     window.set_title(&title).map_err(|e| e.to_string())
 }
 
+fn unsaved_close_copy(locale: &str, file_name: &str) -> (&'static str, String) {
+    match locale {
+        "ru" => (
+            "Несохранённые изменения",
+            format!("В файле «{file_name}» есть несохранённые изменения. Закрыть без сохранения?"),
+        ),
+        "uk" => (
+            "Незбережені зміни",
+            format!("У файлі «{file_name}» є незбережені зміни. Закрити без збереження?"),
+        ),
+        "de" => (
+            "Ungespeicherte Änderungen",
+            format!("„{file_name}“ enthält ungespeicherte Änderungen. Ohne Speichern schließen?"),
+        ),
+        "fr" => (
+            "Modifications non enregistrées",
+            format!("« {file_name} » contient des modifications non enregistrées. Fermer sans enregistrer ?"),
+        ),
+        "es" => (
+            "Cambios sin guardar",
+            format!("«{file_name}» tiene cambios sin guardar. ¿Cerrar sin guardar?"),
+        ),
+        "ar" => (
+            "تغييرات غير محفوظة",
+            format!("يحتوي \"{file_name}\" على تغييرات غير محفوظة. هل تريد الإغلاق بدون حفظ؟"),
+        ),
+        "ja" => (
+            "未保存の変更",
+            format!("「{file_name}」に未保存の変更があります。保存せずに閉じますか？"),
+        ),
+        "zh" => (
+            "未保存的更改",
+            format!("“{file_name}”有未保存的更改。不保存并关闭吗？"),
+        ),
+        _ => (
+            "Unsaved Changes",
+            format!("\"{file_name}\" has unsaved changes. Close without saving?"),
+        ),
+    }
+}
+
+fn should_prevent_window_close(dirty: bool, confirmed_discard: bool) -> bool {
+    dirty && !confirmed_discard
+}
+
 fn main() {
     let state = AppHandleState(Mutex::new(StudioState::new_demo()));
     tauri::Builder::default()
         .manage(state)
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<AppHandleState>();
+                let info = state
+                    .0
+                    .lock()
+                    .ok()
+                    .map(|g| (g.dirty, g.settings.language.clone(), g.file_name.clone()));
+                if let Some((true, locale, file_name)) = info {
+                    let (title, description) = unsaved_close_copy(&locale, &file_name);
+                    let res = rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Warning)
+                        .set_title(title)
+                        .set_description(&description)
+                        .set_buttons(rfd::MessageButtons::YesNo)
+                        .show();
+                    let confirmed = res == rfd::MessageDialogResult::Yes;
+                    if should_prevent_window_close(true, confirmed) {
+                        api.prevent_close();
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
             dispatch_command,
@@ -1559,6 +1627,28 @@ mod tests {
                 );
                 let _ = std::fs::remove_file(&path);
             }
+        }
+    }
+
+    #[test]
+    fn unsaved_close_confirmation_guards_dirty_workbook() {
+        assert!(!should_prevent_window_close(false, false));
+        assert!(!should_prevent_window_close(false, true));
+        assert!(should_prevent_window_close(true, false));
+        assert!(!should_prevent_window_close(true, true));
+
+        let mut st = StudioState::new_demo();
+        assert!(!st.dirty);
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "changed" }))
+            .unwrap();
+        assert!(st.dirty);
+        assert!(should_prevent_window_close(st.dirty, false));
+        assert!(!should_prevent_window_close(st.dirty, true));
+
+        for lang in ["en", "ru", "uk", "de", "fr", "es", "ar", "ja", "zh"] {
+            let (title, body) = unsaved_close_copy(lang, "Budget.xlsx");
+            assert!(!title.is_empty(), "empty title for {lang}");
+            assert!(body.contains("Budget.xlsx"), "missing file name for {lang}: {body}");
         }
     }
 }

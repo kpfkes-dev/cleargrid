@@ -407,9 +407,15 @@ fn fn_replace(args: &[CellValue]) -> Result<CellValue, CellError> {
 fn fn_rept(args: &[CellValue]) -> Result<CellValue, CellError> {
     if args.len() < 2 { return Err(CellError::Value); }
     let text = as_text(&args[0])?;
-    let n = as_number(&args[1])?.trunc() as isize;
-    if n < 0 { return Err(CellError::Value); }
-    Ok(CellValue::Text(text.repeat(n as usize)))
+    let n_f = as_number(&args[1])?;
+    if !n_f.is_finite() || n_f < 0.0 { return Err(CellError::Value); }
+    let n_trunc = n_f.trunc();
+    if text.is_empty() || n_trunc == 0.0 { return Ok(CellValue::Text(String::new())); }
+    let unit_len = text.encode_utf16().count() as u128;
+    if n_trunc > 32_767.0 || unit_len.saturating_mul(n_trunc as u128) > 32_767 {
+        return Err(CellError::Value);
+    }
+    Ok(CellValue::Text(text.repeat(n_trunc as usize)))
 }
 
 fn fn_exact(args: &[CellValue]) -> Result<CellValue, CellError> {

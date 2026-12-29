@@ -490,6 +490,86 @@ pub(super) fn resolve_target(base_dir: &str, target: &str) -> String {
     }
 }
 
+/// Removes XML comments (`<!-- ... -->`) outside `<![CDATA[...]]>` spans.
+/// Zero-allocation fast path when no comment marker is present.
+pub(super) fn strip_xml_comments(xml: &str) -> std::borrow::Cow<'_, str> {
+    if !xml.contains("<!--") {
+        return std::borrow::Cow::Borrowed(xml);
+    }
+    let bytes = xml.as_bytes();
+    let mut out = String::with_capacity(xml.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let Some(rel) = xml[i..].find('<') else {
+            out.push_str(&xml[i..]);
+            break;
+        };
+        let lt = i + rel;
+        out.push_str(&xml[i..lt]);
+        if xml[lt..].starts_with("<!--") {
+            match xml[lt + 4..].find("-->") {
+                Some(e) => i = lt + 4 + e + 3,
+                None => break,
+            }
+            continue;
+        }
+        if xml[lt..].starts_with("<![CDATA[") {
+            let end = xml[lt + 9..]
+                .find("]]>")
+                .map(|e| lt + 9 + e + 3)
+                .unwrap_or(bytes.len());
+            out.push_str(&xml[lt..end]);
+            i = end;
+            continue;
+        }
+        out.push('<');
+        i = lt + 1;
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+/// Finds the byte offset of `close` in `s`, skipping `<![CDATA[...]]>` spans.
+pub(super) fn find_close_tag(s: &str, close: &str) -> Option<usize> {
+    let mut i = 0usize;
+    while i < s.len() {
+        let rel = s[i..].find('<')?;
+        let lt = i + rel;
+        if s[lt..].starts_with("<![CDATA[") {
+            let end = s[lt + 9..].find("]]>")?;
+            i = lt + 9 + end + 3;
+            continue;
+        }
+        if s[lt..].starts_with(close) {
+            return Some(lt);
+        }
+        i = lt + 1;
+    }
+    None
+}
+
+/// Decodes XML element text content, unwrapping `<![CDATA[...]]>` segments verbatim
+/// and XML-unescaping text outside CDATA.
+pub(super) fn unwrap_xml_text(raw: &str) -> String {
+    if !raw.contains("<![CDATA[") {
+        return xml_unescape(raw);
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("<![CDATA[") {
+        out.push_str(&xml_unescape(&rest[..start]));
+        let after = &rest[start + 9..];
+        if let Some(end) = after.find("]]>") {
+            out.push_str(&after[..end]);
+            rest = &after[end + 3..];
+        } else {
+            out.push_str(after);
+            return out;
+        }
+    }
+    out.push_str(&xml_unescape(rest));
+    out
+}
+
 pub(super) fn extract_element(xml: &str, tag: &str) -> Option<String> {
     let open = format!("<{tag}");
     let mut search = 0usize;
@@ -505,9 +585,12 @@ pub(super) fn extract_element(xml: &str, tag: &str) -> Option<String> {
             return None;
         }
         let tag_end = find_tag_end(xml, start)?;
+        if xml[start..=tag_end].trim_end().ends_with("/>") {
+            return None;
+        }
         let body_start = tag_end + 1;
         let close = format!("</{tag}>");
-        let end = xml[body_start..].find(&close)?;
+        let end = find_close_tag(&xml[body_start..], &close)?;
         return Some(xml[body_start..body_start + end].to_owned());
     }
     None
@@ -515,25 +598,48 @@ pub(super) fn extract_element(xml: &str, tag: &str) -> Option<String> {
 
 pub(super) fn extract_all_text(body: &str) -> String {
     let mut combined = String::new();
-    let mut rest = body;
-    while let Some(t_pos) = rest.find("<t") {
-        let after_t = &rest[t_pos + 2..];
-        let first = after_t.chars().next().unwrap_or(' ');
-        if first != '>' && first != '/' && !first.is_ascii_whitespace() {
-            rest = after_t;
+    let mut i = 0usize;
+    while i < body.len() {
+        let Some(rel) = body[i..].find('<') else {
+            break;
+        };
+        let lt = i + rel;
+        if body[lt..].starts_with("<![CDATA[") {
+            if let Some(end) = body[lt + 9..].find("]]>") {
+                i = lt + 9 + end + 3;
+                continue;
+            }
+            break;
+        }
+        if body[lt..].starts_with("<!--") {
+            if let Some(end) = body[lt + 4..].find("-->") {
+                i = lt + 4 + end + 3;
+                continue;
+            }
+            break;
+        }
+        if !body[lt..].starts_with("<t") {
+            i = lt + 1;
             continue;
         }
-        if let Some(gt) = after_t.find('>') {
-            if after_t[..gt].trim_end().ends_with('/') {
-                rest = &after_t[gt + 1..];
-                continue;
-            }
-            let t_body = &after_t[gt + 1..];
-            if let Some(t_end) = t_body.find("</t>") {
-                combined.push_str(&xml_unescape(&t_body[..t_end]));
-                rest = &t_body[t_end + 4..];
-                continue;
-            }
+        let after_t = &body[lt + 2..];
+        let first = after_t.chars().next().unwrap_or(' ');
+        if first != '>' && first != '/' && !first.is_ascii_whitespace() {
+            i = lt + 2;
+            continue;
+        }
+        let Some(tag_end) = find_tag_end(body, lt) else {
+            break;
+        };
+        if body[lt..=tag_end].trim_end().ends_with("/>") {
+            i = tag_end + 1;
+            continue;
+        }
+        let t_body = &body[tag_end + 1..];
+        if let Some(t_end) = find_close_tag(t_body, "</t>") {
+            combined.push_str(&unwrap_xml_text(&t_body[..t_end]));
+            i = tag_end + 1 + t_end + 4;
+            continue;
         }
         break;
     }

@@ -359,11 +359,19 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         "REPT" => {
             if args.len() < 2 { return Some(CellValue::Error(CellError::Value)); }
             let text = match as_text(&args[0]) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
-            let times = match as_number(&args[1]) { Ok(v) => v.floor() as i64, Err(e) => return Some(CellValue::Error(e)) };
-            if times < 0 || (text.len() as i64).saturating_mul(times) > 32_767 {
+            let n_f = match as_number(&args[1]) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
+            if !n_f.is_finite() || n_f < 0.0 {
                 return Some(CellValue::Error(CellError::Value));
             }
-            CellValue::Text(text.repeat(times as usize))
+            let n_trunc = n_f.trunc();
+            if text.is_empty() || n_trunc == 0.0 {
+                return Some(CellValue::Text(String::new()));
+            }
+            let unit_len = text.encode_utf16().count() as u128;
+            if n_trunc > 32_767.0 || unit_len.saturating_mul(n_trunc as u128) > 32_767 {
+                return Some(CellValue::Error(CellError::Value));
+            }
+            CellValue::Text(text.repeat(n_trunc as usize))
         }
         "TOCOL" | "TOROW" => {
             let Some(arr) = args.first() else { return Some(CellValue::Error(CellError::Value)); };
