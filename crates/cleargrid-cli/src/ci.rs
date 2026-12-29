@@ -8,7 +8,7 @@ use auditing_views::{
 use calc_graph::{CalcConfig, CalcEngine, CellKey};
 use engine_core::{CellCoord, CellValue, DateSystem};
 use functions_core::{enter_date_system_1904, CoreFunctions};
-use legacy_formats::{execute_sql_with_base_dir, execute_sql_workbook, SqlError, SqlTable};
+use legacy_formats::{execute_sql_with_base_dir, execute_sql_workbook, SqlTable};
 use xlsx_io::{import_cgrid, read_package, WorkbookPackage, ZipLimits};
 
 use crate::json_escape;
@@ -152,7 +152,25 @@ fn run_sql(args: &[String]) -> i32 {
         .unwrap_or_default();
 
     let result = match ext.as_str() {
-        "parquet" => Err(SqlError::ParquetRequiresPlugin),
+        "parquet" => {
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("data")
+                .to_owned();
+            match SqlTable::from_parquet_file(&stem, path) {
+                Ok(tbl) => {
+                    let mut tables = vec![tbl.clone()];
+                    if !stem.eq_ignore_ascii_case("data") {
+                        let mut alias_tbl = tbl;
+                        alias_tbl.name = "data".to_owned();
+                        tables.push(alias_tbl);
+                    }
+                    execute_sql_with_base_dir(&tables, query, path.parent())
+                }
+                Err(e) => Err(e),
+            }
+        }
         "csv" | "tsv" => {
             let stem = path
                 .file_stem()
@@ -193,7 +211,7 @@ fn run_sql(args: &[String]) -> i32 {
             }
         },
         other => {
-            eprintln!("error: unsupported file extension '.{other}' (expected .xlsx, .xltx, .cgrid, .csv, or .tsv)");
+            eprintln!("error: unsupported file extension '.{other}' (expected .xlsx, .xltx, .cgrid, .csv, .tsv, or .parquet)");
             return EXIT_ERR;
         }
     };
