@@ -6,8 +6,8 @@ use auditing_views::{
     audit_workbook_risk_with_errors, RiskBaseline, RiskFinding, RiskReport, RiskSheetInput,
 };
 use calc_graph::{CalcConfig, CalcEngine, CellKey};
-use engine_core::{CellCoord, CellValue, DateSystem};
-use functions_core::{enter_date_system_1904, CoreFunctions};
+use engine_core::{CellCoord, CellValue};
+use functions_core::CoreFunctions;
 use legacy_formats::{execute_sql_with_base_dir, execute_sql_workbook, SqlTable};
 use xlsx_io::{import_cgrid, read_package, WorkbookPackage, ZipLimits};
 
@@ -562,7 +562,7 @@ fn eval_missing_values(pkg: &WorkbookPackage) -> BTreeMap<(usize, CellCoord), Ce
             }
         }
     }
-    let _date_guard = enter_date_system_1904(pkg.date_system == DateSystem::Date1904);
+    engine.set_date_system(pkg.date_system);
     engine.recalculate_with_handler(&CoreFunctions);
 
     let mut out = BTreeMap::new();
@@ -1085,7 +1085,7 @@ fn render_xray_markdown(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine_core::{CellRange1, TableDef};
+    use engine_core::{CellRange1, DateSystem, TableDef};
     use xlsx_io::{PackageKind, SheetModel};
 
     #[test]

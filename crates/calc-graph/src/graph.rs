@@ -168,8 +168,13 @@ impl<'a> EvalContext for GraphEvalCtx<'a> {
         Some(val)
     }
 
+    fn is_date_1904(&self) -> bool {
+        self.workbook.date_system == DateSystem::Date1904
+    }
+
     fn call_function(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
-        self.handler.and_then(|h| h.call(name, args))
+        self.handler
+            .and_then(|h| h.call_with_date_system(name, args, self.is_date_1904()))
     }
 
     fn resolve_structured_ref(
@@ -536,6 +541,14 @@ impl CalcEngine {
             self.mark_dependents_dirty(v);
         }
         self.recalculate()
+    }
+
+    pub fn set_date_system(&mut self, date_system: DateSystem) {
+        self.workbook.date_system = date_system;
+    }
+
+    pub fn date_system(&self) -> DateSystem {
+        self.workbook.date_system
     }
 
     pub fn recalculate(&mut self) -> CalcReport {

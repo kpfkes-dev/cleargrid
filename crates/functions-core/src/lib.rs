@@ -14,7 +14,6 @@ pub mod lookup_array;
 pub mod math_stats;
 
 use calc_graph::{eval_expr, EvalContext, FunctionHandler};
-pub use helpers::{enter_date_system_1904, DateSystem1904Guard};
 use engine_core::{CellCoord, CellError, CellValue};
 use formula_parser::parse_formula;
 
@@ -24,26 +23,35 @@ pub struct CoreFunctions;
 
 impl FunctionHandler for CoreFunctions {
     fn call(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
+        self.call_with_date_system(name, args, false)
+    }
+
+    fn call_with_date_system(
+        &self,
+        name: &str,
+        args: &[CellValue],
+        date_1904: bool,
+    ) -> Option<CellValue> {
         let upper = name.to_ascii_uppercase();
         if upper == "CHOOSE" {
             return extended_pack5::dispatch(&upper, args);
         }
         if upper == "AGGREGATE" {
-            return extended_pack4::dispatch(&upper, args);
+            return extended_pack4::dispatch_with_date_system(&upper, args, date_1904);
         }
         if is_scalar_lifted(&upper) && args.iter().any(|a| matches!(a, CellValue::Array { .. })) {
-            if let Some(v) = lift_scalar_call(&upper, args, *self) {
+            if let Some(v) = lift_scalar_call(&upper, args, *self, date_1904) {
                 return Some(v);
             }
         }
         math_stats::dispatch(&upper, args)
             .or_else(|| logic_text_info::dispatch(&upper, args))
-            .or_else(|| date_fin_eng::dispatch(&upper, args))
+            .or_else(|| date_fin_eng::dispatch_with_date_system(&upper, args, date_1904))
             .or_else(|| lookup_array::dispatch(&upper, args))
             .or_else(|| extended::dispatch(&upper, args))
             .or_else(|| extended_pack2::dispatch(&upper, args))
             .or_else(|| extended_pack3::dispatch(&upper, args))
-            .or_else(|| extended_pack4::dispatch(&upper, args))
+            .or_else(|| extended_pack4::dispatch_with_date_system(&upper, args, date_1904))
             .or_else(|| extended_pack5::dispatch(&upper, args))
     }
 
@@ -123,7 +131,12 @@ fn is_scalar_lifted(name: &str) -> bool {
 }
 
 /// Elementwise application of a scalar function with NumPy/Excel-style broadcasting.
-fn lift_scalar_call(name: &str, args: &[CellValue], handler: CoreFunctions) -> Option<CellValue> {
+fn lift_scalar_call(
+    name: &str,
+    args: &[CellValue],
+    handler: CoreFunctions,
+    date_1904: bool,
+) -> Option<CellValue> {
     let refs: Vec<&CellValue> = args.iter().collect();
     let (rows, cols) = match calc_graph::broadcast_shape(&refs) {
         Ok(Some(shape)) => shape,
@@ -138,7 +151,7 @@ fn lift_scalar_call(name: &str, args: &[CellValue], handler: CoreFunctions) -> O
                 .map(|a| calc_graph::broadcast_get(a, r, c))
                 .collect();
             let res = handler
-                .call(name, &scalar_args)
+                .call_with_date_system(name, &scalar_args, date_1904)
                 .unwrap_or(CellValue::Error(CellError::Name));
             out.push(res);
         }

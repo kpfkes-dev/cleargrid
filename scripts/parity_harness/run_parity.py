@@ -637,7 +637,7 @@ def check_cleargrid_ui_capabilities() -> List[Tuple[str, str, str, str]]:
     state_dir = REPO_ROOT / "crates/cleargrid-studio/src/studio_state"
     state_rs = "\n".join(
         p.read_text(encoding="utf-8")
-        for p in sorted(state_dir.glob("*.rs"))
+        for p in sorted(state_dir.rglob("*.rs"))
     )
 
     checks = [

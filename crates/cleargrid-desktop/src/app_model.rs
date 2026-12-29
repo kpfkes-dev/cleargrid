@@ -28,9 +28,18 @@ struct CombinedHandler {
 
 impl FunctionHandler for CombinedHandler {
     fn call(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
+        self.call_with_date_system(name, args, false)
+    }
+
+    fn call_with_date_system(
+        &self,
+        name: &str,
+        args: &[CellValue],
+        date_1904: bool,
+    ) -> Option<CellValue> {
         self.udfs
             .call(name, args)
-            .or_else(|| self.core.call(name, args))
+            .or_else(|| self.core.call_with_date_system(name, args, date_1904))
     }
 
     fn eval_special_formula(
