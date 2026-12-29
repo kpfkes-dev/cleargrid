@@ -7,12 +7,19 @@ Thank you for helping build ClearGrid, a clean-room, memory-safe (`#![forbid(uns
 - **Clean-room only:** Do not copy proprietary code, icons, themes, screenshots, or UI strings from Microsoft Excel or other closed-source spreadsheet suites. Base behavior on public specifications (ECMA-376, `[MS-XLSX]`, ISO/IEC 26300, IEEE-754, CLDR) or black-box observations.
 - **No `unsafe`:** The workspace enforces `#![forbid(unsafe_code)]`.
 - **Small, focused PRs:** One bug fix, feature, or locale update per pull request.
+- **No third-party binaries in git:** Keep downloaded `.xlsx` corpora and scratch files under `tmp/` (gitignored).
 
 ## Local Setup & Verification
 
 ```powershell
-# Run the full workspace test suite
-cargo test --workspace --locked
+# Run the full workspace test suite (locked, offline)
+cargo test --workspace --locked --offline
+
+# Test optional Apache Arrow Parquet support
+cargo test -p legacy-formats -p cleargrid-cli --features parquet --locked --offline
+
+# Verify Studio i18n key parity (9 locales, 718 keys)
+node scripts/check_i18n_parity.mjs
 
 # Build ClearGrid Studio (Tauri v2 + WebView2, offline)
 cargo build --release -p cleargrid-studio --offline
@@ -24,6 +31,7 @@ cargo build --release -p cleargrid-desktop --offline
 ## How You Can Help
 
 1. **Bug reports:** Open a Bug Report issue with exact steps, expected vs. actual behavior, and your OS/version. Include screenshots for visual/grid issues.
-2. **Translations (Good First Issue):** All 9 locales (`en`, `ru`, `uk`, `de`, `fr`, `es`, `ar` RTL, `ja`, `zh`) are at full `710/710` key parity verified by `node scripts/check_i18n_parity.mjs`. Native speaker polish and proofreading PRs are welcome in `crates/cleargrid-studio/ui/i18n.js` and `locales/*.json`.
-3. **Edge-case parity:** If you find a formula, border, chart, or `.xlsx` round-trip mismatch against ECMA-376, add a regression test in `tests/conformance/` or `crates/cleargrid-studio/src/main.rs`.
-4. **Performance & UI polish:** Virtualized column windowing, keyboard navigation edge cases, and accessibility improvements.
+2. **Translations (Good First Issue `#9`):** All 9 locales (`en`, `ru`, `uk`, `de`, `fr`, `es`, `ar` RTL, `ja`, `zh`) are at full `718/718` key parity verified by `node scripts/check_i18n_parity.mjs`. Native speaker polish and proofreading PRs are welcome in `crates/cleargrid-studio/ui/i18n.js` and `locales/*.json`.
+3. **Edge-case parity (Good First Issue `#2`):** If you find a formula, border, chart, or `.xlsx` round-trip mismatch against ECMA-376 (see [`docs/real_xlsx_corpus_100_report.md`](docs/real_xlsx_corpus_100_report.md) Priorities 4 and 5), add a regression test in `crates/xlsx-io/tests/`, `crates/functions-core/tests/`, or `crates/cleargrid-studio/src/main.rs`.
+4. **Formatting & UI polish (Good First Issue `#13`):** Studio number rounding parity (Excel half-away-from-zero), `<canvas>` grid rendering (`crates/cleargrid-studio/ui/modules/canvas_*.js`), keyboard navigation edge cases, and accessibility improvements.
+5. **Linux packaging (Good First Issue `#8`):** AppStream metadata (`.appdata.xml`) for `.github/workflows/linux-appimage.yml`.
