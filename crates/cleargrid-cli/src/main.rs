@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod ci;
+
 use std::io::{self, Read};
 
 use agent_bridge::{BridgeSession, PermissionMode, MCP_PROTOCOL_VERSION};
@@ -48,6 +50,12 @@ use xlsx_io::{
 };
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        let code = ci::run_cli_args(&args);
+        std::process::exit(code);
+    }
+
     let mut input = String::new();
     if io::stdin().read_to_string(&mut input).is_err() {
         eprintln!("failed to read stdin");

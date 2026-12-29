@@ -6,6 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const RISK_BASELINE_VERSION: u32 = 1;
+
 const ERROR_CODES: &[&str] = &[
     "#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A", "#SPILL!", "#CALC!",
 ];
@@ -33,6 +35,14 @@ impl RiskSeverity {
             Self::Critical => "critical",
         }
     }
+
+    fn sort_rank(self) -> u8 {
+        match self {
+            Self::Critical => 0,
+            Self::Warning => 1,
+            Self::Info => 2,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +51,184 @@ pub struct RiskFinding {
     pub category: String,
     pub location: String,
     pub message: String,
+}
+
+impl RiskFinding {
+    /// Splits `location` into `(sheet, cell)`. Sheet-level findings (e.g. `hidden_sheet`)
+    /// return `(sheet, "")`.
+    pub fn sheet_and_cell(&self) -> (&str, &str) {
+        match self.location.split_once('!') {
+            Some((sheet, cell)) => (sheet, cell),
+            None => (self.location.as_str(), ""),
+        }
+    }
+}
+
+/// Deterministic fingerprint entry stored in a Risk X-Ray baseline JSON file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RiskBaselineEntry {
+    pub sheet: String,
+    pub location: String,
+    pub kind: String,
+    pub severity: String,
+}
+
+impl RiskBaselineEntry {
+    pub fn from_finding(finding: &RiskFinding) -> Self {
+        let (sheet, cell) = finding.sheet_and_cell();
+        Self {
+            sheet: sheet.to_owned(),
+            location: cell.to_owned(),
+            kind: finding.category.clone(),
+            severity: finding.severity.as_str().to_owned(),
+        }
+    }
+}
+
+/// Deterministic baseline of acknowledged Risk X-Ray findings for CI regression gating.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RiskBaseline {
+    pub version: u32,
+    pub entries: BTreeSet<RiskBaselineEntry>,
+}
+
+impl RiskBaseline {
+    pub fn new() -> Self {
+        Self {
+            version: RISK_BASELINE_VERSION,
+            entries: BTreeSet::new(),
+        }
+    }
+
+    pub fn from_report(report: &RiskReport) -> Self {
+        let mut baseline = Self::new();
+        for finding in &report.findings {
+            baseline
+                .entries
+                .insert(RiskBaselineEntry::from_finding(finding));
+        }
+        baseline
+    }
+
+    pub fn contains(&self, finding: &RiskFinding) -> bool {
+        let (sheet, cell) = finding.sheet_and_cell();
+        self.entries
+            .iter()
+            .any(|e| e.sheet == sheet && e.location == cell && e.kind == finding.category)
+    }
+
+    /// Splits `report.findings` into `(new_findings, acked_findings)`.
+    pub fn partition<'a>(
+        &self,
+        report: &'a RiskReport,
+    ) -> (Vec<&'a RiskFinding>, Vec<&'a RiskFinding>) {
+        let mut new_findings = Vec::new();
+        let mut acked_findings = Vec::new();
+        for f in &report.findings {
+            if self.contains(f) {
+                acked_findings.push(f);
+            } else {
+                new_findings.push(f);
+            }
+        }
+        (new_findings, acked_findings)
+    }
+
+    pub fn to_json(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!(
+            "{{\n  \"version\": {},\n  \"entries\": [",
+            self.version.max(RISK_BASELINE_VERSION)
+        ));
+        if !self.entries.is_empty() {
+            out.push('\n');
+            let total = self.entries.len();
+            for (idx, e) in self.entries.iter().enumerate() {
+                let comma = if idx + 1 < total { "," } else { "" };
+                out.push_str(&format!(
+                    "    {{\"sheet\":\"{}\",\"location\":\"{}\",\"kind\":\"{}\",\"severity\":\"{}\"}}{comma}\n",
+                    json_escape(&e.sheet),
+                    json_escape(&e.location),
+                    json_escape(&e.kind),
+                    json_escape(&e.severity),
+                ));
+            }
+            out.push_str("  ");
+        }
+        out.push_str("]\n}\n");
+        out
+    }
+
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let mut p = JsonParser::new(text);
+        p.skip_ws();
+        p.expect_byte(b'{')?;
+        let mut version: Option<u32> = None;
+        let mut entries = BTreeSet::new();
+        let mut saw_entries = false;
+        loop {
+            p.skip_ws();
+            if p.peek() == Some(b'}') {
+                p.pos += 1;
+                break;
+            }
+            let key = p.parse_string()?;
+            p.skip_ws();
+            p.expect_byte(b':')?;
+            p.skip_ws();
+            match key.as_str() {
+                "version" => {
+                    version = Some(p.parse_u32()?);
+                }
+                "entries" => {
+                    saw_entries = true;
+                    p.expect_byte(b'[')?;
+                    loop {
+                        p.skip_ws();
+                        if p.peek() == Some(b']') {
+                            p.pos += 1;
+                            break;
+                        }
+                        entries.insert(parse_baseline_entry(&mut p)?);
+                        p.skip_ws();
+                        match p.peek() {
+                            Some(b',') => p.pos += 1,
+                            Some(b']') => {
+                                p.pos += 1;
+                                break;
+                            }
+                            _ => return Err("expected ',' or ']' in baseline entries".to_owned()),
+                        }
+                    }
+                }
+                other => return Err(format!("unexpected baseline field: {other}")),
+            }
+            p.skip_ws();
+            match p.peek() {
+                Some(b',') => p.pos += 1,
+                Some(b'}') => {
+                    p.pos += 1;
+                    break;
+                }
+                _ => return Err("expected ',' or '}' in baseline object".to_owned()),
+            }
+        }
+        p.skip_ws();
+        if p.pos != p.bytes.len() {
+            return Err("trailing content after baseline JSON".to_owned());
+        }
+        let ver = version.unwrap_or(RISK_BASELINE_VERSION);
+        if ver != RISK_BASELINE_VERSION {
+            return Err(format!("unsupported baseline version: {ver}"));
+        }
+        if !saw_entries {
+            return Err("missing 'entries' array in baseline JSON".to_owned());
+        }
+        Ok(Self {
+            version: ver,
+            entries,
+        })
+    }
 }
 
 /// Lightweight sheet snapshot passed to `audit_workbook_risk`.
@@ -98,6 +286,15 @@ impl RiskReport {
 
 /// Runs a fast workbook-wide risk audit and returns a scored `RiskReport`.
 pub fn audit_workbook_risk(sheets: &[RiskSheetInput]) -> RiskReport {
+    audit_workbook_risk_with_errors(sheets, &[])
+}
+
+/// Runs a workbook-wide risk audit including evaluated formula error tuples
+/// `(sheet_name, cell_ref, error_code)` without double-counting literal error cells.
+pub fn audit_workbook_risk_with_errors(
+    sheets: &[RiskSheetInput],
+    evaluated_errors: &[(String, String, String)],
+) -> RiskReport {
     let mut findings = Vec::new();
     let mut formula_count = 0usize;
     let mut error_cells = 0usize;
@@ -105,6 +302,7 @@ pub fn audit_workbook_risk(sheets: &[RiskSheetInput]) -> RiskReport {
     let mut hardcoded_in_formulas = 0usize;
     let mut external_links = 0usize;
     let mut hidden_sheets = 0usize;
+    let mut flagged_error_locs: BTreeSet<String> = BTreeSet::new();
 
     // Dependency graph for cycle detection: `"Sheet!A1"` -> set of `"Sheet!B1"`.
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -128,6 +326,7 @@ pub fn audit_workbook_risk(sheets: &[RiskSheetInput]) -> RiskReport {
             // 1. Error literals
             if let Some(&err) = ERROR_CODES.iter().find(|&&c| upper == c) {
                 error_cells += 1;
+                flagged_error_locs.insert(loc.clone());
                 let sev = if matches!(err, "#REF!" | "#DIV/0!" | "#VALUE!") {
                     RiskSeverity::Critical
                 } else {
@@ -150,6 +349,7 @@ pub fn audit_workbook_risk(sheets: &[RiskSheetInput]) -> RiskReport {
             // 2. Inline error codes inside formula
             if let Some(&err) = ERROR_CODES.iter().find(|&&c| upper.contains(c)) {
                 error_cells += 1;
+                flagged_error_locs.insert(loc.clone());
                 findings.push(RiskFinding {
                     severity: RiskSeverity::Critical,
                     category: "formula_error".to_owned(),
@@ -202,6 +402,30 @@ pub fn audit_workbook_risk(sheets: &[RiskSheetInput]) -> RiskReport {
         }
     }
 
+    // Include evaluated/cached formula errors not already flagged as literals.
+    for (sheet, cell_ref, err_code) in evaluated_errors {
+        let loc = format!("{sheet}!{}", cell_ref.to_ascii_uppercase());
+        if !flagged_error_locs.insert(loc.clone()) {
+            continue;
+        }
+        let upper = err_code.trim().to_ascii_uppercase();
+        if !ERROR_CODES.contains(&upper.as_str()) {
+            continue;
+        }
+        error_cells += 1;
+        let sev = if matches!(upper.as_str(), "#REF!" | "#DIV/0!" | "#VALUE!") {
+            RiskSeverity::Critical
+        } else {
+            RiskSeverity::Warning
+        };
+        findings.push(RiskFinding {
+            severity: sev,
+            category: "formula_error".to_owned(),
+            location: loc,
+            message: format!("Formula evaluates to error {upper}"),
+        });
+    }
+
     // Detect circular references via iterative 3-color DFS.
     let cycle_nodes = find_cycle_nodes(&edges);
     let circular_refs = cycle_nodes.len();
@@ -213,6 +437,15 @@ pub fn audit_workbook_risk(sheets: &[RiskSheetInput]) -> RiskReport {
             message: format!("Circular dependency involves {node}"),
         });
     }
+
+    // Deterministic canonical ordering for stable CLI diffs and baselines.
+    findings.sort_by(|a, b| {
+        a.location
+            .cmp(&b.location)
+            .then_with(|| a.category.cmp(&b.category))
+            .then_with(|| a.severity.sort_rank().cmp(&b.severity.sort_rank()))
+            .then_with(|| a.message.cmp(&b.message))
+    });
 
     let raw_score = error_cells * 20
         + circular_refs * 25
@@ -393,4 +626,175 @@ fn json_escape(val: &str) -> String {
         }
     }
     esc
+}
+
+struct JsonParser<'a> {
+    src: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            src,
+            bytes: src.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while let Some(&b) = self.bytes.get(self.pos) {
+            if matches!(b, b' ' | b'\n' | b'\r' | b'\t') {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn expect_byte(&mut self, expected: u8) -> Result<(), String> {
+        match self.peek() {
+            Some(b) if b == expected => {
+                self.pos += 1;
+                Ok(())
+            }
+            Some(b) => Err(format!(
+                "expected '{}' at byte {}, got '{}'",
+                expected as char, self.pos, b as char
+            )),
+            None => Err(format!("unexpected EOF expecting '{}'", expected as char)),
+        }
+    }
+
+    fn parse_u32(&mut self) -> Result<u32, String> {
+        let start = self.pos;
+        while let Some(&b) = self.bytes.get(self.pos) {
+            if b.is_ascii_digit() {
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            return Err(format!("expected integer at byte {}", self.pos));
+        }
+        self.src[start..self.pos]
+            .parse::<u32>()
+            .map_err(|_| format!("invalid integer at byte {start}"))
+    }
+
+    fn parse_string(&mut self) -> Result<String, String> {
+        self.expect_byte(b'"')?;
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            if b == b'\\' {
+                self.pos += 1;
+                let esc = *self
+                    .bytes
+                    .get(self.pos)
+                    .ok_or_else(|| "unterminated escape sequence".to_owned())?;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'b' => out.push('\u{08}'),
+                    b'f' => out.push('\u{0C}'),
+                    b'u' => {
+                        let hex = self
+                            .src
+                            .get(self.pos + 1..self.pos + 5)
+                            .ok_or_else(|| "short \\u escape".to_owned())?;
+                        let code = u16::from_str_radix(hex, 16)
+                            .map_err(|_| "invalid \\u escape".to_owned())?;
+                        self.pos += 4;
+                        if (0xD800..=0xDBFF).contains(&code)
+                            && self.bytes.get(self.pos + 1) == Some(&b'\\')
+                            && self.bytes.get(self.pos + 2) == Some(&b'u')
+                        {
+                            let lo_hex = self
+                                .src
+                                .get(self.pos + 3..self.pos + 7)
+                                .ok_or_else(|| "short surrogate \\u escape".to_owned())?;
+                            let lo = u16::from_str_radix(lo_hex, 16)
+                                .map_err(|_| "invalid surrogate \\u escape".to_owned())?;
+                            let cp = 0x10000
+                                + (((u32::from(code) - 0xD800) << 10) | (u32::from(lo) - 0xDC00));
+                            let ch = char::from_u32(cp)
+                                .ok_or_else(|| "invalid unicode scalar value".to_owned())?;
+                            out.push(ch);
+                            self.pos += 6;
+                        } else {
+                            let ch = char::from_u32(u32::from(code))
+                                .ok_or_else(|| "invalid unicode scalar value".to_owned())?;
+                            out.push(ch);
+                        }
+                    }
+                    other => return Err(format!("invalid escape '\\{}'", other as char)),
+                }
+                self.pos += 1;
+            } else if b == b'"' {
+                self.pos += 1;
+                return Ok(out);
+            } else {
+                let ch = self.src[self.pos..]
+                    .chars()
+                    .next()
+                    .ok_or_else(|| "invalid utf-8 in JSON string".to_owned())?;
+                out.push(ch);
+                self.pos += ch.len_utf8();
+            }
+        }
+        Err("unterminated JSON string".to_owned())
+    }
+}
+
+fn parse_baseline_entry(p: &mut JsonParser<'_>) -> Result<RiskBaselineEntry, String> {
+    p.expect_byte(b'{')?;
+    let mut sheet = None;
+    let mut location = None;
+    let mut kind = None;
+    let mut severity = None;
+    loop {
+        p.skip_ws();
+        if p.peek() == Some(b'}') {
+            p.pos += 1;
+            break;
+        }
+        let key = p.parse_string()?;
+        p.skip_ws();
+        p.expect_byte(b':')?;
+        p.skip_ws();
+        let val = p.parse_string()?;
+        match key.as_str() {
+            "sheet" => sheet = Some(val),
+            "location" => location = Some(val),
+            "kind" => kind = Some(val),
+            "severity" => severity = Some(val),
+            other => return Err(format!("unexpected baseline entry field: {other}")),
+        }
+        p.skip_ws();
+        match p.peek() {
+            Some(b',') => p.pos += 1,
+            Some(b'}') => {
+                p.pos += 1;
+                break;
+            }
+            _ => return Err("expected ',' or '}' in baseline entry".to_owned()),
+        }
+    }
+    Ok(RiskBaselineEntry {
+        sheet: sheet.ok_or_else(|| "baseline entry missing 'sheet'".to_owned())?,
+        location: location.ok_or_else(|| "baseline entry missing 'location'".to_owned())?,
+        kind: kind.ok_or_else(|| "baseline entry missing 'kind'".to_owned())?,
+        severity: severity.unwrap_or_else(|| "warning".to_owned()),
+    })
 }
