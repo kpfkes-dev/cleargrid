@@ -1,0 +1,212 @@
+// ClearGrid Studio — Formula ref highlighting, autocomplete, signature tooltip, F4 abs/rel cycling
+import { state, invoke, esc, parseRefToken } from "./state.js";
+
+export function activeFormulaHighlightText() {
+  if (state.editing && String(state.editing.text || "").startsWith("=")) return state.editing.text;
+  if (state.formulaFocused && state.snap && String(state.snap.activeFormula || "").startsWith("=")) return state.snap.activeFormula;
+  return "";
+}
+
+export function extractFormulaRefRanges(text) {
+  if (!text || !text.startsWith("=")) return [];
+  const re = /\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?/g;
+  const out = [];
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const rng = parseRefToken(m[0]);
+    if (rng) out.push({ token: m[0], idx: out.length % 6, ...rng });
+  }
+  return out;
+}
+
+export function highlightFormulaHtml(text) {
+  if (!text || !text.startsWith("=")) return esc(text || "");
+  const re = /\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?/g;
+  let html = "", last = 0, idx = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    html += esc(text.slice(last, m.index));
+    html += `<span class="ref-tok-${idx % 6}">${esc(m[0])}</span>`;
+    last = m.index + m[0].length;
+    idx++;
+  }
+  html += esc(text.slice(last));
+  return html;
+}
+
+export function updateRefHighlightsOnGrid(text) {
+  document.querySelectorAll("td.cell[class*='ref-hl-']").forEach((td) => {
+    for (let i = 0; i < 6; i++) td.classList.remove(`ref-hl-${i}`);
+  });
+  const ranges = extractFormulaRefRanges(text);
+  ranges.forEach((rg) => {
+    for (let r = rg.r0; r <= rg.r1; r++) {
+      for (let c = rg.c0; c <= rg.c1; c++) {
+        const td = document.querySelector(`td.cell[data-r="${r}"][data-c="${c}"]`);
+        if (td) td.classList.add(`ref-hl-${rg.idx}`);
+      }
+    }
+  });
+}
+
+let fnAcTimer = null;
+export function currentFnAc(inputEl) {
+  const ac = state.fnAc;
+  if (!ac || !inputEl) return null;
+  if (ac.inputId !== inputEl.id) return null;
+  if (ac.value != null && ac.value !== inputEl.value) {
+    state.fnAcSeq += 1;
+    state.fnAc = null;
+    renderFnAc();
+    return null;
+  }
+  return ac;
+}
+
+export function cancelFnAc() {
+  state.fnAcSeq += 1;
+  clearTimeout(fnAcTimer);
+  state.fnAc = null;
+  renderFnAc();
+}
+
+export function updateFnAutocomplete(inputEl, text) {
+  clearTimeout(fnAcTimer);
+  const seq = (state.fnAcSeq += 1);
+  if (!inputEl || !text || !text.startsWith("=")) {
+    state.fnAc = null;
+    renderFnAc();
+    return;
+  }
+  const pos = inputEl.selectionStart != null ? inputEl.selectionStart : text.length;
+  const before = text.slice(0, pos);
+  const rect = inputEl.getBoundingClientRect();
+  // Drop any dropdown that belongs to an older input value.
+  if (state.fnAc && (state.fnAc.inputId !== inputEl.id || (state.fnAc.value != null && state.fnAc.value !== text))) {
+    state.fnAc = null;
+    renderFnAc();
+  }
+  const stillCurrent = () => inputEl.isConnected && inputEl.value === text &&
+    state.fnAcSeq === seq && document.activeElement === inputEl;
+
+  // Case 1: inside an open function call like =SUM( -> show signature tooltip
+  const openMatch = before.match(/([A-Za-z][A-Za-z0-9_.]*)\([^()]*$/);
+  if (openMatch) {
+    const fnName = openMatch[1].toUpperCase();
+    invoke("search_functions", { query: fnName, category: "All", limit: 6 }).then((res) => {
+      if (!stillCurrent()) return;
+      const hit = (res || []).find((f) => f.name.toUpperCase() === fnName) || (res && res[0]);
+      if (hit) {
+        state.fnAc = { items: [], idx: 0, value: text, sig: hit.signature, desc: hit.description, x: rect.left, y: rect.bottom + 4, inputId: inputEl.id };
+        renderFnAc();
+      }
+    }).catch(() => {});
+    return;
+  }
+
+  // Case 2: typing function prefix like =SU -> show autocomplete dropdown
+  const prefMatch = before.match(/(?:^|[=+\-*/(,;\s])([A-Za-z][A-Za-z0-9_.]*)$/);
+  if (!prefMatch) {
+    if (state.fnAc) { state.fnAc = null; renderFnAc(); }
+    return;
+  }
+  const pref = prefMatch[1].toUpperCase();
+  fnAcTimer = setTimeout(() => {
+    if (!stillCurrent()) return;
+    invoke("search_functions", { query: pref, category: "All", limit: 8 }).then((res) => {
+      if (!stillCurrent()) return;
+      const items = (res || []).filter((f) => f.name.toUpperCase().startsWith(pref)).slice(0, 8);
+      if (items.length) {
+        state.fnAc = { items, idx: 0, value: text, prefix: pref, sig: items[0].signature, desc: items[0].description, x: rect.left, y: rect.bottom + 4, inputId: inputEl.id };
+      } else {
+        state.fnAc = null;
+      }
+      renderFnAc();
+    }).catch(() => {});
+  }, 40);
+}
+
+export function renderFnAc() {
+  let box = document.getElementById("fn-ac-box");
+  if (!state.fnAc) {
+    if (box) box.remove();
+    return;
+  }
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "fn-ac-box";
+    box.className = "fn-autocomplete";
+    document.body.appendChild(box);
+  }
+  const ac = state.fnAc;
+  box.style.left = `${Math.min(ac.x, window.innerWidth - 360)}px`;
+  box.style.top = `${Math.min(ac.y, window.innerHeight - 240)}px`;
+  if (ac.items && ac.items.length) {
+    box.innerHTML = ac.items.map((f, i) => `<button type="button" class="fn-ac-item ${i === ac.idx ? "active" : ""}" data-ac-name="${esc(f.name)}"><b>${esc(f.name)}</b><span style="font-size:10.5px;color:var(--text-muted)">${esc(f.category)}</span></button>`).join("") +
+      (ac.sig ? `<div class="fn-ac-sig" style="margin-top:4px">${esc(ac.sig)}</div>` : "");
+    box.querySelectorAll("[data-ac-name]").forEach((btn) => {
+      btn.onmousedown = (e) => {
+        e.preventDefault();
+        applyFnAutocomplete(btn.dataset.acName);
+      };
+    });
+  } else if (ac.sig) {
+    box.innerHTML = `<div class="fn-ac-sig">${esc(ac.sig)}</div>${ac.desc ? `<div style="padding:4px 8px;font-size:11px;color:var(--text-muted)">${esc(ac.desc)}</div>` : ""}`;
+  }
+}
+
+export function applyFnAutocomplete(fnName) {
+  const ac = state.fnAc;
+  if (!ac) return;
+  const inp = document.getElementById(ac.inputId);
+  if (!inp) return;
+  const val = inp.value;
+  if (ac.value != null && ac.value !== val) {
+    state.fnAc = null;
+    renderFnAc();
+    return;
+  }
+  const pos = inp.selectionStart != null ? inp.selectionStart : val.length;
+  const before = val.slice(0, pos);
+  const after = val.slice(pos);
+  const nextBefore = before.replace(/([A-Za-z][A-Za-z0-9_.]*)$/, `${fnName}(`);
+  inp.value = nextBefore + after;
+  inp.focus();
+  inp.setSelectionRange(nextBefore.length, nextBefore.length);
+  if (state.editing) state.editing.text = inp.value;
+  state.fnAcSeq += 1;
+  state.fnAc = null;
+  renderFnAc();
+  updateFnAutocomplete(inp, inp.value);
+  updateRefHighlightsOnGrid(inp.value);
+}
+
+// F4 cycles A1 -> $A$1 -> A$1 -> $A1 -> A1 around cursor inside formula editor
+export function cycleRefAbsMode(inp) {
+  if (!inp) return false;
+  const val = inp.value || "";
+  const pos = inp.selectionStart != null ? inp.selectionStart : val.length;
+  const re = /(\$?)([A-Za-z]{1,3})(\$?)(\d+)/g;
+  let m;
+  while ((m = re.exec(val)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (pos >= start && pos <= end) {
+      const absCol = m[1] === "$";
+      const col = m[2];
+      const absRow = m[3] === "$";
+      const row = m[4];
+      let next;
+      if (!absCol && !absRow) next = `$${col}$${row}`;
+      else if (absCol && absRow) next = `${col}$${row}`;
+      else if (!absCol && absRow) next = `$${col}${row}`;
+      else next = `${col}${row}`;
+      inp.value = val.slice(0, start) + next + val.slice(end);
+      const np = start + next.length;
+      inp.setSelectionRange(np, np);
+      if (state.editing) state.editing.text = inp.value;
+      updateRefHighlightsOnGrid(inp.value);
+      return true;
+    }
+  }
+  return false;
+}
