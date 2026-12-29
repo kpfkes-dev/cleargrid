@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use engine_core::{
     col_index_to_label, parse_a1_ref, parse_error_code, CellCoord, CellError, CellRange1,
-    CellValue, Col1, DateSystem, NamedRange, Row1,
+    CellValue, Col1, DateSystem, NamedRange, Row1, TableDef,
 };
 
 use crate::security::{validate_xml_safety, xml_escape, xml_unescape, PackageError, ZipLimits};
@@ -139,6 +139,8 @@ pub struct SheetModel {
     pub data_validations_xml: Option<String>,
     pub hyperlinks_xml: Option<String>,
     pub table_parts_xml: Option<String>,
+    /// Parsed structured table (`ListObject`) definitions from `xl/tables/table*.xml`.
+    pub tables: Vec<TableDef>,
     /// Unmodeled worksheet child elements preserved verbatim (e.g. pageMargins, extLst, custom tags).
     pub extra_sheet_xml: Vec<String>,
     /// Namespace declarations (`xmlns:prefix="uri"`) from the source worksheet
@@ -182,6 +184,7 @@ impl SheetModel {
             data_validations_xml: None,
             hyperlinks_xml: None,
             table_parts_xml: None,
+            tables: Vec::new(),
             extra_sheet_xml: Vec::new(),
             extra_sheet_xmlns: Vec::new(),
             rich_strings: BTreeMap::new(),

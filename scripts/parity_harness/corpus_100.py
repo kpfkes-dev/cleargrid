@@ -2334,7 +2334,7 @@ mod dto;
 mod fn_docs;
 #[path = "../studio_helpers.rs"]
 mod studio_helpers;
-#[path = "../studio_state.rs"]
+#[path = "../studio_state/mod.rs"]
 mod studio_state;
 
 use engine_core::CellValue;

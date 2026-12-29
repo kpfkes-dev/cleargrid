@@ -3,6 +3,7 @@ use super::*;
 struct CalcCtx<'a> {
     state: &'a StudioState,
     sheet_idx: usize,
+    current: Option<CellCoord>,
     fn_handler: CoreFunctions,
     name_stack: RefCell<Vec<String>>,
 }
@@ -10,6 +11,10 @@ struct CalcCtx<'a> {
 impl<'a> EvalContext for CalcCtx<'a> {
     fn active_sheet(&self) -> usize {
         self.sheet_idx
+    }
+
+    fn current_cell(&self) -> Option<CellCoord> {
+        self.current
     }
 
     fn find_sheet(&self, name: &str) -> Option<usize> {
@@ -21,6 +26,15 @@ impl<'a> EvalContext for CalcCtx<'a> {
 
     fn is_xlsx_formula(&self) -> bool {
         self.state.strict_xlsx_functions
+    }
+
+    fn resolve_structured_ref(
+        &self,
+        table: Option<&str>,
+        specifier: &str,
+    ) -> Option<(usize, CellRange1)> {
+        self.state
+            .resolve_structured_table_ref(self.sheet_idx, table, specifier, self.current)
     }
 
     fn resolve_name(&self, name: &str, sheet: usize) -> Option<CellValue> {
@@ -187,16 +201,56 @@ impl StudioState {
         }
     }
 
+    fn resolve_structured_table_ref(
+        &self,
+        active_sheet: usize,
+        table: Option<&str>,
+        specifier: &str,
+        current: Option<CellCoord>,
+    ) -> Option<(usize, CellRange1)> {
+        let mut all_tables: Vec<TableDef> = Vec::new();
+        for (si, name) in self.sheets_order.iter().enumerate() {
+            if let Some(ex) = self.extras.get(name) {
+                for t in &ex.pkg_tables {
+                    let mut owned = t.clone();
+                    owned.sheet = si;
+                    all_tables.push(owned);
+                }
+            }
+        }
+        resolve_table_ref(&all_tables, active_sheet, table, specifier, current)
+    }
+
     fn collect_ast_precedents(
         &self,
         expr: &formula_parser::Expr,
         active_sheet: usize,
+        current: Option<CellCoord>,
         out: &mut BTreeSet<(usize, (u32, u32))>,
     ) {
         match expr {
             formula_parser::Expr::CellRef { sheet, cell } => {
                 if let Some(si) = self.resolve_sheet_prefix_idx(sheet, active_sheet) {
                     out.insert((si, (cell.coord.row0().get(), cell.coord.col0().get())));
+                }
+            }
+            formula_parser::Expr::StructuredRef { table, specifier } => {
+                if let Some((si, range)) =
+                    self.resolve_structured_table_ref(active_sheet, table.as_deref(), specifier, current)
+                {
+                    let (r0, r1) = range.row_bounds_0_inclusive();
+                    let (c0, c1) = range.col_bounds_0_inclusive();
+                    let cells = i64::from(range.row_count()) * i64::from(range.col_count());
+                    if cells <= 50_000 {
+                        for r in r0.get()..=r1.get() {
+                            for c in c0.get()..=c1.get() {
+                                out.insert((si, (r, c)));
+                            }
+                        }
+                    } else {
+                        out.insert((si, (r0.get(), c0.get())));
+                        out.insert((si, (r1.get(), c1.get())));
+                    }
                 }
             }
             formula_parser::Expr::Binary { op, left, right } => {
@@ -237,22 +291,22 @@ impl StudioState {
                         }
                     }
                 } else {
-                    self.collect_ast_precedents(left, active_sheet, out);
-                    self.collect_ast_precedents(right, active_sheet, out);
+                    self.collect_ast_precedents(left, active_sheet, current, out);
+                    self.collect_ast_precedents(right, active_sheet, current, out);
                 }
             }
             formula_parser::Expr::FuncCall { args, .. } => {
                 for a in args {
-                    self.collect_ast_precedents(a, active_sheet, out);
+                    self.collect_ast_precedents(a, active_sheet, current, out);
                 }
             }
             formula_parser::Expr::Unary { expr, .. } => {
-                self.collect_ast_precedents(expr, active_sheet, out);
+                self.collect_ast_precedents(expr, active_sheet, current, out);
             }
             formula_parser::Expr::Array(rows) => {
                 for row in rows {
                     for expr in row {
-                        self.collect_ast_precedents(expr, active_sheet, out);
+                        self.collect_ast_precedents(expr, active_sheet, current, out);
                     }
                 }
             }
@@ -260,11 +314,16 @@ impl StudioState {
         }
     }
 
-    fn collect_formula_precedents(&self, sheet_idx: usize, raw: &str) -> Vec<(usize, (u32, u32))> {
+    fn collect_formula_precedents(
+        &self,
+        sheet_idx: usize,
+        current: Option<CellCoord>,
+        raw: &str,
+    ) -> Vec<(usize, (u32, u32))> {
         let body = raw.trim().strip_prefix('=').unwrap_or(raw.trim());
         let mut out = BTreeSet::new();
         match formula_parser::parse_formula(body) {
-            Ok(ast) => self.collect_ast_precedents(&ast, sheet_idx, &mut out),
+            Ok(ast) => self.collect_ast_precedents(&ast, sheet_idx, current, &mut out),
             Err(_) => {
                 for rc in extract_cell_refs(raw) {
                     out.insert((sheet_idx, rc));
@@ -293,7 +352,11 @@ impl StudioState {
             let mut changed = false;
             for &((s_idx, rc), ref raw) in &ordered {
                 let t0 = Instant::now();
-                let val = self.eval_formula_in_sheet(s_idx, raw);
+                let cur_coord = Row0::new(rc.0)
+                    .ok()
+                    .zip(Col0::new(rc.1).ok())
+                    .and_then(|(r, c)| CellCoord::from_zero_based(r, c).ok());
+                let val = self.eval_formula_in_sheet_at(s_idx, cur_coord, raw);
                 let us = t0.elapsed().as_micros() as u64;
                 let sheet_name = self
                     .sheets_order
@@ -371,8 +434,12 @@ impl StudioState {
         let mut dependents_map: BTreeMap<(usize, (u32, u32)), Vec<(usize, (u32, u32))>> =
             BTreeMap::new();
         for (&node, raw) in &formula_nodes {
+            let cur_coord = Row0::new(node.1 .0)
+                .ok()
+                .zip(Col0::new(node.1 .1).ok())
+                .and_then(|(r, c)| CellCoord::from_zero_based(r, c).ok());
             let ps: Vec<(usize, (u32, u32))> = self
-                .collect_formula_precedents(node.0, raw)
+                .collect_formula_precedents(node.0, cur_coord, raw)
                 .into_iter()
                 .filter(|p| formula_nodes.contains_key(p))
                 .collect();
@@ -498,7 +565,11 @@ impl StudioState {
                             .cloned()
                             .unwrap_or(CellValue::Empty);
                         let t0 = Instant::now();
-                        let val = self.eval_formula_in_sheet(s_idx, &raw);
+                        let cur_coord = Row0::new(rc.0)
+                            .ok()
+                            .zip(Col0::new(rc.1).ok())
+                            .and_then(|(r, c)| CellCoord::from_zero_based(r, c).ok());
+                        let val = self.eval_formula_in_sheet_at(s_idx, cur_coord, &raw);
                         let us = t0.elapsed().as_micros() as u64;
                         timings
                             .entry(sheet_name.clone())
@@ -829,7 +900,12 @@ impl StudioState {
         changed
     }
 
-    fn eval_subtotal_respecting_hidden(&self, sheet_idx: usize, formula: &str) -> Option<CellValue> {
+    fn eval_subtotal_respecting_hidden(
+        &self,
+        sheet_idx: usize,
+        current: Option<CellCoord>,
+        formula: &str,
+    ) -> Option<CellValue> {
         let up = formula.trim().to_ascii_uppercase();
         if !up.starts_with("=SUBTOTAL(") || !up.ends_with(')') {
             return None;
@@ -837,8 +913,24 @@ impl StudioState {
         let inner = &formula.trim()[10..formula.trim().len() - 1];
         let (fn_num_s, rng_s) = inner.split_once(',')?;
         let fn_num = fn_num_s.trim().parse::<u32>().ok()?;
-        let (r0, c0, r1, c1) = parse_range(rng_s.trim())?;
-        let sheet_name = self.sheets_order.get(sheet_idx)?;
+        let (target_sheet_idx, r0, c0, r1, c1) = if let Some(b) = parse_range(rng_s.trim()) {
+            (sheet_idx, b.0, b.1, b.2, b.3)
+        } else if let Ok(formula_parser::Expr::StructuredRef { table, specifier }) =
+            formula_parser::parse_formula(rng_s.trim())
+        {
+            let (si, range) = self.resolve_structured_table_ref(
+                sheet_idx,
+                table.as_deref(),
+                &specifier,
+                current,
+            )?;
+            let (sr0, er0) = range.row_bounds_0_inclusive();
+            let (sc0, ec0) = range.col_bounds_0_inclusive();
+            (si, sr0.get(), sc0.get(), er0.get(), ec0.get())
+        } else {
+            return None;
+        };
+        let sheet_name = self.sheets_order.get(target_sheet_idx)?;
         let ex = self.extras.get(sheet_name)?;
         let cache = self.calc_cache.get(sheet_name)?;
         let skip_hidden = fn_num >= 100 || ex.filter_range.is_some();
@@ -868,21 +960,31 @@ impl StudioState {
     }
 
     pub(super) fn eval_formula_in_sheet(&self, sheet_idx: usize, formula: &str) -> CellValue {
+        self.eval_formula_in_sheet_at(sheet_idx, None, formula)
+    }
+
+    pub(super) fn eval_formula_in_sheet_at(
+        &self,
+        sheet_idx: usize,
+        current: Option<CellCoord>,
+        formula: &str,
+    ) -> CellValue {
         let _date_guard = functions_core::helpers::enter_date_system_1904(
             self.pkg_date_system == DateSystem::Date1904,
         );
         let stripped = formula.trim();
         let body = stripped.strip_prefix('=').unwrap_or(stripped);
-        if let Some(sub) = self.eval_subtotal_respecting_hidden(sheet_idx, stripped) {
+        if let Some(sub) = self.eval_subtotal_respecting_hidden(sheet_idx, current, stripped) {
             return sub;
         }
         let ctx = CalcCtx {
             state: self,
             sheet_idx,
+            current,
             fn_handler: CoreFunctions,
             name_stack: RefCell::new(Vec::new()),
         };
-        let eval_sub = |sub: &str| self.eval_formula_in_sheet(sheet_idx, sub);
+        let eval_sub = |sub: &str| self.eval_formula_in_sheet_at(sheet_idx, current, sub);
         if !self.strict_xlsx_functions {
             if let Some(special) = CoreFunctions.eval_special_formula(stripped, &eval_sub) {
                 return special;

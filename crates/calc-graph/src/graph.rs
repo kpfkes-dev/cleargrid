@@ -3,7 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Instant;
 
-use engine_core::{CellCoord, CellError, CellValue, DateSystem, Workbook, MAX_COLS, MAX_ROWS};
+use engine_core::{
+    CellCoord, CellError, CellRange1, CellValue, DateSystem, TableDef, Workbook, MAX_COLS,
+    MAX_ROWS,
+};
 use formula_parser::{parse_formula, Expr, ParseError, SheetPrefix};
 
 use crate::eval::{eval_arg_expr, eval_expr, EvalContext, FunctionHandler};
@@ -147,6 +150,15 @@ impl<'a> EvalContext for GraphEvalCtx<'a> {
     fn call_function(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
         self.handler.and_then(|h| h.call(name, args))
     }
+
+    fn resolve_structured_ref(
+        &self,
+        table: Option<&str>,
+        specifier: &str,
+    ) -> Option<(usize, CellRange1)> {
+        self.workbook
+            .resolve_structured_ref(self.active_sheet, table, specifier, Some(self.current))
+    }
 }
 
 impl CalcEngine {
@@ -169,6 +181,44 @@ impl CalcEngine {
 
     pub fn add_sheet(&mut self, name: impl Into<String>) -> Result<usize, String> {
         self.workbook.add_sheet(name)
+    }
+
+    pub fn register_table(&mut self, table: TableDef) {
+        self.workbook.register_table(table);
+        let keys: Vec<CellKey> = self
+            .formulas
+            .iter()
+            .filter(|(_, entry)| ast_has_structured_ref(&entry.ast))
+            .map(|(&k, _)| k)
+            .collect();
+        for key in keys {
+            if let Some(old_precs) = self.precedents.remove(&key) {
+                for prec in old_precs {
+                    if let Some(deps) = self.dependents.get_mut(&prec) {
+                        deps.remove(&key);
+                        if deps.is_empty() {
+                            self.dependents.remove(&prec);
+                        }
+                    }
+                }
+            }
+            if let Some(entry) = self.formulas.get(&key) {
+                let mut refs = BTreeSet::new();
+                collect_precedents(&entry.ast, key.sheet, Some(key.coord), &self.workbook, &mut refs);
+                for &prec in &refs {
+                    self.dependents.entry(prec).or_default().insert(key);
+                }
+                if !refs.is_empty() {
+                    self.precedents.insert(key, refs);
+                }
+            }
+            self.dirty.insert(key);
+            self.mark_dependents_dirty(key);
+        }
+    }
+
+    pub fn tables(&self) -> &[TableDef] {
+        self.workbook.tables()
     }
 
     pub fn get_value(&self, key: CellKey) -> CellValue {
@@ -213,7 +263,7 @@ impl CalcEngine {
 
         let is_volatile = ast_has_volatile(&ast);
         let mut refs = BTreeSet::new();
-        collect_precedents(&ast, key.sheet, &self.workbook, &mut refs);
+        collect_precedents(&ast, key.sheet, Some(key.coord), &self.workbook, &mut refs);
 
         for prec in &refs {
             self.dependents.entry(*prec).or_default().insert(key);
@@ -604,6 +654,34 @@ impl CalcEngine {
     }
 }
 
+fn ast_has_structured_ref(expr: &Expr) -> bool {
+    let mut stack = vec![expr];
+    while let Some(node) = stack.pop() {
+        match node {
+            Expr::StructuredRef { .. } => return true,
+            Expr::Unary { expr, .. } => stack.push(expr),
+            Expr::Binary { left, right, .. } => {
+                stack.push(left);
+                stack.push(right);
+            }
+            Expr::FuncCall { args, .. } => {
+                for a in args {
+                    stack.push(a);
+                }
+            }
+            Expr::Array(rows) => {
+                for r in rows {
+                    for e in r {
+                        stack.push(e);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn ast_has_volatile(expr: &Expr) -> bool {
     let mut stack = vec![expr];
     while let Some(node) = stack.pop() {
@@ -651,7 +729,13 @@ fn has_special_higher_order_syntax(raw: &str) -> bool {
     MARKERS.iter().any(|m| upper.contains(m))
 }
 
-fn collect_precedents(expr: &Expr, active_sheet: usize, wb: &Workbook, out: &mut BTreeSet<CellKey>) {
+fn collect_precedents(
+    expr: &Expr,
+    active_sheet: usize,
+    current_cell: Option<CellCoord>,
+    wb: &Workbook,
+    out: &mut BTreeSet<CellKey>,
+) {
     let mut stack = vec![expr];
     while let Some(node) = stack.pop() {
         match node {
@@ -663,6 +747,22 @@ fn collect_precedents(expr: &Expr, active_sheet: usize, wb: &Workbook, out: &mut
                 };
                 if let Some(s) = target {
                     out.insert(CellKey::new(s, cell.coord));
+                }
+            }
+            Expr::StructuredRef { table, specifier } => {
+                if let Some((sh, range)) =
+                    wb.resolve_structured_ref(active_sheet, table.as_deref(), specifier, current_cell)
+                {
+                    let norm = range.normalized();
+                    if u64::from(norm.row_count()) * u64::from(norm.col_count()) <= 50_000 {
+                        for r in norm.start_row.get()..=norm.end_row.get() {
+                            for c in norm.start_col.get()..=norm.end_col.get() {
+                                if let Ok(coord) = CellCoord::new(r, c) {
+                                    out.insert(CellKey::new(sh, coord));
+                                }
+                            }
+                        }
+                    }
                 }
             }
             Expr::Unary { expr, .. } => stack.push(expr),

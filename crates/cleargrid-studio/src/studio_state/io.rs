@@ -321,6 +321,7 @@ impl StudioState {
                     .or_else(|| ex.pkg_data_validations_xml.clone()),
                 hyperlinks_xml: ex.pkg_hyperlinks_xml.clone(),
                 table_parts_xml: ex.pkg_table_parts_xml.clone(),
+                tables: ex.pkg_tables.clone(),
                 extra_sheet_xml: ex.pkg_extra_sheet_xml.clone(),
                 extra_sheet_xmlns: ex.pkg_extra_sheet_xmlns.clone(),
                 rich_strings: ex.pkg_rich_strings.clone(),
@@ -392,6 +393,7 @@ impl StudioState {
             }
             ex.pkg_hyperlinks_xml = sh.hyperlinks_xml.clone();
             ex.pkg_table_parts_xml = sh.table_parts_xml.clone();
+            ex.pkg_tables = sh.tables.clone();
             ex.pkg_extra_sheet_xml = sh.extra_sheet_xml.clone();
             ex.pkg_extra_sheet_xmlns = sh.extra_sheet_xmlns.clone();
             ex.pkg_rich_strings = sh.rich_strings.clone();
