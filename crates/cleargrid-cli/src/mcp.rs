@@ -5,21 +5,152 @@
 //! Usage:
 //!   cleargrid-cli mcp [file.xlsx|file.cgrid] [--read-write]
 
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use agent_bridge::{
     BridgeSession, NamedRangeMeta, PermissionMode, TableMeta, DEFAULT_SHEET_NAME,
     MAX_PAYLOAD_BYTES, MCP_PROTOCOL_VERSION,
 };
-use engine_core::{format_sheet_name, CellValue};
-use xlsx_io::WorkbookPackage;
+use engine_core::{format_sheet_name, parse_a1_ref, parse_error_code, unescape_sheet_name, CellCoord, CellValue};
+use xlsx_io::{export_cgrid, write_file_atomic, write_package, CellEntry, WorkbookPackage};
 
-use crate::ci::load_workbook;
+use crate::ci::{eval_missing_values, load_workbook};
 use crate::json_escape;
 
 const EXIT_OK: i32 = 0;
 const EXIT_ERR: i32 = 1;
+
+struct McpState {
+    session: BridgeSession,
+    mode: PermissionMode,
+    workbook_path: Option<PathBuf>,
+    workbook_pkg: Option<WorkbookPackage>,
+}
+
+impl McpState {
+    fn new(mode: PermissionMode) -> Self {
+        let mut session = BridgeSession::new();
+        session.set_mode(mode);
+        Self {
+            session,
+            mode,
+            workbook_path: None,
+            workbook_pkg: None,
+        }
+    }
+
+    fn load_file(&mut self, path: &Path) -> Result<(), String> {
+        let pkg = load_workbook(path)?;
+        let mut session = BridgeSession::new();
+        session.set_mode(PermissionMode::ReadWrite);
+        populate_session_from_package(&mut session, &pkg)?;
+        session.set_mode(self.mode);
+        self.session = session;
+        self.workbook_path = Some(path.to_path_buf());
+        self.workbook_pkg = Some(pkg);
+        Ok(())
+    }
+
+    fn persist_after_patch(&mut self, patch_result_json: &str) -> Result<(), String> {
+        if self.mode != PermissionMode::ReadWrite {
+            return Ok(());
+        }
+        let (Some(path), Some(pkg_base)) = (self.workbook_path.clone(), self.workbook_pkg.clone()) else {
+            return Ok(());
+        };
+
+        let mut pkg = pkg_base;
+        let default_sheet = pkg
+            .sheets
+            .first()
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| DEFAULT_SHEET_NAME.to_owned());
+
+        // Group current session cells by lowercase sheet name -> coord -> raw string.
+        let mut session_by_sheet: BTreeMap<String, BTreeMap<CellCoord, String>> = BTreeMap::new();
+        for (raw_key, val) in self.session.list_cells() {
+            let (opt_sh, a1) = split_optional_sheet(&raw_key);
+            let Ok(parsed) = parse_a1_ref(&a1) else {
+                continue;
+            };
+            let sh_name = opt_sh.unwrap_or_else(|| default_sheet.clone());
+            session_by_sheet
+                .entry(sh_name.to_ascii_lowercase())
+                .or_default()
+                .insert(parsed.coord, val);
+        }
+
+        // Track formula cells whose cached value may be stale because a dependent changed.
+        let mut changed_any = false;
+        for sh in &mut pkg.sheets {
+            let sh_cells = session_by_sheet
+                .remove(&sh.name.to_ascii_lowercase())
+                .unwrap_or_default();
+
+            let to_remove: Vec<CellCoord> = sh
+                .cells
+                .keys()
+                .copied()
+                .filter(|c| !sh_cells.contains_key(c))
+                .collect();
+            for c in to_remove {
+                sh.cells.remove(&c);
+                changed_any = true;
+            }
+
+            for (coord, raw) in sh_cells {
+                let existing_raw = sh.cells.get(&coord).map(entry_to_raw);
+                if existing_raw.as_deref() == Some(raw.as_str()) {
+                    continue;
+                }
+                changed_any = true;
+                let entry = raw_to_cell_entry(&raw);
+                sh.cells.insert(coord, entry);
+            }
+        }
+
+        if changed_any {
+            // Clear cached values for formula cells so recomputation updates all dependents.
+            for sh in &mut pkg.sheets {
+                for entry in sh.cells.values_mut() {
+                    if entry.formula.is_some() {
+                        entry.value = CellValue::Empty;
+                    }
+                }
+            }
+            let computed = eval_missing_values(&pkg);
+            for ((si, coord), val) in computed {
+                if let Some(sh) = pkg.sheets.get_mut(si) {
+                    if let Some(entry) = sh.cells.get_mut(&coord) {
+                        entry.value = val;
+                    }
+                }
+            }
+        } else if !patch_result_json.contains("\"applied\":true") {
+            return Ok(());
+        }
+
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_default();
+        let bytes = match ext.as_str() {
+            "cgrid" => export_cgrid(&pkg).into_bytes(),
+            "xlsx" | "xltx" => write_package(&pkg).map_err(|e| format!("{e:?}"))?,
+            other => {
+                return Err(format!(
+                    "unsupported workbook extension '.{other}' for save"
+                ))
+            }
+        };
+        write_file_atomic(&path, &bytes).map_err(|e| format!("atomic save failed: {e}"))?;
+        self.workbook_pkg = Some(pkg);
+        Ok(())
+    }
+}
 
 pub fn run_mcp(args: &[String]) -> i32 {
     let mut file_path: Option<&str> = None;
@@ -47,16 +178,15 @@ pub fn run_mcp(args: &[String]) -> i32 {
         }
     }
 
-    let mut session = BridgeSession::new();
     let mode = if read_write {
         PermissionMode::ReadWrite
     } else {
         PermissionMode::ReadOnly
     };
-    session.set_mode(mode);
+    let mut state = McpState::new(mode);
 
     if let Some(path_str) = file_path {
-        if let Err(e) = load_into_session(&mut session, Path::new(path_str), mode) {
+        if let Err(e) = state.load_file(Path::new(path_str)) {
             eprintln!("error: failed to load '{path_str}': {e}");
             return EXIT_ERR;
         }
@@ -98,7 +228,7 @@ pub fn run_mcp(args: &[String]) -> i32 {
             continue;
         }
 
-        if let Some(resp) = handle_mcp_line(&mut session, trimmed, mode) {
+        if let Some(resp) = handle_mcp_line(&mut state, trimmed) {
             if let Err(e) = writeln!(out, "{resp}").and_then(|()| out.flush()) {
                 eprintln!("cleargrid-cli mcp: stdout write error: {e}");
                 return EXIT_ERR;
@@ -148,24 +278,91 @@ to persist edits (patch_cells with dry_run: false)."
     );
 }
 
-fn load_into_session(
-    session: &mut BridgeSession,
-    path: &Path,
-    restore_mode: PermissionMode,
-) -> Result<(), String> {
-    let pkg = load_workbook(path)?;
-    *session = BridgeSession::new();
-    session.set_mode(PermissionMode::ReadWrite);
-    populate_session_from_package(session, &pkg)?;
-    session.set_mode(restore_mode);
-    Ok(())
+fn split_optional_sheet(raw: &str) -> (Option<String>, String) {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('\'') {
+        let bytes = rest.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'\'' {
+                if bytes.get(i + 1) == Some(&b'\'') {
+                    i += 2;
+                    continue;
+                }
+                if bytes.get(i + 1) == Some(&b'!') {
+                    let quoted = &trimmed[..i + 2];
+                    let cell = &rest[i + 2..];
+                    return (Some(unescape_sheet_name(quoted)), cell.to_owned());
+                }
+                break;
+            }
+            i += 1;
+        }
+    } else if let Some((sh, cell)) = trimmed.split_once('!') {
+        if !sh.is_empty() && !sh.starts_with('#') && !cell.is_empty() {
+            return (Some(sh.to_owned()), cell.to_owned());
+        }
+    }
+    (None, trimmed.to_owned())
+}
+
+fn entry_to_raw(entry: &CellEntry) -> String {
+    if let Some(f) = &entry.formula {
+        let f_trim = f.trim();
+        if f_trim.starts_with('=') {
+            f_trim.to_owned()
+        } else {
+            format!("={f_trim}")
+        }
+    } else {
+        format_cell_value_raw(&entry.value)
+    }
+}
+
+fn raw_to_cell_entry(raw: &str) -> CellEntry {
+    let trimmed = raw.trim();
+    if let Some(body) = trimmed.strip_prefix('=') {
+        CellEntry {
+            value: CellValue::Empty,
+            formula: Some(body.to_owned()),
+        }
+    } else if let Some(err) = parse_error_code(trimmed) {
+        CellEntry {
+            value: CellValue::Error(err),
+            formula: None,
+        }
+    } else if let Ok(n) = trimmed.parse::<f64>() {
+        CellEntry {
+            value: CellValue::number(n),
+            formula: None,
+        }
+    } else if trimmed.eq_ignore_ascii_case("TRUE") {
+        CellEntry {
+            value: CellValue::Bool(true),
+            formula: None,
+        }
+    } else if trimmed.eq_ignore_ascii_case("FALSE") {
+        CellEntry {
+            value: CellValue::Bool(false),
+            formula: None,
+        }
+    } else {
+        CellEntry {
+            value: CellValue::Text(raw.to_owned()),
+            formula: None,
+        }
+    }
 }
 
 fn populate_session_from_package(
     session: &mut BridgeSession,
     pkg: &WorkbookPackage,
 ) -> Result<(), String> {
+    if let Some(first) = pkg.sheets.first() {
+        session.set_active_sheet(&first.name);
+    }
     for (sheet_idx, sh) in pkg.sheets.iter().enumerate() {
+        session.register_sheet(&sh.name);
         let is_hidden = !sh.visibility.is_empty() && !sh.visibility.eq_ignore_ascii_case("visible");
         if is_hidden {
             let _ = session.set_sheet_hidden(&sh.name, true);
@@ -180,16 +377,7 @@ fn populate_session_from_package(
 
         for (coord, entry) in &sh.cells {
             let cell_ref = format!("{sheet_prefix}{}", coord.format_a1());
-            let raw = if let Some(f) = &entry.formula {
-                let f_trim = f.trim();
-                if f_trim.starts_with('=') {
-                    f_trim.to_owned()
-                } else {
-                    format!("={f_trim}")
-                }
-            } else {
-                format_cell_value_raw(&entry.value)
-            };
+            let raw = entry_to_raw(entry);
             if !raw.is_empty() {
                 session
                     .set_cell(&cell_ref, &raw)
@@ -253,11 +441,7 @@ fn format_cell_value_raw(v: &CellValue) -> String {
     }
 }
 
-fn handle_mcp_line(
-    session: &mut BridgeSession,
-    trimmed: &str,
-    mode: PermissionMode,
-) -> Option<String> {
+fn handle_mcp_line(state: &mut McpState, trimmed: &str) -> Option<String> {
     if trimmed.len() > MAX_PAYLOAD_BYTES {
         return Some(rpc_error("null", -32700, "PARSE_ERROR"));
     }
@@ -287,10 +471,22 @@ fn handle_mcp_line(
             "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"tools\":[{}]}}}}",
             mcp_tools_schema_json()
         ),
-        "tools/call" => handle_tools_call(session, &id, trimmed, mode),
+        "tools/call" => handle_tools_call(state, &id, trimmed),
         _ => {
             // Forward direct JSON-RPC calls to agent-bridge (e.g. get_outline, read_range_compact, patch_cells).
-            let raw_resp = session.handle_jsonrpc(trimmed);
+            let raw_resp = state.session.handle_jsonrpc(trimmed);
+            if method == "patch_cells"
+                && state.mode == PermissionMode::ReadWrite
+                && raw_resp.contains("\"applied\":true")
+                && extract_raw_json_value(&raw_resp, "error").is_none()
+            {
+                if let Err(e) = state.persist_after_patch(&raw_resp) {
+                    if !raw_resp.contains("\"chg\":[]") {
+                        let _ = state.session.undo();
+                    }
+                    return Some(rpc_error(&id, -32005, &format!("SAVE_FAILED: {e}")));
+                }
+            }
             replace_json_id(&raw_resp, &id)
         }
     };
@@ -307,12 +503,7 @@ fn mcp_tools_schema_json() -> String {
     .join(",")
 }
 
-fn handle_tools_call(
-    session: &mut BridgeSession,
-    id: &str,
-    request_json: &str,
-    mode: PermissionMode,
-) -> String {
+fn handle_tools_call(state: &mut McpState, id: &str, request_json: &str) -> String {
     let params_raw = extract_raw_json_value(request_json, "params").unwrap_or_default();
     let Some(tool_name) = extract_str_field(&params_raw, "name") else {
         return rpc_error(id, -32602, "INVALID_PARAMS");
@@ -325,9 +516,9 @@ fn handle_tools_call(
         let Some(path_str) = extract_str_field(&args_raw, "path") else {
             return tool_result_text(id, "{\"error\":\"INVALID_PARAMS\",\"message\":\"missing path\"}", true);
         };
-        return match load_into_session(session, Path::new(&path_str), mode) {
+        return match state.load_file(Path::new(&path_str)) {
             Ok(()) => {
-                let outline = session.get_outline().to_json();
+                let outline = state.session.get_outline().to_json();
                 tool_result_text(id, &outline, false)
             }
             Err(e) => {
@@ -342,10 +533,25 @@ fn handle_tools_call(
         "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"{}\",\"params\":{args_raw}}}",
         json_escape(&tool_name)
     );
-    let inner_resp = session.handle_jsonrpc(&inner_req);
+    let inner_resp = state.session.handle_jsonrpc(&inner_req);
     if let Some(err_obj) = extract_raw_json_value(&inner_resp, "error") {
         tool_result_text(id, &err_obj, true)
     } else if let Some(res_val) = extract_raw_json_value(&inner_resp, "result") {
+        if tool_name == "patch_cells"
+            && state.mode == PermissionMode::ReadWrite
+            && res_val.contains("\"applied\":true")
+        {
+            if let Err(e) = state.persist_after_patch(&res_val) {
+                if !res_val.contains("\"chg\":[]") {
+                    let _ = state.session.undo();
+                }
+                let msg = format!(
+                    "{{\"error\":\"SAVE_FAILED\",\"message\":\"{}\"}}",
+                    json_escape(&e)
+                );
+                return tool_result_text(id, &msg, true);
+            }
+        }
         tool_result_text(id, &res_val, false)
     } else {
         tool_result_text(id, &inner_resp, true)

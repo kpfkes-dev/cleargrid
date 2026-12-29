@@ -392,12 +392,82 @@ impl BridgeSession {
         Ok(())
     }
 
+    fn default_sheet_name(&self, grouped: &BTreeMap<String, Vec<(String, String)>>) -> String {
+        if let Some(active) = self.active_sheet.as_deref().filter(|s| !s.trim().is_empty()) {
+            return active.to_owned();
+        }
+        if let Some(first) = self.sheet_order.first() {
+            return first.clone();
+        }
+        if grouped.contains_key(DEFAULT_SHEET_NAME) {
+            return DEFAULT_SHEET_NAME.to_owned();
+        }
+        if let Some(first_key) = grouped.keys().next() {
+            return first_key.clone();
+        }
+        DEFAULT_SHEET_NAME.to_owned()
+    }
+
+    fn known_sheets(&self, grouped: &BTreeMap<String, Vec<(String, String)>>) -> Vec<String> {
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut out: Vec<String> = Vec::new();
+        let mut push = |name: &str| {
+            let lower = name.to_ascii_lowercase();
+            if seen.insert(lower) {
+                out.push(name.to_owned());
+            }
+        };
+        for s in &self.sheet_order {
+            push(s);
+        }
+        for s in grouped.keys() {
+            push(s);
+        }
+        for s in &self.hidden_sheets {
+            push(s);
+        }
+        for t in &self.tables {
+            push(&t.sheet);
+        }
+        out
+    }
+
+    fn resolve_existing_sheet(
+        &self,
+        requested: &str,
+        known: &[String],
+    ) -> Result<String, BridgeError> {
+        let trimmed = requested.trim();
+        if trimmed.is_empty() {
+            return Err(BridgeError::InvalidParams);
+        }
+        if let Some(found) = known.iter().find(|s| s.eq_ignore_ascii_case(trimmed)) {
+            return Ok(found.clone());
+        }
+        Err(BridgeError::SheetNotFound)
+    }
+
+    fn group_session_cells(
+        &self,
+        cells: &BTreeMap<String, String>,
+    ) -> BTreeMap<String, Vec<(String, String)>> {
+        let fallback = self
+            .active_sheet
+            .as_deref()
+            .or_else(|| self.sheet_order.first().map(String::as_str))
+            .unwrap_or(DEFAULT_SHEET_NAME);
+        group_cells_by_sheet_with_default(cells, fallback)
+    }
+
     /// Schema-first workbook overview without dumping all cell values.
     pub fn get_outline(&self) -> WorkbookOutline {
-        let grouped = group_cells_by_sheet(&self.cells);
+        let grouped = self.group_session_cells(&self.cells);
         let eval_snapshot = self.evaluate_cells(&self.cells);
 
         let mut sheet_names: BTreeSet<String> = grouped.keys().cloned().collect();
+        for s in &self.sheet_order {
+            sheet_names.insert(s.clone());
+        }
         for s in &self.hidden_sheets {
             sheet_names.insert(s.clone());
         }
@@ -511,23 +581,30 @@ impl BridgeSession {
         range: Option<&str>,
         compress_r1c1: bool,
     ) -> Result<CompactRange, BridgeError> {
-        let grouped = group_cells_by_sheet(&self.cells);
+        let grouped = self.group_session_cells(&self.cells);
+        let known = self.known_sheets(&grouped);
 
-        let (resolved_sheet, range_part) = match range {
+        let (explicit_sheet, range_part) = match range {
             Some(raw) if !raw.trim().is_empty() => {
                 let (opt_sh, rng) = split_optional_sheet(raw.trim());
-                let sh = opt_sh
-                    .or_else(|| sheet.map(str::to_owned))
-                    .unwrap_or_else(|| DEFAULT_SHEET_NAME.to_owned());
+                let sh = opt_sh.or_else(|| sheet.filter(|s| !s.trim().is_empty()).map(str::to_owned));
                 (sh, Some(rng))
             }
             _ => (
-                sheet
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or(DEFAULT_SHEET_NAME)
-                    .to_owned(),
+                sheet.filter(|s| !s.trim().is_empty()).map(str::to_owned),
                 None,
             ),
+        };
+
+        let resolved_sheet = match explicit_sheet {
+            Some(req) => {
+                if !known.is_empty() {
+                    self.resolve_existing_sheet(&req, &known)?
+                } else {
+                    req
+                }
+            }
+            None => self.default_sheet_name(&grouped),
         };
 
         let entries = grouped
@@ -749,6 +826,20 @@ impl BridgeSession {
             return Err(BridgeError::ReadOnlyMode);
         }
 
+        // Evaluate and audit BEFORE state.
+        let before_grouped = self.group_session_cells(&self.cells);
+        let known = self.known_sheets(&before_grouped);
+        let resolved_default_sheet = match default_sheet.filter(|s| !s.trim().is_empty()) {
+            Some(req) => {
+                if !known.is_empty() {
+                    self.resolve_existing_sheet(req, &known)?
+                } else {
+                    req.to_owned()
+                }
+            }
+            None => self.default_sheet_name(&before_grouped),
+        };
+
         // Normalize and validate every edit before doing any simulation or mutation.
         let mut normalized_edits: Vec<(String, String, Option<String>)> =
             Vec::with_capacity(edits.len());
@@ -757,16 +848,21 @@ impl BridgeSession {
             let (opt_sh, a1_part) = split_optional_sheet(edit.cell_ref.trim());
             let parsed = parse_a1_ref(&a1_part).map_err(|_| BridgeError::InvalidParams)?;
             let upper_a1 = parsed.coord.format_a1();
-            let sheet_name = opt_sh
-                .or_else(|| default_sheet.filter(|s| !s.trim().is_empty()).map(str::to_owned))
-                .unwrap_or_else(|| DEFAULT_SHEET_NAME.to_owned());
+            let sheet_name = match opt_sh {
+                Some(req) => {
+                    if !known.is_empty() {
+                        self.resolve_existing_sheet(&req, &known)?
+                    } else {
+                        req
+                    }
+                }
+                None => resolved_default_sheet.clone(),
+            };
             let key = resolve_storage_key(&self.cells, &sheet_name, &upper_a1);
             let canonical_loc = format_canonical_loc(&sheet_name, &upper_a1);
             normalized_edits.push((key, canonical_loc, edit.value.clone()));
         }
 
-        // Evaluate and audit BEFORE state.
-        let before_grouped = group_cells_by_sheet(&self.cells);
         let before_eval = self.evaluate_cells(&self.cells);
         let before_risk = audit_cells(&before_grouped, &self.hidden_sheets, &before_eval.eval_errors);
         let baseline = RiskBaseline::from_report(&before_risk);
@@ -793,7 +889,7 @@ impl BridgeSession {
         }
 
         // Evaluate and audit AFTER state.
-        let after_grouped = group_cells_by_sheet(&after_cells);
+        let after_grouped = self.group_session_cells(&after_cells);
         let after_eval = self.evaluate_cells(&after_cells);
         let after_risk = audit_cells(&after_grouped, &self.hidden_sheets, &after_eval.eval_errors);
         let (new_findings, _) = baseline.partition(&after_risk);
@@ -871,11 +967,14 @@ impl BridgeSession {
     }
 
     pub(crate) fn evaluate_cells(&self, cells: &BTreeMap<String, String>) -> EvalSnapshot {
-        let grouped = group_cells_by_sheet(cells);
+        let grouped = self.group_session_cells(cells);
         let mut engine = CalcEngine::new(CalcConfig::default());
         let mut sheet_indices: BTreeMap<String, usize> = BTreeMap::new();
 
         let mut all_sheets: BTreeSet<String> = grouped.keys().cloned().collect();
+        for s in &self.sheet_order {
+            all_sheets.insert(s.clone());
+        }
         for t in &self.tables {
             all_sheets.insert(t.sheet.clone());
         }
@@ -1019,11 +1118,14 @@ fn format_eval_value(v: &CellValue) -> String {
     }
 }
 
-fn group_cells_by_sheet(cells: &BTreeMap<String, String>) -> BTreeMap<String, Vec<(String, String)>> {
+fn group_cells_by_sheet_with_default(
+    cells: &BTreeMap<String, String>,
+    default_sheet: &str,
+) -> BTreeMap<String, Vec<(String, String)>> {
     let mut grouped: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for (raw_key, val) in cells {
         let (opt_sh, a1) = split_optional_sheet(raw_key);
-        let sheet = opt_sh.unwrap_or_else(|| DEFAULT_SHEET_NAME.to_owned());
+        let sheet = opt_sh.unwrap_or_else(|| default_sheet.to_owned());
         grouped
             .entry(sheet)
             .or_default()

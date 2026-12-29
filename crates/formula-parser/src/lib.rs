@@ -7,4 +7,4 @@ pub mod lexer;
 pub mod parser;
 
 pub use ast::{BinaryOp, Expr, SheetPrefix, UnaryOp};
-pub use parser::{parse_formula, ParseError};
+pub use parser::{parse_formula, ParseError, MAX_PARSE_DEPTH};

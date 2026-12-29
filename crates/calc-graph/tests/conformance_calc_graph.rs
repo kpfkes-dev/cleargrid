@@ -145,3 +145,50 @@ fn dynamic_array_spill_conflict_and_unblock() {
     eng.recalculate();
     assert_eq!(eng.get_value(edge), CellValue::Error(CellError::Spill));
 }
+
+#[test]
+fn sum_whole_column_range_without_cache() {
+    struct SumHandler;
+    impl calc_graph::FunctionHandler for SumHandler {
+        fn call(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
+            if !name.eq_ignore_ascii_case("SUM") {
+                return None;
+            }
+            let mut total = 0.0;
+            fn acc(v: &CellValue, total: &mut f64) {
+                match v {
+                    CellValue::Number(n) => *total += *n,
+                    CellValue::Array { values, .. } => {
+                        for item in values {
+                            acc(item, total);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for a in args {
+                acc(a, &mut total);
+            }
+            Some(CellValue::number(total))
+        }
+    }
+
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    eng.add_sheet("Sheet1").unwrap();
+    eng.set_value(key(0, 1, 1), CellValue::number(10.0));
+    eng.set_value(key(0, 2, 1), CellValue::number(25.0));
+    eng.set_value(key(0, 3, 1), CellValue::Text("label".to_owned()));
+    eng.set_formula(key(0, 4, 1), "=A1+A2").unwrap();
+    eng.set_formula(key(0, 1, 2), "=SUM(A:A)").unwrap();
+    let report = eng.recalculate_with_handler(&SumHandler);
+    assert!(report.cycles.is_empty());
+    assert_eq!(eng.get_value(key(0, 1, 2)), CellValue::Number(70.0));
+
+    // Also works with explicit `$A:$A` and across sheets.
+    eng.add_sheet("Data").unwrap();
+    eng.set_value(key(1, 1, 1), CellValue::number(5.0));
+    eng.set_value(key(1, 100, 1), CellValue::number(15.0));
+    eng.set_formula(key(0, 2, 2), "=SUM(Data!$A:$A)").unwrap();
+    eng.recalculate_with_handler(&SumHandler);
+    assert_eq!(eng.get_value(key(0, 2, 2)), CellValue::Number(20.0));
+}

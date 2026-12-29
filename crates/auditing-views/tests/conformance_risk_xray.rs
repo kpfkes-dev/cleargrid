@@ -97,3 +97,39 @@ fn risk_baseline_round_trip_determinism_and_partition() {
     assert!(RiskBaseline::from_json("{\"version\":99,\"entries\":[]}").is_err());
     assert!(RiskBaseline::from_json("{bad").is_err());
 }
+
+#[test]
+fn risk_xray_ignores_string_literals_and_structured_table_refs() {
+    let sheets = vec![RiskSheetInput {
+        name: "Clean".to_owned(),
+        hidden: false,
+        cells: vec![
+            ("A1".into(), "=SUM(Table1[Sales])".into()),
+            ("A2".into(), "=\"report[1].txt\"".into()),
+            ("A3".into(), "=\" NOW() \"".into()),
+            ("A4".into(), "=\"#N/A\"".into()),
+            ("A5".into(), "=IF(A1>0,\"say \"\"TODAY()\"\" and #REF!\",\"ok\")".into()),
+        ],
+    }];
+    let report = audit_workbook_risk(&sheets);
+    assert_eq!(report.error_cells, 0, "findings={:?}", report.findings);
+    assert_eq!(report.volatile_formulas, 0, "findings={:?}", report.findings);
+    assert_eq!(report.external_links, 0, "findings={:?}", report.findings);
+    assert_eq!(report.risk_score, 0, "findings={:?}", report.findings);
+
+    // Real external workbook refs, volatile calls, and unquoted errors must still be flagged.
+    let flagged = vec![RiskSheetInput {
+        name: "Dirty".to_owned(),
+        hidden: false,
+        cells: vec![
+            ("A1".into(), "=[Book1.xlsx]Sheet1!A1".into()),
+            ("A2".into(), "='[My Book.xlsx]Sheet 1'!B2".into()),
+            ("A3".into(), "=NOW()".into()),
+            ("A4".into(), "=#N/A".into()),
+        ],
+    }];
+    let r2 = audit_workbook_risk(&flagged);
+    assert_eq!(r2.external_links, 2, "findings={:?}", r2.findings);
+    assert_eq!(r2.volatile_formulas, 1, "findings={:?}", r2.findings);
+    assert_eq!(r2.error_cells, 1, "findings={:?}", r2.findings);
+}

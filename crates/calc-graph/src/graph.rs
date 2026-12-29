@@ -5,12 +5,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Instant;
 
 use engine_core::{
-    CellCoord, CellError, CellRange1, CellValue, DateSystem, NamedRange, TableDef, Workbook,
+    CellCoord, CellError, CellRange1, CellValue, DateSystem, NamedRange, Row1, TableDef, Workbook,
     MAX_COLS, MAX_ROWS,
 };
-use formula_parser::{parse_formula, Expr, ParseError, SheetPrefix};
+use formula_parser::{parse_formula, BinaryOp, Expr, ParseError, SheetPrefix};
 
-use crate::eval::{eval_arg_expr, eval_expr, EvalContext, FunctionHandler};
+use crate::eval::{eval_arg_expr, eval_expr, parse_whole_col_ref, EvalContext, FunctionHandler};
 
 /// Built-in volatile functions (ASCII case-insensitive).
 pub const VOLATILE_FUNCTIONS: &[&str] = &[
@@ -106,6 +106,7 @@ pub struct CalcEngine {
     formulas: BTreeMap<CellKey, FormulaEntry>,
     precedents: BTreeMap<CellKey, BTreeSet<CellKey>>,
     dependents: BTreeMap<CellKey, BTreeSet<CellKey>>,
+    range_watchers: BTreeMap<CellKey, Vec<(usize, CellRange1)>>,
     dirty: BTreeSet<CellKey>,
     volatile_cells: BTreeSet<CellKey>,
     eval_counts: BTreeMap<CellKey, usize>,
@@ -201,6 +202,14 @@ impl<'a> EvalContext for GraphEvalCtx<'a> {
             .get(&sheet)
             .is_some_and(|rows| rows.contains(&row1))
     }
+
+    fn populated_cells_in_range(
+        &self,
+        sheet: usize,
+        range: CellRange1,
+    ) -> Option<Vec<(CellCoord, CellValue)>> {
+        Some(self.workbook.sheet(sheet)?.cells_in_range(range))
+    }
 }
 
 impl CalcEngine {
@@ -211,6 +220,7 @@ impl CalcEngine {
             formulas: BTreeMap::new(),
             precedents: BTreeMap::new(),
             dependents: BTreeMap::new(),
+            range_watchers: BTreeMap::new(),
             dirty: BTreeSet::new(),
             volatile_cells: BTreeSet::new(),
             eval_counts: BTreeMap::new(),
@@ -373,12 +383,49 @@ impl CalcEngine {
             .map_or(CellValue::Empty, |s| s.get(key.coord))
     }
 
+    fn attach_matching_range_watchers(&mut self, changed: CellKey) {
+        if self.range_watchers.is_empty() {
+            return;
+        }
+        let matching: Vec<CellKey> = self
+            .range_watchers
+            .iter()
+            .filter_map(|(&watcher, ranges)| {
+                if watcher == changed {
+                    return None;
+                }
+                let hit = ranges.iter().any(|&(sh, range)| {
+                    if sh != changed.sheet {
+                        return false;
+                    }
+                    let n = range.normalized();
+                    changed.coord.row >= n.start_row
+                        && changed.coord.row <= n.end_row
+                        && changed.coord.col >= n.start_col
+                        && changed.coord.col <= n.end_col
+                });
+                if hit {
+                    Some(watcher)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for watcher in matching {
+            self.precedents.entry(watcher).or_default().insert(changed);
+            self.dependents.entry(changed).or_default().insert(watcher);
+            self.dirty.insert(watcher);
+            self.mark_dependents_dirty(watcher);
+        }
+    }
+
     pub fn set_value(&mut self, key: CellKey, value: CellValue) {
         self.clear_formula_edges(key);
         self.clear_spill_for_anchor(key);
         if let Some(sheet) = self.workbook.sheet_mut(key.sheet) {
             sheet.set(key.coord, value);
         }
+        self.attach_matching_range_watchers(key);
         self.mark_dependents_dirty(key);
         // Re-dirty any previously blocked spill anchors that might now fit.
         let blocked: Vec<CellKey> = self.spill_blocked.iter().copied().collect();
@@ -409,7 +456,30 @@ impl CalcEngine {
 
         let is_volatile = ast_has_volatile(&ast);
         let mut refs = BTreeSet::new();
+        let mut watched_ranges = Vec::new();
         collect_precedents(&ast, key.sheet, Some(key.coord), &self.workbook, &mut refs);
+        collect_whole_col_ranges(&ast, key.sheet, &self.workbook, &mut watched_ranges);
+        if !watched_ranges.is_empty() {
+            for &fk in self.formulas.keys() {
+                if fk == key {
+                    continue;
+                }
+                let hit = watched_ranges.iter().any(|&(sh, range)| {
+                    if sh != fk.sheet {
+                        return false;
+                    }
+                    let n = range.normalized();
+                    fk.coord.row >= n.start_row
+                        && fk.coord.row <= n.end_row
+                        && fk.coord.col >= n.start_col
+                        && fk.coord.col <= n.end_col
+                });
+                if hit {
+                    refs.insert(fk);
+                }
+            }
+            self.range_watchers.insert(key, watched_ranges);
+        }
 
         for prec in &refs {
             self.dependents.entry(*prec).or_default().insert(key);
@@ -428,6 +498,7 @@ impl CalcEngine {
                 is_volatile,
             },
         );
+        self.attach_matching_range_watchers(key);
         self.dirty.insert(key);
         self.mark_dependents_dirty(key);
         Ok(())
@@ -829,6 +900,7 @@ impl CalcEngine {
         self.formulas.remove(&key);
         self.cse_array_ranges.remove(&key);
         self.volatile_cells.remove(&key);
+        self.range_watchers.remove(&key);
         if let Some(old_precs) = self.precedents.remove(&key) {
             for prec in old_precs {
                 if let Some(deps) = self.dependents.get_mut(&prec) {
@@ -984,6 +1056,61 @@ fn has_special_higher_order_syntax(raw: &str) -> bool {
     MARKERS.iter().any(|m| upper.contains(m))
 }
 
+fn collect_whole_col_ranges(
+    expr: &Expr,
+    active_sheet: usize,
+    wb: &Workbook,
+    out: &mut Vec<(usize, CellRange1)>,
+) {
+    let mut stack = vec![expr];
+    while let Some(node) = stack.pop() {
+        match node {
+            Expr::Binary { op, left, right } => {
+                if matches!(op, BinaryOp::Range) {
+                    if let (
+                        Expr::Name {
+                            sheet: ls,
+                            name: ln,
+                        },
+                        Expr::Name { name: rn, .. },
+                    ) = (left.as_ref(), right.as_ref())
+                    {
+                        if let (Some(lc), Some(rc)) =
+                            (parse_whole_col_ref(ln), parse_whole_col_ref(rn))
+                        {
+                            let target = match ls {
+                                None => Some(active_sheet),
+                                Some(SheetPrefix::Single(name)) => wb.find_sheet(name),
+                                Some(SheetPrefix::Range3D { .. }) => None,
+                            };
+                            if let Some(sh_idx) = target {
+                                out.push((sh_idx, CellRange1::new(Row1::MIN, lc, Row1::MAX, rc)));
+                            }
+                            continue;
+                        }
+                    }
+                }
+                stack.push(left);
+                stack.push(right);
+            }
+            Expr::Unary { expr, .. } => stack.push(expr),
+            Expr::FuncCall { args, .. } => {
+                for a in args {
+                    stack.push(a);
+                }
+            }
+            Expr::Array(rows) => {
+                for r in rows {
+                    for e in r {
+                        stack.push(e);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn collect_precedents(
     expr: &Expr,
     active_sheet: usize,
@@ -1058,7 +1185,36 @@ fn collect_precedents_inner(
                 }
             }
             Expr::Unary { expr, .. } => stack.push(expr),
-            Expr::Binary { left, right, .. } => {
+            Expr::Binary { op, left, right } => {
+                if matches!(op, BinaryOp::Range) {
+                    if let (
+                        Expr::Name {
+                            sheet: ls,
+                            name: ln,
+                        },
+                        Expr::Name { name: rn, .. },
+                    ) = (left.as_ref(), right.as_ref())
+                    {
+                        if let (Some(lc), Some(rc)) =
+                            (parse_whole_col_ref(ln), parse_whole_col_ref(rn))
+                        {
+                            let target = match ls {
+                                None => Some(active_sheet),
+                                Some(SheetPrefix::Single(name)) => wb.find_sheet(name),
+                                Some(SheetPrefix::Range3D { .. }) => None,
+                            };
+                            if let Some(sh_idx) = target {
+                                let range = CellRange1::new(Row1::MIN, lc, Row1::MAX, rc);
+                                if let Some(sh) = wb.sheet(sh_idx) {
+                                    for (coord, _) in sh.cells_in_range(range) {
+                                        out.insert(CellKey::new(sh_idx, coord));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                }
                 stack.push(left);
                 stack.push(right);
             }

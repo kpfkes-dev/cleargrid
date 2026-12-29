@@ -303,3 +303,65 @@ fn patch_cells_respects_read_only_and_commits_atomically_with_single_undo() {
     assert!(cleared.contains("\"applied\":true") && cleared.contains("\"to\":null"));
     assert_eq!(s.get_cell("A6"), "");
 }
+
+#[test]
+fn non_default_sheet_s_defaults_and_rejects_missing_sheet() {
+    let mut s = BridgeSession::new();
+    s.set_mode(PermissionMode::ReadWrite);
+    s.register_sheet("S");
+    s.set_active_sheet("S");
+    s.set_cell("S!A1", "10").unwrap();
+    s.set_cell("S!B1", "=A1*2").unwrap();
+
+    // Reading without `sheet` targets active/first sheet `S`.
+    let range = s.read_range_compact(None, Some("A1:B1"), false).unwrap();
+    assert_eq!(range.sheet, "S");
+    assert_eq!(range.tsv, "10\t=A1*2");
+
+    // Patching without `sheet` updates sheet `S` (not a phantom `Sheet1`).
+    let patched = s
+        .patch_cells(
+            None,
+            &[PatchEdit {
+                cell_ref: "A1".to_owned(),
+                value: Some("25".to_owned()),
+            }],
+            false,
+        )
+        .unwrap();
+    assert!(patched.applied);
+    assert_eq!(s.get_cell("S!A1"), "25");
+    assert_eq!(s.get_cell("A1"), "");
+    assert!(patched
+        .recalculated_dependents
+        .iter()
+        .any(|d| d.cell_ref == "S!B1" && d.after == "50"));
+
+    // Nonexistent sheet must return explicit SheetNotFound error.
+    assert_eq!(
+        s.read_range_compact(Some("Missing"), Some("A1:B1"), false),
+        Err(BridgeError::SheetNotFound)
+    );
+    assert_eq!(
+        s.patch_cells(
+            Some("Missing"),
+            &[PatchEdit {
+                cell_ref: "A1".to_owned(),
+                value: Some("99".to_owned()),
+            }],
+            false,
+        ),
+        Err(BridgeError::SheetNotFound)
+    );
+    assert_eq!(
+        s.patch_cells(
+            None,
+            &[PatchEdit {
+                cell_ref: "Missing!A1".to_owned(),
+                value: Some("99".to_owned()),
+            }],
+            false,
+        ),
+        Err(BridgeError::SheetNotFound)
+    );
+}

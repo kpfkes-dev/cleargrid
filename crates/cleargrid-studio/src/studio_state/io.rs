@@ -73,15 +73,17 @@ impl StudioState {
                 }
                 lines.push(row_s.join(&sep.to_string()));
             }
-            std::fs::write(path, lines.join("\n")).map_err(|e| e.to_string())?;
+            xlsx_io::write_file_atomic(Path::new(path), lines.join("\n").as_bytes())
+                .map_err(|e| e.to_string())?;
         } else if lower.ends_with(".cgrid") {
             let pkg = self.to_workbook_package();
             let text = export_cgrid(&pkg);
-            std::fs::write(path, text).map_err(|e| e.to_string())?;
+            xlsx_io::write_file_atomic(Path::new(path), text.as_bytes())
+                .map_err(|e| e.to_string())?;
         } else {
             let pkg = self.to_workbook_package();
             let bytes = write_package(&pkg).map_err(|e| format!("{:?}", e))?;
-            std::fs::write(path, bytes).map_err(|e| e.to_string())?;
+            xlsx_io::write_file_atomic(Path::new(path), &bytes).map_err(|e| e.to_string())?;
         }
 
         self.file_path = Some(path.to_owned());
@@ -625,7 +627,7 @@ impl StudioState {
                 autosave_enabled: self.settings.autosave,
                 autosave_interval_secs: settings_engine::clamp_autosave_secs(self.settings.autosave_interval),
             };
-            let _ = std::fs::write(p, app.to_kv());
+            let _ = xlsx_io::write_file_atomic(&p, app.to_kv().as_bytes());
         }
     }
 
@@ -678,7 +680,7 @@ impl StudioState {
                 .iter()
                 .map(|r| format!("{}\t{}\t{}\n", if r.pinned { "1" } else { "0" }, r.name.replace('\t', " "), r.path.replace('\t', " ")))
                 .collect();
-            let _ = std::fs::write(p, body);
+            let _ = xlsx_io::write_file_atomic(&p, body.as_bytes());
         }
     }
 }

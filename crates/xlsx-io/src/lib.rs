@@ -3,6 +3,7 @@
 //! ClearGrid `xlsx-io`: lossless, security-hardened ECMA-376 `.xlsx`/`.xltx` package I/O.
 
 pub mod agile_decrypt;
+pub mod atomic;
 pub mod cgrid;
 pub mod deflate;
 pub mod inflate;
@@ -13,7 +14,8 @@ pub mod zip_store;
 
 mod ooxml_roundtrip;
 
-pub use agile_decrypt::{decrypt_agile_xlsx, derive_agile_key, segment_iv};
+pub use agile_decrypt::{decrypt_agile_xlsx, derive_agile_key, segment_iv, MAX_AGILE_SPIN_COUNT};
+pub use atomic::write_file_atomic;
 pub use cgrid::{diff_cgrid, export_cgrid, import_cgrid, CgridDiffLine, CgridError, CGRID_HEADER};
 pub use deflate::deflate_raw;
 pub use inflate::inflate_raw;

@@ -191,3 +191,80 @@ fn mcp_help_and_empty_start_with_open_workbook() {
     drop(stdin);
     assert!(child.wait().unwrap().success());
 }
+
+#[test]
+fn mcp_read_write_custom_sheet_s_defaults_rejects_missing_and_persists_to_disk() {
+    let dir = TempDir::new("sheet_s");
+    let xlsx = dir.path("custom_s.xlsx");
+
+    let mut pkg = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+    let mut sh = SheetModel::new("S");
+    sh.set_cell(CellCoord::new(1, 1).unwrap(), CellValue::number(10.0), None);
+    sh.set_cell(
+        CellCoord::new(1, 2).unwrap(),
+        CellValue::number(20.0),
+        Some("A1*2".to_owned()),
+    );
+    pkg.sheets.push(sh);
+    fs::write(&xlsx, write_package(&pkg).unwrap()).unwrap();
+
+    let mut child = Command::new(CLI_BIN)
+        .args(["mcp", xlsx.to_str().unwrap(), "--read-write"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cleargrid-cli mcp --read-write");
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut send_recv = |req: &str| -> String {
+        stdin.write_all(req.as_bytes()).unwrap();
+        stdin.write_all(b"\n").unwrap();
+        stdin.flush().unwrap();
+        let mut buf = String::new();
+        reader.read_line(&mut buf).unwrap();
+        buf
+    };
+
+    // Read without `sheet` reads from sheet `S`.
+    let read_res = send_recv(
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_range_compact","arguments":{"range":"A1:B1"}}}"#,
+    );
+    assert!(
+        read_res.contains("\"isError\":false") && read_res.contains("S!A1:B1") && read_res.contains("10"),
+        "read_res={read_res}"
+    );
+
+    // Nonexistent sheet must return an error, NOT applied:true.
+    let bad_patch = send_recv(
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"patch_cells","arguments":{"sheet":"DoesNotExist","dry_run":false,"edits":[{"ref":"A1","value":"99"}]}}}"#,
+    );
+    assert!(
+        bad_patch.contains("\"isError\":true") && bad_patch.contains("SHEET_NOT_FOUND"),
+        "bad_patch={bad_patch}"
+    );
+
+    // Patch without `sheet` in --read-write mode updates `S` and persists atomically to disk.
+    let ok_patch = send_recv(
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"patch_cells","arguments":{"dry_run":false,"edits":[{"ref":"A1","value":"42"}]}}}"#,
+    );
+    assert!(
+        ok_patch.contains("\"isError\":false") && ok_patch.contains("applied\\\":true"),
+        "ok_patch={ok_patch}"
+    );
+
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+
+    // Reload from disk and verify persisted value and recalculated formula.
+    let saved_bytes = fs::read(&xlsx).expect("read saved xlsx");
+    let reloaded = xlsx_io::read_package(&saved_bytes, &xlsx_io::ZipLimits::default())
+        .expect("parse saved xlsx");
+    assert_eq!(reloaded.sheets.len(), 1);
+    assert_eq!(reloaded.sheets[0].name, "S");
+    let a1 = reloaded.sheets[0].cells.get(&CellCoord::new(1, 1).unwrap()).unwrap();
+    let b1 = reloaded.sheets[0].cells.get(&CellCoord::new(1, 2).unwrap()).unwrap();
+    assert_eq!(a1.value, CellValue::Number(42.0));
+    assert_eq!(b1.value, CellValue::Number(84.0));
+}
