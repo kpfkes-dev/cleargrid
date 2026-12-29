@@ -1,6 +1,6 @@
 # ClearGrid: Real-World 100 XLSX Corpus Crash-Test Report
 
-Commit under test: `11bf6b7` (baseline PR #33) + `fix/real-corpus-top3`  
+Commit under test: `11bf6b7` (baseline PR #33) + `fix/real-corpus-top3` + `fix/bom-and-chartsheets-p4` + `fix/real-corpus-formula-parity-p5`  
 Run date: `2026-12-29`  
 Oracle: live `EXCEL.EXE` (Microsoft Office 16, COM `CorruptLoad=0`, host Windows locale: Russian)  
 Corpus location: `tmp/real_corpus/` (gitignored; zero third-party `.xlsx` binaries committed to git)
@@ -8,7 +8,42 @@ Corpus location: `tmp/real_corpus/` (gitignored; zero third-party `.xlsx` binari
 > This report covers 100 **external, real-world `.xlsx` files** (58 edge-case fixtures from public open-source spreadsheet libraries + 42 real open-data reports from government and financial publishers). It is distinct from the synthetic clean-room stress test in `docs/xlsx_corpus_100_report.md`.  
 > Note on sources: `SheetJS/test_files` returned HTTP 403 (`Repository access blocked`) on GitHub, so `PhpSpreadsheet`, `ClosedXML`, `exceljs`, and `umya-spreadsheet` were included alongside `calamine`, `excelize`, `openpyxl`, and `Apache POI`.
 
-## 0. Top-3 Root-Cause Fix Update (`fix/real-corpus-top3`: Before -> After)
+## 0. Formula Parity Update (`fix/real-corpus-formula-parity-p5`: Before -> After)
+
+Fixes applied in `fix/real-corpus-formula-parity-p5` (Priority 5, closing #36):
+1. **`TEXT()` + `date1904`** (`formatting-print-review`, `functions-core`): pass `date1904` context via `format_value_with_date_system`, tokenize case-insensitive date/time tokens (`d`/`dd`/`ddd`/`dddd`, `m`/`mm`/`mmm`/`mmmm`, `y`/`yy`/`yyyy`, `h`/`m`/`s`, fractional seconds, `am/pm`, `a/p`), and handle optional `#`/`?` decimal placeholders, leading literal commas, and trailing decimals (`038`, `044`).
+2. **2010+ stats/calendar functions** (`extended_pack5.rs`, `extended_pack4.rs`): exact `T.INV.2T` in `CONFIDENCE.T`, `.trunc()` `df1`/`df2` in `F.DIST`/`F.INV`/`T.INV`, full `NETWORKDAYS.INTL`/`WORKDAY.INTL` weekend bitmask and holiday counting, and `AGGREGATE` audit (error-ignoring dispatch before `first_error`, nested `SUBTOTAL`/`AGGREGATE` skipping, functions `1..=19`, exact IEEE-754 equality in `MODE.SNGL`) (`051`).
+3. **Legacy CSE arrays and matrices** (`calc-graph`, `xlsx-io`, `extended_pack4.rs`): `set_array_formula` writes declared `<f t="array" ref="...">` target ranges without self-blocking `#SPILL!`; `MDETERM`, `MINVERSE`, and `MMULT` reject non-numeric/empty matrix entries with `#VALUE!` (`042`).
+4. **`SUBTOTAL(9, ...)` with AutoFilter and edge cases** (`xlsx-io`, `calc-graph`, `formula-parser`, `functions-core`): track `auto_filter_hidden_rows` separately so `SUBTOTAL(1..11)` excludes AutoFilter-hidden rows while `SUBTOTAL(101..111)` excludes both manual and AutoFilter hiding (`036`); direct non-numeric scalar in `AVERAGE` returns `#VALUE!`; disjoint range space intersection returns `#NULL!`; `VLOOKUP` checks match failure (`#N/A`) before `col_idx` errors; external workbook prefix `[1]Sheet!A1` parses cleanly (`008`).
+
+| Metric | Before (after Top-3 + P4) | After (`fix/real-corpus-formula-parity-p5`) | Delta |
+| --- | --- | --- | --- |
+| ClearGrid open (`read_package`) | `100 / 100` (`100.0%`) | `100 / 100` (`100.0%`) | `0` |
+| Panics / crashes | `0` (`0.0%`) | `0` (`0.0%`) | `0` |
+| ClearGrid recalc (`CalcEngine`) | `100 / 100` (`100.0%`) | `100 / 100` (`100.0%`) | `0` |
+| ClearGrid save (DEFLATE) | `100 / 100` (`100.0%`) | `100 / 100` (`100.0%`) | `0` |
+| Excel original open (`CorruptLoad=0`) | `97 / 100` (`97.0%`) | `97 / 100` (`97.0%`) | `0` |
+| Excel round-trip open (`CorruptLoad=0`) | `99 / 100` (`99.0%`) | `99 / 100` (`99.0%`) | `0` (`0` regressions) |
+| Clean all-pass files (every stage OK + 100% formula match) | `90 / 100` | `93 / 100` | `+3` (`008`, `036`, `042`) |
+| Formula-bearing files (100% match vs live `EXCEL.EXE`) | `28 / 35` (`80.0%`) | `31 / 35` (`88.6%`) | `+3` |
+| Formula parse errors across all 100 files | `1` (`008!A5`) | `0` | `-1` |
+| Formula cells vs live `EXCEL.EXE` (strict) | `2,960 / 3,977` (`74.43%`) | `3,351 / 3,977` (`84.26%`) | `+391` (`+9.83 pp`) |
+| Formula cells vs live `EXCEL.EXE` (excl. vol/loc) | `2,960 / 3,975` (`74.47%`) | `3,351 / 3,975` (`84.30%`) | `+391` (`+9.83 pp`, `vol=0, loc=2, real=624`) |
+| Wall time (P5 run) | | `49.82s` (`cg=13.14s`, `xl=36.68s`) | |
+
+Per-file formula breakdown (Before -> After):
+
+| File | vs live `EXCEL.EXE` (Before -> After) | vs orig XML cache (Before -> After) | Remaining diffs cause |
+| --- | --- | --- | --- |
+| `008_cal_errors.xlsx` | `4/7` (`57.1%`) -> `7/7` (`100.0%`) | `4/7` (`57.1%`) -> `7/7` (`100.0%`) | None (`0` parse errors) |
+| `036_poi_ConditionalFormattingSamples.xlsx` | `351/352` (`99.7%`) -> `352/352` (`100.0%`) | `351/352` (`99.7%`) -> `352/352` (`100.0%`) | None |
+| `038_poi_DateFormatTests.xlsx` | `0/45` (`0.0%`) -> `26/45` (`57.8%`) | `0/45` (`0.0%`) -> `45/45` (`100.0%`) | Host RU Excel Cyrillic names + `#VALUE!` on `am/pm` ms |
+| `041_poi_FormulaEvalTestData.xlsx` | `1,021/1,295` (`78.8%`) -> `1,023/1,295` (`79.0%`) | `1,066/1,295` (`82.3%`) -> `1,068/1,295` (`82.5%`) | Legacy range-scalar broadcasting (out of P5 scope) |
+| `042_poi_MatrixFormulaEval.xlsx` | `12/36` (`33.3%`) -> `36/36` (`100.0%`) | `12/36` (`33.3%`) -> `36/36` (`100.0%`) | None |
+| `044_poi_NumberFormatTests.xlsx` | `0/325` (`0.0%`) -> `0/325` (`0.0%`) | `61/325` (`18.8%`) -> `109/325` (`33.5%`) | Host RU Excel `#VALUE!` on `.` sep; fraction formats vs orig |
+| `051_umya_functions_2010.xlsx` | `171/517` (`33.1%`) -> `507/517` (`98.1%`) | `171/517` (`33.1%`) -> `507/517` (`98.1%`) | `NORM.INV`/`NORM.S.INV`/`HYPGEOM.DIST`/`VAR.S` `1e-9`..`1e-12` precision at `ROUND(...,12)` |
+
+## 0b. Top-3 Root-Cause Fix Update (`fix/real-corpus-top3`: Before -> After)
 
 Fixes applied in `fix/real-corpus-top3`:
 1. Strip stale `xl/calcChain.xml` (part, `workbook.xml.rels` relationship, and `[Content_Types].xml` Override) on read and write.
@@ -336,6 +371,6 @@ Rather than guessing why `EXCEL.EXE` (`CorruptLoad=0`) rejected 19 saved files, 
 | **2** | **Preserve `<dxfs>`, `<tableStyles>`, `<cellStyles>` in `xl/styles.xml`** when rewriting workbook | `crates/xlsx-io/src/ooxml_roundtrip.rs` | **8 round-trip files** (`033`, `039`, `063`, `072`, `081`, `082`, + `096`, `036`) -> **DONE** (`99/100` Excel RT `CorruptLoad=0`) | **`M`** |
 | **3** | **Fix UTF-8 BOM panic, `x:` namespace prefix, backslash ZIP paths, `CHAR(-1)`, and `xml_escape` control chars** | `ooxml_roundtrip.rs`, `zip_store.rs`, `security.rs`, `logic_text_info.rs` | **3 critical crashes/corruptions** (`085` panic + `x:` prefix, `002` open fail, `041` malformed XML) -> **DONE** (`0` panics, `100/100` open, `99/100` Excel RT) | **`S`** |
 | **4** | **Preserve `xl/chartsheets/*` and non-chart `xl/drawings/*` + `.rels` verbatim** | `crates/xlsx-io/src/ooxml_roundtrip/` (`mod.rs`, `passthrough.rs`, `sheets.rs`) | Lossless byte-for-byte chartsheet/drawing round-trip for `074`, `075`, `076`, `095` NY Fed (`252/252` parts each, `sheets=73 charts=36`) + `036` POI (`36/36` parts, `sheets=18`) -> **DONE** (`0` missing, `0` changed, `0` broken rels, `0` dangling CT, Excel COM `CorruptLoad=0` OK) | **`L`** |
-| **5** | **Fix `TEXT()` date/number formatter (+ `date1904`), `CONFIDENCE.T`/`F.DIST`/`NETWORKDAYS.INTL`/`AGGREGATE`, legacy CSE arrays, `MDETERM`/`MINVERSE`, `SUBTOTAL(9)` AutoFilter, `AVERAGE`/`VLOOKUP`/`#NULL!`** | `functions-core`, `formatting-print-review`, `calc-graph`, `formula-parser` | **6 formula-diff files** (`008`, `036`, `038`, `042`, `044`, `051` = 683 diffs vs orig cache) + `041` legacy range-broadcast mismatches | **`M`** |
+| **5** | **Fix `TEXT()` date/number formatter (+ `date1904`), `CONFIDENCE.T`/`F.DIST`/`NETWORKDAYS.INTL`/`AGGREGATE`, legacy CSE arrays, `MDETERM`/`MINVERSE`, `SUBTOTAL(9)` AutoFilter, `AVERAGE`/`VLOOKUP`/`#NULL!`** | `functions-core`, `formatting-print-review`, `calc-graph`, `formula-parser`, `xlsx-io` | **6 formula-diff files** (`008` `7/7`, `036` `352/352`, `042` `36/36`, `051` `507/517`, `038` `45/45` vs orig / `26/45` vs RU Excel, `044` `109/325` vs orig) -> **DONE** (`3,351 / 3,977`, `84.26%` strict; `3,351 / 3,975`, `84.30%` excl. vol/loc; `31/35` 100% match; `93/100` clean all-pass) | **`M`** |
 
 Executing **Priorities 1, 2, and 3** (`fix/real-corpus-top3`) eliminated **every panic** (`0`), achieved **`100 / 100` ClearGrid open / recalc / DEFLATE save**, and lifted live `EXCEL.EXE` round-trip (`CorruptLoad=0`) from **`79 / 98` (`80.6%`)** to **`99 / 100` (`99.0%`)** (leaving only `014`, already rejected by Office 16 on original).

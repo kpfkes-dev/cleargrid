@@ -12,8 +12,18 @@ const NAMED_COLORS: &[&str] = &[
     "Black", "Red", "Green", "Blue", "Yellow", "Magenta", "Cyan", "White",
 ];
 
-/// Formats a `CellValue` using an ECMA-376 number format string.
+/// Formats a `CellValue` using an ECMA-376 number format string (1900 date system).
 pub fn format_value(value: &CellValue, code: &str) -> FormattedCell {
+    format_value_with_date_system(value, code, false)
+}
+
+/// Formats a `CellValue` using an ECMA-376 number format string and explicit
+/// workbook date system (`date1904 = true` means serial `0` = `1904-01-01`).
+pub fn format_value_with_date_system(
+    value: &CellValue,
+    code: &str,
+    date1904: bool,
+) -> FormattedCell {
     match value {
         CellValue::Empty => FormattedCell {
             text: String::new(),
@@ -31,19 +41,17 @@ pub fn format_value(value: &CellValue, code: &str) -> FormattedCell {
             text: img.alt_text.clone(),
             color: None,
         },
-        CellValue::Array { values, .. } => values
-            .first()
-            .map_or_else(
-                || FormattedCell {
-                    text: String::new(),
-                    color: None,
-                },
-                |v| format_value(v, code),
-            ),
+        CellValue::Array { values, .. } => values.first().map_or_else(
+            || FormattedCell {
+                text: String::new(),
+                color: None,
+            },
+            |v| format_value_with_date_system(v, code, date1904),
+        ),
         CellValue::Text(s) => format_text_section(s, code),
         CellValue::Number(raw) => {
             let n = if *raw == 0.0 { 0.0 } else { *raw };
-            format_number_sections(n, code)
+            format_number_sections(n, code, date1904)
         }
     }
 }
@@ -166,7 +174,7 @@ fn format_text_section(text: &str, code: &str) -> FormattedCell {
     }
 }
 
-fn format_number_sections(n: f64, code: &str) -> FormattedCell {
+fn format_number_sections(n: f64, code: &str, date1904: bool) -> FormattedCell {
     let sections = split_sections(code);
     let parsed: Vec<_> = sections.iter().map(|s| parse_bracket_meta(s)).collect();
 
@@ -213,7 +221,7 @@ fn format_number_sections(n: f64, code: &str) -> FormattedCell {
 
     if is_date_time_pattern(trimmed) {
         return FormattedCell {
-            text: format_date_time(n, trimmed),
+            text: format_date_time(n, trimmed, date1904),
             color,
         };
     }
@@ -335,10 +343,19 @@ fn format_numeric_pattern(mut mag: f64, pattern: &str) -> String {
                     suffix.push(nc);
                 }
             }
-        } else if matches!(c, '0' | '#' | '.' | ',' | 'E' | 'e' | '+') {
-            if matches!(c, '0' | '#') {
+        } else if matches!(c, '0' | '#' | '?' | '.') {
+            if matches!(c, '0' | '#' | '?') {
                 saw_digit = true;
             }
+            core.push(c);
+        } else if c == ',' {
+            if !saw_digit {
+                // Leading comma before any digit placeholder is a literal comma.
+                prefix.push(',');
+            } else {
+                core.push(',');
+            }
+        } else if matches!(c, 'E' | 'e' | '+') && saw_digit {
             core.push(c);
         } else if c == '%' {
             mag *= 100.0;
@@ -365,25 +382,43 @@ fn format_numeric_pattern(mut mag: f64, pattern: &str) -> String {
         return format!("{prefix}{mant}E{sign}{:02}{suffix}", exp_num.abs());
     }
 
-    // Trailing comma scaling (`#,##0,` divides by 1000 per comma).
+    // Split integer and fractional pattern parts while counting scaling commas:
+    // - Commas immediately trailing the integer part (right before '.' or end) scale by 1000 each.
+    // - Commas immediately trailing the fractional part also scale by 1000 each (e.g., `#,.#,`).
+    // - Commas between integer digit placeholders enable thousands grouping.
+    let (raw_int, raw_frac, has_dot) = match core.split_once('.') {
+        Some((a, b)) => (a, Some(b), true),
+        None => (core.as_str(), None, false),
+    };
+
     let mut scale_commas = 0usize;
-    let mut core_trimmed = core.as_str();
-    while let Some(stripped) = core_trimmed.strip_suffix(',') {
+    let mut int_trimmed = raw_int;
+    while let Some(stripped) = int_trimmed.strip_suffix(',') {
         scale_commas += 1;
-        core_trimmed = stripped;
+        int_trimmed = stripped;
     }
+    let frac_trimmed = raw_frac.map(|f| {
+        let mut s = f;
+        while let Some(stripped) = s.strip_suffix(',') {
+            scale_commas += 1;
+            s = stripped;
+        }
+        s
+    });
     if scale_commas > 0 {
         mag /= 1000_f64.powi(scale_commas as i32);
     }
 
-    let use_grouping = core_trimmed.contains(',');
-    let clean_core: String = core_trimmed.chars().filter(|&c| c != ',').collect();
-    let (int_pat, frac_pat) = match clean_core.split_once('.') {
-        Some((a, b)) => (a, Some(b)),
-        None => (clean_core.as_str(), None),
-    };
-    let decimals = frac_pat.map_or(0, |f| f.len());
-    let min_int_zeros = int_pat.chars().filter(|&c| c == '0').count();
+    let use_grouping = int_trimmed.contains(',');
+    let int_placeholders: Vec<char> = int_trimmed
+        .chars()
+        .filter(|&c| matches!(c, '0' | '#' | '?'))
+        .collect();
+    let frac_placeholders: Vec<char> = frac_trimmed
+        .map(|f| f.chars().filter(|&c| matches!(c, '0' | '#' | '?')).collect())
+        .unwrap_or_default();
+
+    let decimals = frac_placeholders.len();
 
     // Round half away from zero at requested decimal places.
     let factor = 10_f64.powi(decimals as i32);
@@ -394,82 +429,445 @@ fn format_numeric_pattern(mut mag: f64, pattern: &str) -> String {
         None => (formatted.as_str(), None),
     };
 
-    let mut int_padded = int_s.to_owned();
-    while int_padded.len() < min_int_zeros {
-        int_padded.insert(0, '0');
+    // Build integer part respecting '0' (zero pad) and '?' (space pad) placeholders.
+    let min_int_width = int_placeholders
+        .iter()
+        .filter(|&&c| matches!(c, '0' | '?'))
+        .count();
+    let int_digits: Vec<char> = if int_s == "0" && min_int_width == 0 && (has_dot || mag == 0.0) {
+        if has_dot { Vec::new() } else { vec!['0'] }
+    } else {
+        int_s.chars().collect()
+    };
+
+    // Align integer placeholders from the right to fill padding ('0' or ' ').
+    let mut padded_rev: Vec<char> = Vec::with_capacity(int_digits.len().max(min_int_width));
+    let mut dig_rev = int_digits.iter().rev();
+    for &ph in int_placeholders.iter().rev() {
+        if let Some(&d) = dig_rev.next() {
+            padded_rev.push(d);
+        } else if ph == '0' {
+            padded_rev.push('0');
+        } else if ph == '?' {
+            padded_rev.push(' ');
+        }
+    }
+    for &d in dig_rev {
+        padded_rev.push(d);
     }
 
-    let final_int = if use_grouping {
-        let mut g = String::with_capacity(int_padded.len() + int_padded.len() / 3);
-        for (idx, ch) in int_padded.chars().rev().enumerate() {
-            if idx > 0 && idx % 3 == 0 {
-                g.push(',');
+    // Apply thousands grouping only between actual digits (not leading spaces).
+    let final_int: String = if use_grouping {
+        let mut g = Vec::with_capacity(padded_rev.len() + padded_rev.len() / 3);
+        let mut digit_count = 0usize;
+        for &ch in &padded_rev {
+            if ch != ' ' {
+                if digit_count > 0 && digit_count % 3 == 0 {
+                    g.push(',');
+                }
+                g.push(ch);
+                digit_count += 1;
+            } else {
+                g.push(' ');
             }
-            g.push(ch);
         }
-        g.chars().rev().collect()
+        g.into_iter().rev().collect()
     } else {
-        int_padded
+        padded_rev.into_iter().rev().collect()
     };
 
     let mut out = format!("{prefix}{final_int}");
-    if let Some(frac) = frac_s {
-        if !frac.is_empty() {
-            out.push('.');
-            out.push_str(frac);
+    if has_dot {
+        out.push('.');
+        if let Some(frac) = frac_s {
+            // Trailing '#' zeros are omitted; trailing '?' zeros become spaces.
+            let mut out_frac: Vec<char> = frac.chars().collect();
+            for i in (0..out_frac.len()).rev() {
+                if out_frac[i] != '0' {
+                    break;
+                }
+                match frac_placeholders.get(i).copied() {
+                    Some('#') => {
+                        out_frac.pop();
+                    }
+                    Some('?') => {
+                        out_frac[i] = ' ';
+                    }
+                    _ => break,
+                }
+            }
+            for ch in out_frac {
+                out.push(ch);
+            }
         }
     }
     out.push_str(&suffix);
     out
 }
 
-fn is_date_time_pattern(p: &str) -> bool {
-    let lo = p.to_ascii_lowercase();
-    lo.contains("yyyy")
-        || lo.contains("dd")
-        || lo.contains("hh")
-        || lo.contains("ss")
-        || lo.contains("[h]")
-        || lo.contains("[mm]")
+#[derive(Debug, Clone)]
+enum DtToken {
+    Lit(String),
+    Year { len: usize },
+    Month { len: usize, is_minute: bool },
+    Day { len: usize },
+    Hour { len: usize },
+    Second { len: usize },
+    ElapsedHour { len: usize },
+    ElapsedMin { len: usize },
+    ElapsedSec { len: usize },
+    FracSec { digits: usize },
+    AmPm,
+    AP { upper: bool },
 }
 
-fn format_date_time(serial: f64, pattern: &str) -> String {
-    let total_secs = (serial.max(0.0) * 86_400.0).round() as u64;
-    let day_serial = serial.floor() as i64;
-    let (y, m, d) = serial_1900_to_civil(day_serial);
+fn is_date_time_pattern(p: &str) -> bool {
+    let chars: Vec<char> = p.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' {
+            i += 1;
+            while i < chars.len() && chars[i] != '"' {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\\' {
+            i += 2;
+            continue;
+        }
+        if c == '[' {
+            if let Some(close) = chars[i + 1..].iter().position(|&ch| ch == ']') {
+                let inner: String = chars[i + 1..i + 1 + close].iter().collect();
+                let lo = inner.to_ascii_lowercase();
+                if matches!(lo.as_str(), "h" | "hh" | "m" | "mm" | "s" | "ss") {
+                    return true;
+                }
+                i += close + 2;
+                continue;
+            }
+        }
+        let lc = c.to_ascii_lowercase();
+        if matches!(lc, 'y' | 'm' | 'd' | 'h' | 's') {
+            return true;
+        }
+        if lc == 'a' {
+            let rest: String = chars[i..].iter().take(5).collect();
+            if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("am/pm") {
+                return true;
+            }
+            if rest.len() >= 3 && rest[..3].eq_ignore_ascii_case("a/p") {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn tokenize_date_time(pattern: &str) -> Vec<DtToken> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut tokens: Vec<DtToken> = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' {
+            i += 1;
+            let mut lit = String::new();
+            while i < chars.len() && chars[i] != '"' {
+                lit.push(chars[i]);
+                i += 1;
+            }
+            if i < chars.len() {
+                i += 1;
+            }
+            tokens.push(DtToken::Lit(lit));
+            continue;
+        }
+        if c == '\\' {
+            if i + 1 < chars.len() {
+                tokens.push(DtToken::Lit(chars[i + 1].to_string()));
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '[' {
+            if let Some(close) = chars[i + 1..].iter().position(|&ch| ch == ']') {
+                let inner: String = chars[i + 1..i + 1 + close].iter().collect();
+                let lo = inner.to_ascii_lowercase();
+                match lo.as_str() {
+                    "h" | "hh" => {
+                        tokens.push(DtToken::ElapsedHour { len: lo.len() });
+                        i += close + 2;
+                        continue;
+                    }
+                    "m" | "mm" => {
+                        tokens.push(DtToken::ElapsedMin { len: lo.len() });
+                        i += close + 2;
+                        continue;
+                    }
+                    "s" | "ss" => {
+                        tokens.push(DtToken::ElapsedSec { len: lo.len() });
+                        i += close + 2;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let lc = c.to_ascii_lowercase();
+        if lc == 'a' {
+            if i + 5 <= chars.len() {
+                let s5: String = chars[i..i + 5].iter().collect();
+                if s5.eq_ignore_ascii_case("am/pm") {
+                    tokens.push(DtToken::AmPm);
+                    i += 5;
+                    continue;
+                }
+            }
+            if i + 3 <= chars.len() {
+                let s3: String = chars[i..i + 3].iter().collect();
+                if s3.eq_ignore_ascii_case("a/p") {
+                    tokens.push(DtToken::AP {
+                        upper: c.is_ascii_uppercase(),
+                    });
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        if matches!(lc, 'y' | 'm' | 'd' | 'h' | 's') {
+            let start = i;
+            while i < chars.len() && chars[i].to_ascii_lowercase() == lc {
+                i += 1;
+            }
+            let len = i - start;
+            match lc {
+                'y' => tokens.push(DtToken::Year { len }),
+                'm' => tokens.push(DtToken::Month {
+                    len,
+                    is_minute: false,
+                }),
+                'd' => tokens.push(DtToken::Day { len }),
+                'h' => tokens.push(DtToken::Hour { len }),
+                's' => tokens.push(DtToken::Second { len }),
+                _ => {}
+            }
+            continue;
+        }
+        if c == '.' && matches!(tokens.last(), Some(DtToken::Second { .. } | DtToken::ElapsedSec { .. })) {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j] == '0' {
+                j += 1;
+            }
+            if j > i + 1 {
+                tokens.push(DtToken::FracSec {
+                    digits: j - (i + 1),
+                });
+                i = j;
+                continue;
+            }
+        }
+        tokens.push(DtToken::Lit(c.to_string()));
+        i += 1;
+    }
+
+    // Disambiguate `m`/`mm`: minute if preceded by hour token or followed by second token.
+    let mut prev_date_tok: Option<usize> = None;
+    let is_hour_tok = |t: &DtToken| matches!(t, DtToken::Hour { .. } | DtToken::ElapsedHour { .. });
+    let is_sec_tok = |t: &DtToken| matches!(t, DtToken::Second { .. } | DtToken::ElapsedSec { .. });
+    let is_dt_tok = |t: &DtToken| !matches!(t, DtToken::Lit(_) | DtToken::FracSec { .. });
+
+    for idx in 0..tokens.len() {
+        let is_m12 = matches!(tokens[idx], DtToken::Month { len: 1 | 2, .. });
+        if is_m12 {
+            let after_hour = prev_date_tok.is_some_and(|p| is_hour_tok(&tokens[p]));
+            let before_sec = tokens[idx + 1..]
+                .iter()
+                .find(|t| is_dt_tok(t))
+                .is_some_and(is_sec_tok);
+            if after_hour || before_sec {
+                if let DtToken::Month { is_minute, .. } = &mut tokens[idx] {
+                    *is_minute = true;
+                }
+            }
+        }
+        if is_dt_tok(&tokens[idx]) {
+            prev_date_tok = Some(idx);
+        }
+    }
+
+    tokens
+}
+
+fn format_date_time(serial: f64, pattern: &str, date1904: bool) -> String {
+    const MONTHS_SHORT: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    const MONTHS_LONG: [&str; 12] = [
+        "January", "February", "March", "April", "May", "June", "July", "August", "September",
+        "October", "November", "December",
+    ];
+    const DAYS_SHORT: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const DAYS_LONG: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+
+    let tokens = tokenize_date_time(pattern);
+    let has_ampm = tokens
+        .iter()
+        .any(|t| matches!(t, DtToken::AmPm | DtToken::AP { .. }));
+    let max_frac = tokens
+        .iter()
+        .filter_map(|t| match t {
+            DtToken::FracSec { digits } => Some(*digits),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+        .min(6);
+
+    let scale = 10_u64.pow(max_frac as u32);
+    let total_ticks = (serial.max(0.0) * 86_400.0 * scale as f64).round() as u128;
+    let total_secs = (total_ticks / scale as u128) as u64;
+    let frac_ticks = (total_ticks % scale as u128) as u64;
+
+    let day_serial = (total_secs / 86_400) as i64;
+    let day_serial_1900 = if date1904 { day_serial + 1462 } else { day_serial };
+    let (y, m, d) = serial_1900_to_civil(day_serial_1900);
+    let dow = civil_weekday_sun0(y, m, d) as usize;
+
     let sec_of_day = total_secs % 86_400;
-    let hh = sec_of_day / 3600;
+    let hh24 = sec_of_day / 3600;
     let mm = (sec_of_day % 3600) / 60;
     let ss = sec_of_day % 60;
+    let is_pm = hh24 >= 12;
+    let hh12 = match hh24 % 12 {
+        0 => 12,
+        v => v,
+    };
+    let hh_disp = if has_ampm { hh12 } else { hh24 };
+
     let elapsed_h = total_secs / 3600;
+    let elapsed_m = total_secs / 60;
 
-    let mut out = pattern.to_owned();
-    out = replace_ci(&out, "[h]", &format!("{elapsed_h}"));
-    out = replace_ci(&out, "yyyy", &format!("{y:04}"));
-    out = replace_ci(&out, "yy", &format!("{:02}", y % 100));
-    out = replace_ci(&out, "dd", &format!("{d:02}"));
-    out = replace_ci(&out, "hh", &format!("{hh:02}"));
-    out = replace_ci(&out, "ss", &format!("{ss:02}"));
-    out = replace_ci(&out, "mm", &format!("{:02}", if pattern.to_ascii_lowercase().contains("h") || pattern.to_ascii_lowercase().contains("s") { mm } else { m as u64 }));
-    out
-}
-
-fn replace_ci(s: &str, needle_lower: &str, replacement: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    let bytes = s.as_bytes();
-    let nlen = needle_lower.len();
-    while i < bytes.len() {
-        if i + nlen <= bytes.len() && s[i..i + nlen].eq_ignore_ascii_case(needle_lower) {
-            out.push_str(replacement);
-            i += nlen;
-        } else {
-            let ch = s[i..].chars().next().unwrap_or(' ');
-            out.push(ch);
-            i += ch.len_utf8();
+    let mut out = String::new();
+    for tok in tokens {
+        match tok {
+            DtToken::Lit(s) => out.push_str(&s),
+            DtToken::Year { len } => {
+                if len <= 2 {
+                    out.push_str(&format!("{:02}", y.rem_euclid(100)));
+                } else {
+                    out.push_str(&format!("{y:04}"));
+                }
+            }
+            DtToken::Month { len, is_minute } => {
+                if is_minute {
+                    if len == 1 {
+                        out.push_str(&format!("{mm}"));
+                    } else {
+                        out.push_str(&format!("{mm:02}"));
+                    }
+                } else {
+                    let mi = (m.saturating_sub(1) as usize).min(11);
+                    match len {
+                        1 => out.push_str(&format!("{m}")),
+                        2 => out.push_str(&format!("{m:02}")),
+                        3 => out.push_str(MONTHS_SHORT[mi]),
+                        4 => out.push_str(MONTHS_LONG[mi]),
+                        _ => {
+                            if let Some(ch) = MONTHS_LONG[mi].chars().next() {
+                                out.push(ch);
+                            }
+                        }
+                    }
+                }
+            }
+            DtToken::Day { len } => match len {
+                1 => out.push_str(&format!("{d}")),
+                2 => out.push_str(&format!("{d:02}")),
+                3 => out.push_str(DAYS_SHORT[dow]),
+                _ => out.push_str(DAYS_LONG[dow]),
+            },
+            DtToken::Hour { len } => {
+                if len == 1 {
+                    out.push_str(&format!("{hh_disp}"));
+                } else {
+                    out.push_str(&format!("{hh_disp:02}"));
+                }
+            }
+            DtToken::Second { len } => {
+                if len == 1 {
+                    out.push_str(&format!("{ss}"));
+                } else {
+                    out.push_str(&format!("{ss:02}"));
+                }
+            }
+            DtToken::ElapsedHour { len } => {
+                if len <= 1 {
+                    out.push_str(&format!("{elapsed_h}"));
+                } else {
+                    out.push_str(&format!("{elapsed_h:02}"));
+                }
+            }
+            DtToken::ElapsedMin { len } => {
+                if len <= 1 {
+                    out.push_str(&format!("{elapsed_m}"));
+                } else {
+                    out.push_str(&format!("{elapsed_m:02}"));
+                }
+            }
+            DtToken::ElapsedSec { len } => {
+                if len <= 1 {
+                    out.push_str(&format!("{total_secs}"));
+                } else {
+                    out.push_str(&format!("{total_secs:02}"));
+                }
+            }
+            DtToken::FracSec { digits } => {
+                out.push('.');
+                let mut f = format!("{frac_ticks:0width$}", width = max_frac);
+                if digits <= f.len() {
+                    f.truncate(digits);
+                } else {
+                    while f.len() < digits {
+                        f.push('0');
+                    }
+                }
+                out.push_str(&f);
+            }
+            DtToken::AmPm => out.push_str(if is_pm { "PM" } else { "AM" }),
+            DtToken::AP { upper } => {
+                let s = match (is_pm, upper) {
+                    (false, false) => "a",
+                    (false, true) => "A",
+                    (true, false) => "p",
+                    (true, true) => "P",
+                };
+                out.push_str(s);
+            }
         }
     }
     out
+}
+
+/// Day of week (0 = Sunday .. 6 = Saturday) via Sakamoto's algorithm.
+fn civil_weekday_sun0(y: i32, m: u32, d: u32) -> i32 {
+    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let y = if m < 3 { y - 1 } else { y };
+    let mi = (m.saturating_sub(1) as usize).min(11);
+    (y + y / 4 - y / 100 + y / 400 + T[mi] + d as i32).rem_euclid(7)
 }
 
 fn serial_1900_to_civil(serial: i64) -> (i32, u32, u32) {

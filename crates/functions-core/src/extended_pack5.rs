@@ -54,11 +54,14 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         "CONFIDENCE.T" => {
             if args.len() < 3 { return Some(CellValue::Error(CellError::Value)); }
             let (a, sd, size) = match num3(args) { Ok(v) => v, Err(e) => return Some(CellValue::Error(e)) };
-            if a <= 0.0 || a >= 1.0 || sd <= 0.0 || size <= 1.0 { return Some(CellValue::Error(CellError::Num)); }
-            let z = norm_inv(1.0 - a * 0.5).unwrap_or(1.96);
-            let df = (size - 1.0).max(1.0);
-            let t_approx = z + (z.powi(3) + z) / (4.0 * df);
-            CellValue::number(t_approx * sd / size.sqrt())
+            let n = size.trunc();
+            if a <= 0.0 || a >= 1.0 || sd <= 0.0 || n <= 1.0 { return Some(CellValue::Error(CellError::Num)); }
+            let df = n - 1.0;
+            let t_val = match eval_t_inv(&[CellValue::number(a), CellValue::number(df)], true) {
+                CellValue::Number(t) => t,
+                err => return Some(err),
+            };
+            CellValue::number(t_val * sd / n.sqrt())
         }
         "Z.TEST" | "ZTEST" => eval_ztest(args),
         "T.TEST" | "TTEST" => eval_ttest(args),
@@ -629,28 +632,43 @@ fn eval_t_dist(args: &[CellValue], mode: i32) -> CellValue {
 fn eval_t_inv(args: &[CellValue], two_tail: bool) -> CellValue {
     if args.len() < 2 { return CellValue::Error(CellError::Value); }
     let p_in = match as_number(&args[0]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
-    let df = match as_number(&args[1]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
+    let df_raw = match as_number(&args[1]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
+    let df = df_raw.trunc();
     if p_in <= 0.0 || p_in >= 1.0 || df < 1.0 { return CellValue::Error(CellError::Num); }
     let target = if two_tail { 1.0 - p_in * 0.5 } else { p_in };
+    let cdf_at = |x: f64| {
+        let tt = beta_i(df / (df + x * x), df * 0.5, 0.5);
+        if x >= 0.0 { 1.0 - tt * 0.5 } else { tt * 0.5 }
+    };
     let (mut lo, mut hi) = (-50.0_f64, 50.0_f64);
-    for _ in 0..80 {
+    while cdf_at(hi) < target && hi < 1e9 { hi *= 2.0; }
+    while cdf_at(lo) > target && lo > -1e9 { lo *= 2.0; }
+    for _ in 0..100 {
         let mid = 0.5 * (lo + hi);
-        let tt = beta_i(df / (df + mid * mid), df * 0.5, 0.5);
-        let cdf = if mid >= 0.0 { 1.0 - tt * 0.5 } else { tt * 0.5 };
-        if cdf < target { lo = mid; } else { hi = mid; }
+        if cdf_at(mid) < target { lo = mid; } else { hi = mid; }
     }
     CellValue::number(0.5 * (lo + hi))
 }
 
 fn eval_f_dist(args: &[CellValue], rt: bool) -> CellValue {
     if args.len() < 3 { return CellValue::Error(CellError::Value); }
-    let (x, d1, d2) = match num3(args) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
+    let (x, d1_raw, d2_raw) = match num3(args) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
+    let d1 = d1_raw.trunc();
+    let d2 = d2_raw.trunc();
     if x < 0.0 || d1 < 1.0 || d2 < 1.0 { return CellValue::Error(CellError::Num); }
     let cum = if rt { true } else { args.get(3).and_then(|v| as_bool(v).ok()).unwrap_or(true) };
     let z = d1 * x / (d1 * x + d2);
     if cum {
         let cdf = beta_i(z, d1 * 0.5, d2 * 0.5);
         CellValue::number(if rt { 1.0 - cdf } else { cdf })
+    } else if x == 0.0 {
+        if d1 == 1.0 {
+            CellValue::Error(CellError::Div0)
+        } else if d1 == 2.0 {
+            CellValue::number(1.0)
+        } else {
+            CellValue::number(0.0)
+        }
     } else {
         let log_num = (d1 * 0.5) * (d1 * x).ln() + (d2 * 0.5) * d2.ln() - ((d1 + d2) * 0.5) * (d1 * x + d2).ln();
         let log_den = x.ln() + ln_gamma(d1 * 0.5) + ln_gamma(d2 * 0.5) - ln_gamma((d1 + d2) * 0.5);
@@ -660,11 +678,14 @@ fn eval_f_dist(args: &[CellValue], rt: bool) -> CellValue {
 
 fn eval_f_inv(args: &[CellValue], rt: bool) -> CellValue {
     if args.len() < 3 { return CellValue::Error(CellError::Value); }
-    let (p_in, d1, d2) = match num3(args) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
+    let (p_in, d1_raw, d2_raw) = match num3(args) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
+    let d1 = d1_raw.trunc();
+    let d2 = d2_raw.trunc();
     if p_in <= 0.0 || p_in >= 1.0 || d1 < 1.0 || d2 < 1.0 { return CellValue::Error(CellError::Num); }
     let p = if rt { 1.0 - p_in } else { p_in };
     let (mut lo, mut hi) = (0.0_f64, 100.0_f64);
-    for _ in 0..80 {
+    while beta_i(d1 * hi / (d1 * hi + d2), d1 * 0.5, d2 * 0.5) < p && hi < 1e9 { hi *= 2.0; }
+    for _ in 0..100 {
         let mid = 0.5 * (lo + hi);
         if beta_i(d1 * mid / (d1 * mid + d2), d1 * 0.5, d2 * 0.5) < p { lo = mid; } else { hi = mid; }
     }

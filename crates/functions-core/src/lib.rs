@@ -28,6 +28,9 @@ impl FunctionHandler for CoreFunctions {
         if upper == "CHOOSE" {
             return extended_pack5::dispatch(&upper, args);
         }
+        if upper == "AGGREGATE" {
+            return extended_pack4::dispatch(&upper, args);
+        }
         if is_scalar_lifted(&upper) && args.iter().any(|a| matches!(a, CellValue::Array { .. })) {
             if let Some(v) = lift_scalar_call(&upper, args, *self) {
                 return Some(v);

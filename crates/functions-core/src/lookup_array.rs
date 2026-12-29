@@ -343,34 +343,36 @@ fn fn_vlookup(args: &[CellValue]) -> Result<CellValue, CellError> {
     }
     let (rows, cols, values) = as_matrix(&args[1]);
     let col_idx = as_number(&args[2])?.trunc() as isize;
-    if col_idx < 1 || col_idx as usize > cols {
-        return Err(CellError::Ref);
-    }
-    let col_idx = col_idx as usize;
     let approx = match args.get(3) {
         Some(CellValue::Empty) | None => true,
         Some(v) => as_bool(v)?,
     };
-    if !approx {
+    let matched = if !approx {
+        (0..rows).find(|&r| values_equal_ci(key, &values[r * cols]))
+    } else if matches!(key, CellValue::Empty) {
+        None
+    } else {
+        let mut best: Option<usize> = None;
         for r in 0..rows {
-            if values_equal_ci(key, &values[r * cols]) {
-                return Ok(values[r * cols + (col_idx - 1)].clone());
+            if let Some(ord) = approx_cmp(&values[r * cols], key) {
+                if ord != Ordering::Greater {
+                    best = Some(r);
+                }
             }
         }
+        best
+    };
+    let Some(r) = matched else {
         return Err(CellError::Na);
+    };
+    if col_idx < 1 {
+        return Err(CellError::Value);
     }
-    let mut best: Option<usize> = None;
-    for r in 0..rows {
-        if let Some(ord) = approx_cmp(&values[r * cols], key) {
-            if ord != Ordering::Greater {
-                best = Some(r);
-            }
-        }
+    let col_idx = col_idx as usize;
+    if col_idx > cols {
+        return Err(CellError::Ref);
     }
-    match best {
-        Some(r) => Ok(values[r * cols + (col_idx - 1)].clone()),
-        None => Err(CellError::Na),
-    }
+    Ok(values[r * cols + (col_idx - 1)].clone())
 }
 
 fn fn_hlookup(args: &[CellValue]) -> Result<CellValue, CellError> {

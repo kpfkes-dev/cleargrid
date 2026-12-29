@@ -239,6 +239,20 @@ impl Parser {
                 Ok(Expr::Error(e))
             }
             TokenKind::StructuredSpec(spec) => {
+                // External workbook reference prefix: `[1]Sheet1!A1` or `[book.xlsx]Sheet1!A1`.
+                if matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                    && (matches!(self.peek_at(2).kind, TokenKind::Bang)
+                        || (matches!(self.peek_at(2).kind, TokenKind::Colon)
+                            && matches!(self.peek_at(4).kind, TokenKind::Bang)))
+                {
+                    self.bump();
+                    let sheet_ident = match self.bump().kind {
+                        TokenKind::Ident(s) => s,
+                        _ => unreachable!(),
+                    };
+                    let prefix = self.parse_sheet_prefix_tail(format!("{spec}{sheet_ident}"))?;
+                    return self.parse_sheet_target(prefix);
+                }
                 self.bump();
                 Ok(Expr::StructuredRef {
                     table: None,

@@ -10,6 +10,9 @@ use engine_core::{CellError, CellValue};
 use crate::helpers::{as_bool, as_number, as_text, collect_numbers, first_error};
 
 pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
+    if name == "AGGREGATE" {
+        return Some(eval_aggregate(args));
+    }
     if let Some(e) = first_error(args) {
         if !matches!(name, "ISFORMULA" | "ISREF" | "ISOMITTED") {
             return Some(CellValue::Error(e));
@@ -361,43 +364,10 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             let week = (serial - jan1 + offset) / 7 + 1;
             CellValue::number(week as f64)
         }
-        "NETWORKDAYS" | "NETWORKDAYS.INTL" => {
-            if args.len() < 2 { return Some(CellValue::Error(CellError::Value)); }
-            let s = match as_number(&args[0]) { Ok(v) => v.floor() as i64, Err(e) => return Some(CellValue::Error(e)) };
-            let e = match as_number(&args[1]) { Ok(v) => v.floor() as i64, Err(e) => return Some(CellValue::Error(e)) };
-            let sign = if e >= s { 1.0 } else { -1.0 };
-            let (lo, hi) = if e >= s { (s, e) } else { (e, s) };
-            let mut days = 0i64;
-            for d in lo..=hi {
-                let d1900 = if crate::helpers::is_date_1904() {
-                    d + crate::date_fin_eng::DATE_1904_OFFSET
-                } else {
-                    d
-                };
-                // Excel serial 1 = 1900-01-01 (Monday=1..Sunday=7 via ((d+5)%7)+1)
-                let wd = (d1900 + 5).rem_euclid(7) + 1;
-                if wd <= 5 { days += 1; }
-            }
-            CellValue::number(sign * days as f64)
-        }
-        "WORKDAY" | "WORKDAY.INTL" => {
-            if args.len() < 2 { return Some(CellValue::Error(CellError::Value)); }
-            let start_serial = match as_number(&args[0]) { Ok(v) => v.floor() as i64, Err(e) => return Some(CellValue::Error(e)) };
-            let mut cur = start_serial;
-            let mut left = match as_number(&args[1]) { Ok(v) => v.trunc() as i64, Err(e) => return Some(CellValue::Error(e)) };
-            let step = if left >= 0 { 1 } else { -1 };
-            while left != 0 {
-                cur += step;
-                let cur_1900 = if crate::helpers::is_date_1904() {
-                    cur + crate::date_fin_eng::DATE_1904_OFFSET
-                } else {
-                    cur
-                };
-                let wd = (cur_1900 + 5).rem_euclid(7) + 1;
-                if wd <= 5 { left -= step; }
-            }
-            CellValue::number(cur as f64)
-        }
+        "NETWORKDAYS" => eval_networkdays(args, false),
+        "NETWORKDAYS.INTL" => eval_networkdays(args, true),
+        "WORKDAY" => eval_workday(args, false),
+        "WORKDAY.INTL" => eval_workday(args, true),
         "DATEVALUE" => {
             let s = match args.first().map(as_text) { Some(Ok(v)) => v, _ => return Some(CellValue::Error(CellError::Value)) };
             match parse_iso_date_serial(&s) {
@@ -488,7 +458,11 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             if args.len() < 2 { return Some(CellValue::Error(CellError::Value)); }
             let v = match as_number(&args[0]) { Ok(n) => n, Err(e) => return Some(CellValue::Error(e)) };
             let fmt = match as_text(&args[1]) { Ok(s) => s, Err(e) => return Some(CellValue::Error(e)) };
-            let formatted = formatting_print_review::format_value(&CellValue::number(v), &fmt);
+            let formatted = formatting_print_review::format_value_with_date_system(
+                &CellValue::number(v),
+                &fmt,
+                crate::helpers::is_date_1904(),
+            );
             CellValue::Text(formatted.text)
         }
         "NUMBERVALUE" => {
@@ -754,39 +728,397 @@ fn eval_sumproduct(args: &[CellValue]) -> CellValue {
     CellValue::number(total)
 }
 
+fn parse_weekend_mask(arg: Option<&CellValue>) -> Result<[bool; 7], CellError> {
+    // Indexed Mon=0 .. Sun=6; `true` means weekend (non-working day).
+    match arg {
+        None | Some(CellValue::Empty) => Ok([false, false, false, false, false, true, true]),
+        Some(CellValue::Text(s)) => {
+            let trimmed = s.trim();
+            if trimmed.len() != 7 || !trimmed.bytes().all(|b| b == b'0' || b == b'1') {
+                return Err(CellError::Value);
+            }
+            if trimmed == "1111111" {
+                return Err(CellError::Value);
+            }
+            let mut mask = [false; 7];
+            for (i, b) in trimmed.bytes().enumerate() {
+                mask[i] = b == b'1';
+            }
+            Ok(mask)
+        }
+        Some(v) => {
+            let code = as_number(v)?.trunc() as i32;
+            let mask = match code {
+                1 => [false, false, false, false, false, true, true],   // Sat, Sun
+                2 => [true, false, false, false, false, false, true],   // Sun, Mon
+                3 => [true, true, false, false, false, false, false],   // Mon, Tue
+                4 => [false, true, true, false, false, false, false],   // Tue, Wed
+                5 => [false, false, true, true, false, false, false],   // Wed, Thu
+                6 => [false, false, false, true, true, false, false],   // Thu, Fri
+                7 => [false, false, false, false, true, true, false],   // Fri, Sat
+                11 => [false, false, false, false, false, false, true], // Sun
+                12 => [true, false, false, false, false, false, false], // Mon
+                13 => [false, true, false, false, false, false, false], // Tue
+                14 => [false, false, true, false, false, false, false], // Wed
+                15 => [false, false, false, true, false, false, false], // Thu
+                16 => [false, false, false, false, true, false, false], // Fri
+                17 => [false, false, false, false, false, true, false], // Sat
+                _ => return Err(CellError::Num),
+            };
+            Ok(mask)
+        }
+    }
+}
+
+fn collect_holidays(arg: Option<&CellValue>) -> Result<std::collections::BTreeSet<i64>, CellError> {
+    let mut set = std::collections::BTreeSet::new();
+    let Some(a) = arg else { return Ok(set); };
+    match a {
+        CellValue::Empty => {}
+        CellValue::Error(e) => return Err(*e),
+        CellValue::Array { values, .. } => {
+            for v in values {
+                match v {
+                    CellValue::Empty => {}
+                    CellValue::Error(e) => return Err(*e),
+                    other => {
+                        set.insert(as_number(other)?.floor() as i64);
+                    }
+                }
+            }
+        }
+        other => {
+            set.insert(as_number(other)?.floor() as i64);
+        }
+    }
+    Ok(set)
+}
+
+fn weekday_mon0(serial: i64) -> usize {
+    let d1900 = if crate::helpers::is_date_1904() {
+        serial + crate::date_fin_eng::DATE_1904_OFFSET
+    } else {
+        serial
+    };
+    // Excel serial 1 = 1900-01-01 (Sunday in Excel's 1900-leap-adjusted weekday? Check:
+    // serial 61 = 1900-03-01 Thu: (61+5)%7 = 3 -> Thu=3 (Mon=0..Sun=6)!
+    // Check 41709 = 2014-03-11 Tue: (41709+5)%7 = 41714%7 = 1 -> Tue=1 (Mon=0..Sun=6)!
+    (d1900 + 5).rem_euclid(7) as usize
+}
+
+fn eval_networkdays(args: &[CellValue], intl: bool) -> CellValue {
+    if args.len() < 2 {
+        return CellValue::Error(CellError::Value);
+    }
+    let s = match as_number(&args[0]) {
+        Ok(v) => v.floor() as i64,
+        Err(e) => return CellValue::Error(e),
+    };
+    let e = match as_number(&args[1]) {
+        Ok(v) => v.floor() as i64,
+        Err(e) => return CellValue::Error(e),
+    };
+    let (weekend_mask, holidays) = if intl {
+        let mask = match parse_weekend_mask(args.get(2)) {
+            Ok(m) => m,
+            Err(err) => return CellValue::Error(err),
+        };
+        let hol = match collect_holidays(args.get(3)) {
+            Ok(h) => h,
+            Err(err) => return CellValue::Error(err),
+        };
+        (mask, hol)
+    } else {
+        let hol = match collect_holidays(args.get(2)) {
+            Ok(h) => h,
+            Err(err) => return CellValue::Error(err),
+        };
+        ([false, false, false, false, false, true, true], hol)
+    };
+    let sign = if e >= s { 1.0 } else { -1.0 };
+    let (lo, hi) = if e >= s { (s, e) } else { (e, s) };
+    let mut days = 0i64;
+    for d in lo..=hi {
+        if !weekend_mask[weekday_mon0(d)] && !holidays.contains(&d) {
+            days += 1;
+        }
+    }
+    CellValue::number(sign * days as f64)
+}
+
+fn eval_workday(args: &[CellValue], intl: bool) -> CellValue {
+    if args.len() < 2 {
+        return CellValue::Error(CellError::Value);
+    }
+    let start_serial = match as_number(&args[0]) {
+        Ok(v) => v.floor() as i64,
+        Err(e) => return CellValue::Error(e),
+    };
+    let mut left = match as_number(&args[1]) {
+        Ok(v) => v.trunc() as i64,
+        Err(e) => return CellValue::Error(e),
+    };
+    let (weekend_mask, holidays) = if intl {
+        let mask = match parse_weekend_mask(args.get(2)) {
+            Ok(m) => m,
+            Err(err) => return CellValue::Error(err),
+        };
+        let hol = match collect_holidays(args.get(3)) {
+            Ok(h) => h,
+            Err(err) => return CellValue::Error(err),
+        };
+        (mask, hol)
+    } else {
+        let hol = match collect_holidays(args.get(2)) {
+            Ok(h) => h,
+            Err(err) => return CellValue::Error(err),
+        };
+        ([false, false, false, false, false, true, true], hol)
+    };
+    let mut cur = start_serial;
+    let step = if left >= 0 { 1 } else { -1 };
+    while left != 0 {
+        cur += step;
+        if !weekend_mask[weekday_mon0(cur)] && !holidays.contains(&cur) {
+            left -= step;
+        }
+    }
+    CellValue::number(cur as f64)
+}
+
 fn eval_aggregate(args: &[CellValue]) -> CellValue {
-    if args.len() < 3 { return CellValue::Error(CellError::Value); }
-    let fn_num = match as_number(&args[0]) { Ok(v) => v as i32, Err(e) => return CellValue::Error(e) };
-    let nums: Vec<f64> = args[2..]
-        .iter()
-        .flat_map(|a| match a {
-            CellValue::Array { values, .. } => values.iter().filter_map(|v| if let CellValue::Number(n) = v { Some(*n) } else { None }).collect::<Vec<_>>(),
-            CellValue::Number(n) => vec![*n],
-            _ => vec![],
-        })
-        .collect();
-    if nums.is_empty() { return CellValue::Error(CellError::Num); }
+    if args.len() < 3 {
+        return CellValue::Error(CellError::Value);
+    }
+    let fn_num = match as_number(&args[0]) {
+        Ok(v) => v.trunc() as i32,
+        Err(e) => return CellValue::Error(e),
+    };
+    if !(1..=19).contains(&fn_num) {
+        return CellValue::Error(CellError::Value);
+    }
+    let options = match as_number(&args[1]) {
+        Ok(v) => v.trunc() as i32,
+        Err(e) => return CellValue::Error(e),
+    };
+    if !(0..=7).contains(&options) {
+        return CellValue::Error(CellError::Value);
+    }
+    let ignore_errors = matches!(options, 2 | 3 | 6 | 7);
+    let needs_k = (14..=19).contains(&fn_num);
+    if needs_k && args.len() < 4 {
+        return CellValue::Error(CellError::Value);
+    }
+    let (data_args, k_arg) = if needs_k {
+        (&args[2..args.len() - 1], Some(&args[args.len() - 1]))
+    } else {
+        (&args[2..], None)
+    };
+
+    let mut nums = Vec::new();
+    let mut non_empty = 0usize;
+    for a in data_args {
+        match a {
+            CellValue::Array { values, .. } => {
+                for v in values {
+                    match v {
+                        CellValue::Error(e) => {
+                            if !ignore_errors {
+                                return CellValue::Error(*e);
+                            }
+                        }
+                        CellValue::Empty => {}
+                        CellValue::Number(n) => {
+                            nums.push(*n);
+                            non_empty += 1;
+                        }
+                        _ => {
+                            non_empty += 1;
+                        }
+                    }
+                }
+            }
+            CellValue::Error(e) => {
+                if !ignore_errors {
+                    return CellValue::Error(*e);
+                }
+            }
+            CellValue::Empty => {}
+            CellValue::Number(n) => {
+                nums.push(*n);
+                non_empty += 1;
+            }
+            other => {
+                non_empty += 1;
+                if let Ok(n) = as_number(other) {
+                    nums.push(n);
+                }
+            }
+        }
+    }
+
+    let get_k = || match k_arg {
+        Some(ka) => as_number(ka),
+        None => Err(CellError::Value),
+    };
+
     match fn_num {
-        1 => CellValue::number(nums.iter().sum::<f64>() / nums.len() as f64),
-        2 | 3 => CellValue::number(nums.len() as f64),
-        4 => CellValue::number(nums.iter().copied().fold(f64::NEG_INFINITY, f64::max)),
-        5 => CellValue::number(nums.iter().copied().fold(f64::INFINITY, f64::min)),
-        6 => CellValue::number(nums.iter().product()),
+        1 => {
+            if nums.is_empty() {
+                CellValue::Error(CellError::Div0)
+            } else {
+                CellValue::number(nums.iter().sum::<f64>() / nums.len() as f64)
+            }
+        }
+        2 => CellValue::number(nums.len() as f64),
+        3 => CellValue::number(non_empty as f64),
+        4 => {
+            if nums.is_empty() {
+                CellValue::number(0.0)
+            } else {
+                CellValue::number(nums.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+            }
+        }
+        5 => {
+            if nums.is_empty() {
+                CellValue::number(0.0)
+            } else {
+                CellValue::number(nums.iter().copied().fold(f64::INFINITY, f64::min))
+            }
+        }
+        6 => {
+            if nums.is_empty() {
+                CellValue::number(0.0)
+            } else {
+                CellValue::number(nums.iter().product())
+            }
+        }
+        7 | 8 | 10 | 11 => {
+            let is_sample = matches!(fn_num, 7 | 10);
+            let is_stdev = matches!(fn_num, 7 | 8);
+            let min_n = if is_sample { 2 } else { 1 };
+            if nums.len() < min_n {
+                return CellValue::Error(CellError::Div0);
+            }
+            let n = nums.len() as f64;
+            let mean = nums.iter().sum::<f64>() / n;
+            let ss: f64 = nums.iter().map(|v| (v - mean).powi(2)).sum();
+            let var = ss / if is_sample { n - 1.0 } else { n };
+            CellValue::number(if is_stdev { var.sqrt() } else { var })
+        }
         9 => CellValue::number(nums.iter().sum()),
-        _ => CellValue::number(nums.iter().sum()),
+        12 => {
+            if nums.is_empty() {
+                return CellValue::Error(CellError::Num);
+            }
+            nums.sort_by(f64::total_cmp);
+            let mid = nums.len() / 2;
+            let m = if nums.len() % 2 == 1 {
+                nums[mid]
+            } else {
+                (nums[mid - 1] + nums[mid]) * 0.5
+            };
+            CellValue::number(m)
+        }
+        13 => {
+            if nums.is_empty() {
+                return CellValue::Error(CellError::Na);
+            }
+            let mut best_val = nums[0];
+            let mut best_cnt = 1usize;
+            for &x in &nums {
+                let cnt = nums.iter().filter(|&&y| y == x).count();
+                if cnt > best_cnt {
+                    best_cnt = cnt;
+                    best_val = x;
+                }
+            }
+            if best_cnt < 2 {
+                CellValue::Error(CellError::Na)
+            } else {
+                CellValue::number(best_val)
+            }
+        }
+        14 | 15 => {
+            let k = match get_k() {
+                Ok(v) => v.trunc() as isize,
+                Err(e) => return CellValue::Error(e),
+            };
+            if k < 1 || k as usize > nums.len() {
+                return CellValue::Error(CellError::Num);
+            }
+            if fn_num == 14 {
+                nums.sort_by(|a, b| b.total_cmp(a));
+            } else {
+                nums.sort_by(f64::total_cmp);
+            }
+            CellValue::number(nums[k as usize - 1])
+        }
+        16 | 17 => {
+            if nums.is_empty() {
+                return CellValue::Error(CellError::Num);
+            }
+            let k = match get_k() {
+                Ok(v) => if fn_num == 17 { v.trunc() / 4.0 } else { v },
+                Err(e) => return CellValue::Error(e),
+            };
+            if !(0.0..=1.0).contains(&k) {
+                return CellValue::Error(CellError::Num);
+            }
+            nums.sort_by(f64::total_cmp);
+            let idx = k * (nums.len() - 1) as f64;
+            let lo = idx.floor() as usize;
+            let hi = idx.ceil() as usize;
+            let frac = idx - lo as f64;
+            CellValue::number(nums[lo] + frac * (nums[hi] - nums[lo]))
+        }
+        18 | 19 => {
+            if nums.is_empty() {
+                return CellValue::Error(CellError::Num);
+            }
+            let k = match get_k() {
+                Ok(v) => if fn_num == 19 { v.trunc() / 4.0 } else { v },
+                Err(e) => return CellValue::Error(e),
+            };
+            if k <= 0.0 || k >= 1.0 {
+                return CellValue::Error(CellError::Num);
+            }
+            nums.sort_by(f64::total_cmp);
+            let pos = k * (nums.len() as f64 + 1.0);
+            if pos < 1.0 || pos > nums.len() as f64 {
+                return CellValue::Error(CellError::Num);
+            }
+            let lo = pos.floor() as usize - 1;
+            let hi = pos.ceil() as usize - 1;
+            let frac = pos - pos.floor();
+            CellValue::number(nums[lo] + frac * (nums[hi] - nums[lo]))
+        }
+        _ => CellValue::Error(CellError::Value),
+    }
+}
+
+fn strict_matrix_number(v: &CellValue) -> Result<f64, CellError> {
+    match v {
+        CellValue::Number(n) => engine_core::normalize_number(*n),
+        CellValue::Error(e) => Err(*e),
+        _ => Err(CellError::Value),
     }
 }
 
 fn eval_mdeterm(args: &[CellValue]) -> CellValue {
-    let Some(CellValue::Array { rows, cols, values }) = args.first() else {
-        return args.first().cloned().unwrap_or(CellValue::Error(CellError::Value));
+    let Some(first) = args.first() else {
+        return CellValue::Error(CellError::Value);
     };
-    if rows != cols || *rows == 0 { return CellValue::Error(CellError::Value); }
-    let n = *rows;
+    let (rows, cols, values) = match first {
+        CellValue::Array { rows, cols, values } => (*rows, *cols, values.as_slice()),
+        other => (1, 1, std::slice::from_ref(other)),
+    };
+    if rows != cols || rows == 0 { return CellValue::Error(CellError::Value); }
+    let n = rows;
     let mut a = vec![vec![0.0; n]; n];
     for r in 0..n {
         for c in 0..n {
-            a[r][c] = match as_number(&values[r * n + c]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
+            a[r][c] = match strict_matrix_number(&values[r * n + c]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
         }
     }
     let mut det = 1.0;
@@ -821,8 +1153,8 @@ fn eval_mmult(args: &[CellValue]) -> CellValue {
         for j in 0..c2 {
             let mut sum = 0.0;
             for k in 0..c1 {
-                let a = match as_number(&v1[i * c1 + k]) { Ok(n) => n, Err(e) => return CellValue::Error(e) };
-                let b = match as_number(&v2[k * c2 + j]) { Ok(n) => n, Err(e) => return CellValue::Error(e) };
+                let a = match strict_matrix_number(&v1[i * c1 + k]) { Ok(n) => n, Err(e) => return CellValue::Error(e) };
+                let b = match strict_matrix_number(&v2[k * c2 + j]) { Ok(n) => n, Err(e) => return CellValue::Error(e) };
                 sum += a * b;
             }
             out.push(CellValue::number(sum));
@@ -832,15 +1164,19 @@ fn eval_mmult(args: &[CellValue]) -> CellValue {
 }
 
 fn eval_minverse(args: &[CellValue]) -> CellValue {
-    let Some(CellValue::Array { rows, cols, values }) = args.first() else {
+    let Some(first) = args.first() else {
         return CellValue::Error(CellError::Value);
     };
-    if rows != cols || *rows == 0 { return CellValue::Error(CellError::Value); }
-    let n = *rows;
+    let (rows, cols, values) = match first {
+        CellValue::Array { rows, cols, values } => (*rows, *cols, values.as_slice()),
+        other => (1, 1, std::slice::from_ref(other)),
+    };
+    if rows != cols || rows == 0 { return CellValue::Error(CellError::Value); }
+    let n = rows;
     let mut aug = vec![vec![0.0; 2 * n]; n];
     for r in 0..n {
         for c in 0..n {
-            aug[r][c] = match as_number(&values[r * n + c]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
+            aug[r][c] = match strict_matrix_number(&values[r * n + c]) { Ok(v) => v, Err(e) => return CellValue::Error(e) };
         }
         aug[r][n + r] = 1.0;
     }
