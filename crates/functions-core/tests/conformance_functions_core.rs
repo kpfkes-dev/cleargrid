@@ -37,7 +37,7 @@ fn math_and_stats_parity() {
     assert_num("=AVERAGE(2,4,6,8)", 5.0);
     assert_eq!(
         eval("=AVERAGE(\"a\",\"b\")"),
-        CellValue::Error(CellError::Div0)
+        CellValue::Error(CellError::Value)
     );
     assert_num("=COUNT(1,\"x\",TRUE,2)", 3.0);
     assert_num("=COUNTIF({1,5,10,2},\">=5\")", 2.0);

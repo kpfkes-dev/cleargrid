@@ -530,19 +530,31 @@ fn eval_missing_values(pkg: &WorkbookPackage) -> BTreeMap<(usize, CellCoord), Ce
         }
     }
     for (si, sh) in pkg.sheets.iter().enumerate() {
+        let af_hidden: std::collections::BTreeSet<u32> =
+            sh.auto_filter_hidden_rows.iter().copied().collect();
         for &r1 in &sh.hidden_rows {
-            engine.set_row_hidden(si, r1, true);
+            if af_hidden.contains(&r1) {
+                engine.set_row_filter_hidden(si, r1, true);
+            } else {
+                engine.set_row_hidden(si, r1, true);
+            }
         }
     }
     for nr in &pkg.defined_names {
         let _ = engine.define_name(nr.clone());
     }
     for (si, sh) in pkg.sheets.iter().enumerate() {
+        let cse_ranges = sh.cse_array_ranges();
         for (&coord, entry) in &sh.cells {
             let key = CellKey::new(si, coord);
             if let Some(formula) = &entry.formula {
                 let body = formula.strip_prefix('=').unwrap_or(formula);
-                if engine.set_formula(key, body).is_err() && !entry.value.is_empty() {
+                let res = if let Some(&target) = cse_ranges.get(&coord) {
+                    engine.set_array_formula(key, body, target)
+                } else {
+                    engine.set_formula(key, body)
+                };
+                if res.is_err() && !entry.value.is_empty() {
                     engine.set_value(key, entry.value.clone());
                 }
             } else if !entry.value.is_empty() {

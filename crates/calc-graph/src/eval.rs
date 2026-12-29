@@ -113,8 +113,14 @@ pub trait EvalContext {
     ) -> Option<(usize, CellRange1)> {
         None
     }
-    /// Returns `true` if 1-based `row1` on `sheet` is hidden (used by `SUBTOTAL(101..111)`).
+    /// Returns `true` if 1-based `row1` on `sheet` is hidden (manual OR AutoFilter).
+    /// Used by `SUBTOTAL(101..111)` and `AGGREGATE` options `1, 3, 5, 7`.
     fn is_row_hidden(&self, _sheet: usize, _row1: u32) -> bool {
+        false
+    }
+    /// Returns `true` if 1-based `row1` on `sheet` is hidden specifically by an AutoFilter.
+    /// Used by `SUBTOTAL(1..11)`.
+    fn is_row_filter_hidden(&self, _sheet: usize, _row1: u32) -> bool {
         false
     }
     /// Resolves an inclusive 3D sheet span `start:end` to sheet indices in workbook order.
@@ -387,7 +393,10 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
             }
         }
         Expr::Binary { op, left, right } => {
-            if matches!(op, BinaryOp::Range | BinaryOp::Intersect | BinaryOp::Union) {
+            if *op == BinaryOp::Intersect {
+                return eval_intersect_expr(left, right, ctx);
+            }
+            if matches!(op, BinaryOp::Range | BinaryOp::Union) {
                 return CellValue::Error(CellError::Value);
             }
             let lv = eval_arg_expr(left, ctx);
@@ -426,6 +435,14 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
 }
 
 pub fn eval_arg_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
+    if let Expr::Binary {
+        op: BinaryOp::Intersect,
+        left,
+        right,
+    } = expr
+    {
+        return eval_intersect_expr(left, right, ctx);
+    }
     if let Expr::Binary {
         op: BinaryOp::Range,
         left,
@@ -494,9 +511,98 @@ fn resolve_sheet_prefix(sheet: &Option<SheetPrefix>, ctx: &dyn EvalContext) -> R
     }
 }
 
-fn eval_subtotal_range_skipping_hidden(
+fn extract_ref_rect(expr: &Expr, ctx: &dyn EvalContext) -> Result<(usize, CellRange1), CellError> {
+    match expr {
+        Expr::CellRef { sheet, cell } => {
+            let sh = resolve_sheet_prefix(sheet, ctx)?;
+            Ok((
+                sh,
+                CellRange1::new(cell.coord.row, cell.coord.col, cell.coord.row, cell.coord.col),
+            ))
+        }
+        Expr::Binary {
+            op: BinaryOp::Range,
+            left,
+            right,
+        } => {
+            let (sh_l, r_l) = extract_ref_rect(left, ctx)?;
+            let (_, r_r) = extract_ref_rect(right, ctx)?;
+            let r1 = r_l.start_row.min(r_r.start_row);
+            let c1 = r_l.start_col.min(r_r.start_col);
+            let r2 = r_l.end_row.max(r_r.end_row);
+            let c2 = r_l.end_col.max(r_r.end_col);
+            Ok((sh_l, CellRange1::new(r1, c1, r2, c2).normalized()))
+        }
+        Expr::Binary {
+            op: BinaryOp::Intersect,
+            left,
+            right,
+        } => {
+            let (sh_l, r_l) = extract_ref_rect(left, ctx)?;
+            let (sh_r, r_r) = extract_ref_rect(right, ctx)?;
+            if sh_l != sh_r {
+                return Err(CellError::Null);
+            }
+            let r1 = r_l.start_row.max(r_r.start_row);
+            let c1 = r_l.start_col.max(r_r.start_col);
+            let r2 = r_l.end_row.min(r_r.end_row);
+            let c2 = r_l.end_col.min(r_r.end_col);
+            if r1 > r2 || c1 > c2 {
+                return Err(CellError::Null);
+            }
+            Ok((sh_l, CellRange1::new(r1, c1, r2, c2)))
+        }
+        Expr::StructuredRef { table, specifier } => ctx
+            .resolve_structured_ref(table.as_deref(), specifier)
+            .ok_or(CellError::Ref),
+        _ => Err(CellError::Value),
+    }
+}
+
+fn eval_intersect_expr(left: &Expr, right: &Expr, ctx: &dyn EvalContext) -> CellValue {
+    let (sh_l, r_l) = match extract_ref_rect(left, ctx) {
+        Ok(v) => v,
+        Err(e) => return CellValue::Error(e),
+    };
+    let (sh_r, r_r) = match extract_ref_rect(right, ctx) {
+        Ok(v) => v,
+        Err(e) => return CellValue::Error(e),
+    };
+    if sh_l != sh_r {
+        return CellValue::Error(CellError::Null);
+    }
+    let norm_l = r_l.normalized();
+    let norm_r = r_r.normalized();
+    let r1 = norm_l.start_row.max(norm_r.start_row);
+    let c1 = norm_l.start_col.max(norm_r.start_col);
+    let r2 = norm_l.end_row.min(norm_r.end_row);
+    let c2 = norm_l.end_col.min(norm_r.end_col);
+    if r1 > r2 || c1 > c2 {
+        return CellValue::Error(CellError::Null);
+    }
+    if r1 == r2 && c1 == c2 {
+        match CellCoord::new(r1.get(), c1.get()) {
+            Ok(coord) => ctx.get_cell(sh_l, coord),
+            Err(_) => CellValue::Error(CellError::Ref),
+        }
+    } else {
+        eval_range_values(sh_l, CellRange1::new(r1, c1, r2, c2), ctx)
+    }
+}
+
+fn is_nested_subtotal_formula(formula: &str, include_aggregate: bool) -> bool {
+    let upper = formula.to_ascii_uppercase();
+    upper.contains("SUBTOTAL(") || (include_aggregate && upper.contains("AGGREGATE("))
+}
+
+fn eval_filtered_range(
     sheet: usize,
     range: CellRange1,
+    skip_hidden_all: bool,
+    skip_hidden_filter: bool,
+    skip_nested_subtotal: bool,
+    skip_nested_aggregate: bool,
+    ignore_errors: bool,
     ctx: &dyn EvalContext,
 ) -> CellValue {
     let norm = range.normalized();
@@ -507,12 +613,26 @@ fn eval_subtotal_range_skipping_hidden(
     }
     let mut vals = Vec::new();
     for r in norm.start_row.get()..=norm.end_row.get() {
-        if ctx.is_row_hidden(sheet, r) {
+        if skip_hidden_all && ctx.is_row_hidden(sheet, r) {
+            continue;
+        }
+        if skip_hidden_filter && ctx.is_row_filter_hidden(sheet, r) {
             continue;
         }
         for c in norm.start_col.get()..=norm.end_col.get() {
             if let Ok(coord) = CellCoord::new(r, c) {
-                vals.push(ctx.get_cell(sheet, coord));
+                if skip_nested_subtotal {
+                    if let Some(f) = ctx.get_cell_formula(sheet, coord) {
+                        if is_nested_subtotal_formula(&f, skip_nested_aggregate) {
+                            continue;
+                        }
+                    }
+                }
+                let v = ctx.get_cell(sheet, coord);
+                if ignore_errors && matches!(v, CellValue::Error(_)) {
+                    continue;
+                }
+                vals.push(v);
             }
         }
     }
@@ -523,17 +643,38 @@ fn eval_subtotal_range_skipping_hidden(
     }
 }
 
-fn eval_subtotal_arg_skipping_hidden(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
+fn eval_filtered_arg(
+    expr: &Expr,
+    skip_hidden_all: bool,
+    skip_hidden_filter: bool,
+    skip_nested_subtotal: bool,
+    skip_nested_aggregate: bool,
+    ignore_errors: bool,
+    ctx: &dyn EvalContext,
+) -> CellValue {
     match expr {
         Expr::CellRef { sheet, cell } => {
             let sh = match resolve_sheet_prefix(sheet, ctx) {
                 Ok(s) => s,
                 Err(e) => return CellValue::Error(e),
             };
-            if ctx.is_row_hidden(sh, cell.coord.row.get()) {
+            if (skip_hidden_all && ctx.is_row_hidden(sh, cell.coord.row.get()))
+                || (skip_hidden_filter && ctx.is_row_filter_hidden(sh, cell.coord.row.get()))
+            {
+                return CellValue::Empty;
+            }
+            if skip_nested_subtotal {
+                if let Some(f) = ctx.get_cell_formula(sh, cell.coord) {
+                    if is_nested_subtotal_formula(&f, skip_nested_aggregate) {
+                        return CellValue::Empty;
+                    }
+                }
+            }
+            let v = ctx.get_cell(sh, cell.coord);
+            if ignore_errors && matches!(v, CellValue::Error(_)) {
                 CellValue::Empty
             } else {
-                ctx.get_cell(sh, cell.coord)
+                v
             }
         }
         Expr::Binary {
@@ -559,17 +700,58 @@ fn eval_subtotal_arg_skipping_hidden(expr: &Expr, ctx: &dyn EvalContext) -> Cell
                     r_cell.coord.row,
                     r_cell.coord.col,
                 );
-                return eval_subtotal_range_skipping_hidden(sh, range, ctx);
+                return eval_filtered_range(
+                    sh,
+                    range,
+                    skip_hidden_all,
+                    skip_hidden_filter,
+                    skip_nested_subtotal,
+                    skip_nested_aggregate,
+                    ignore_errors,
+                    ctx,
+                );
             }
             eval_arg_expr(expr, ctx)
         }
         Expr::StructuredRef { table, specifier } => {
             match ctx.resolve_structured_ref(table.as_deref(), specifier) {
-                Some((sh, range)) => eval_subtotal_range_skipping_hidden(sh, range, ctx),
+                Some((sh, range)) => eval_filtered_range(
+                    sh,
+                    range,
+                    skip_hidden_all,
+                    skip_hidden_filter,
+                    skip_nested_subtotal,
+                    skip_nested_aggregate,
+                    ignore_errors,
+                    ctx,
+                ),
                 None => CellValue::Error(CellError::Ref),
             }
         }
-        other => eval_arg_expr(other, ctx),
+        other => {
+            let v = eval_arg_expr(other, ctx);
+            if ignore_errors {
+                match v {
+                    CellValue::Error(_) => CellValue::Empty,
+                    CellValue::Array { rows, cols, values } => {
+                        let filtered: Vec<CellValue> = values
+                            .into_iter()
+                            .filter(|x| !matches!(x, CellValue::Error(_)))
+                            .collect();
+                        if filtered.is_empty() {
+                            CellValue::Empty
+                        } else {
+                            let _ = (rows, cols);
+                            CellValue::array(1, filtered.len(), filtered)
+                                .unwrap_or(CellValue::Error(CellError::Value))
+                        }
+                    }
+                    x => x,
+                }
+            } else {
+                v
+            }
+        }
     }
 }
 
@@ -581,16 +763,71 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
                 return None;
             };
             let code = code_f.trunc() as i32;
-            if !(101..=111).contains(&code) {
+            let skip_hidden_all = (101..=111).contains(&code);
+            let skip_hidden_filter = (1..=11).contains(&code);
+            if !skip_hidden_all && !skip_hidden_filter {
                 return None;
             }
             let mut evaluated = Vec::with_capacity(args.len());
             evaluated.push(CellValue::number(f64::from(code)));
             for a in &args[1..] {
-                evaluated.push(eval_subtotal_arg_skipping_hidden(a, ctx));
+                evaluated.push(eval_filtered_arg(
+                    a,
+                    skip_hidden_all,
+                    skip_hidden_filter,
+                    true,
+                    false,
+                    false,
+                    ctx,
+                ));
             }
             Some(
                 ctx.call_function("SUBTOTAL", &evaluated)
+                    .unwrap_or(CellValue::Error(CellError::Name)),
+            )
+        }
+        "AGGREGATE" if args.len() >= 3 => {
+            let fn_val = eval_arg_expr(&args[0], ctx);
+            let opt_val = eval_arg_expr(&args[1], ctx);
+            let fn_num = match fn_val {
+                CellValue::Number(n) => n.trunc() as i32,
+                _ => return None,
+            };
+            let options = match opt_val {
+                CellValue::Empty => 0,
+                CellValue::Number(n) => n.trunc() as i32,
+                _ => return None,
+            };
+            if !(1..=19).contains(&fn_num) || !(0..=7).contains(&options) {
+                return None;
+            }
+            let ignore_nested = matches!(options, 0 | 1 | 2 | 3);
+            let ignore_hidden = matches!(options, 1 | 3 | 5 | 7);
+            let ignore_errors = matches!(options, 2 | 3 | 6 | 7);
+            let needs_k = (14..=19).contains(&fn_num);
+            if needs_k && args.len() < 4 {
+                return None;
+            }
+            let data_end = if needs_k { args.len() - 1 } else { args.len() };
+            let mut evaluated = Vec::with_capacity(args.len());
+            evaluated.push(CellValue::number(f64::from(fn_num)));
+            evaluated.push(CellValue::number(f64::from(options)));
+            for a in &args[2..data_end] {
+                evaluated.push(eval_filtered_arg(
+                    a,
+                    ignore_hidden,
+                    false,
+                    ignore_nested,
+                    ignore_nested,
+                    ignore_errors,
+                    ctx,
+                ));
+            }
+            if needs_k {
+                evaluated.push(eval_arg_expr(&args[args.len() - 1], ctx));
+            }
+            Some(
+                ctx.call_function("AGGREGATE", &evaluated)
                     .unwrap_or(CellValue::Error(CellError::Name)),
             )
         }

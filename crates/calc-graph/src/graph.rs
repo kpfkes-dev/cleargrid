@@ -111,6 +111,8 @@ pub struct CalcEngine {
     eval_counts: BTreeMap<CellKey, usize>,
     eval_durations_us: BTreeMap<CellKey, u64>,
     hidden_rows: BTreeMap<usize, BTreeSet<u32>>,
+    filter_hidden_rows: BTreeMap<usize, BTreeSet<u32>>,
+    cse_array_ranges: BTreeMap<CellKey, CellRange1>,
     spill_owned: BTreeMap<CellKey, Vec<CellKey>>,
     spill_owner: BTreeMap<CellKey, CellKey>,
     spill_blocked: BTreeSet<CellKey>,
@@ -120,6 +122,7 @@ struct GraphEvalCtx<'a> {
     workbook: &'a Workbook,
     formulas: &'a BTreeMap<CellKey, FormulaEntry>,
     hidden_rows: &'a BTreeMap<usize, BTreeSet<u32>>,
+    filter_hidden_rows: &'a BTreeMap<usize, BTreeSet<u32>>,
     active_sheet: usize,
     current: CellCoord,
     handler: Option<&'a dyn FunctionHandler>,
@@ -182,6 +185,16 @@ impl<'a> EvalContext for GraphEvalCtx<'a> {
         self.hidden_rows
             .get(&sheet)
             .is_some_and(|rows| rows.contains(&row1))
+            || self
+                .filter_hidden_rows
+                .get(&sheet)
+                .is_some_and(|rows| rows.contains(&row1))
+    }
+
+    fn is_row_filter_hidden(&self, sheet: usize, row1: u32) -> bool {
+        self.filter_hidden_rows
+            .get(&sheet)
+            .is_some_and(|rows| rows.contains(&row1))
     }
 }
 
@@ -198,6 +211,8 @@ impl CalcEngine {
             eval_counts: BTreeMap::new(),
             eval_durations_us: BTreeMap::new(),
             hidden_rows: BTreeMap::new(),
+            filter_hidden_rows: BTreeMap::new(),
+            cse_array_ranges: BTreeMap::new(),
             spill_owned: BTreeMap::new(),
             spill_owner: BTreeMap::new(),
             spill_blocked: BTreeSet::new(),
@@ -218,6 +233,41 @@ impl CalcEngine {
             self.mark_dependents_dirty(key);
         }
         Ok(prev)
+    }
+
+    pub fn set_row_filter_hidden(&mut self, sheet: usize, row1: u32, hidden: bool) {
+        if hidden {
+            self.filter_hidden_rows.entry(sheet).or_default().insert(row1);
+        } else if let Some(rows) = self.filter_hidden_rows.get_mut(&sheet) {
+            rows.remove(&row1);
+            if rows.is_empty() {
+                self.filter_hidden_rows.remove(&sheet);
+            }
+        }
+        let keys: Vec<CellKey> = self
+            .formulas
+            .iter()
+            .filter(|(_, entry)| ast_has_subtotal(&entry.ast))
+            .map(|(&k, _)| k)
+            .collect();
+        for key in keys {
+            self.dirty.insert(key);
+            self.mark_dependents_dirty(key);
+        }
+    }
+
+    /// Registers a legacy CSE array formula (`<f t="array" ref="...">`) whose
+    /// output populates `target` without self-blocking `#SPILL!` on occupied cells
+    /// inside `target`.
+    pub fn set_array_formula(
+        &mut self,
+        key: CellKey,
+        formula: impl AsRef<str>,
+        target: CellRange1,
+    ) -> Result<(), ParseError> {
+        self.set_formula(key, formula)?;
+        self.cse_array_ranges.insert(key, target.normalized());
+        Ok(())
     }
 
     pub fn set_row_hidden(&mut self, sheet: usize, row1: u32, hidden: bool) {
@@ -600,6 +650,7 @@ impl CalcEngine {
                 workbook: &self.workbook,
                 formulas: &self.formulas,
                 hidden_rows: &self.hidden_rows,
+                filter_hidden_rows: &self.filter_hidden_rows,
                 active_sheet: key.sheet,
                 current: key.coord,
                 handler,
@@ -629,6 +680,11 @@ impl CalcEngine {
         self.clear_spill_for_anchor(key);
         self.spill_blocked.remove(&key);
 
+        if let Some(target) = self.cse_array_ranges.get(&key).copied() {
+            self.apply_cse_array(key, target, val);
+            return;
+        }
+
         match val {
             CellValue::Array { rows, cols, values } if rows > 0 && cols > 0 => {
                 self.apply_spill(key, rows, cols, values);
@@ -638,6 +694,47 @@ impl CalcEngine {
                     sheet.set(key.coord, other);
                 }
             }
+        }
+    }
+
+    fn apply_cse_array(&mut self, anchor: CellKey, target: CellRange1, val: CellValue) {
+        let norm = target.normalized();
+        let t_rows = norm.row_count() as usize;
+        let t_cols = norm.col_count() as usize;
+        let (v_rows, v_cols, vals): (usize, usize, Vec<CellValue>) = match val {
+            CellValue::Array { rows, cols, values } if rows > 0 && cols > 0 => (rows, cols, values),
+            scalar => (1, 1, vec![scalar]),
+        };
+        let mut owned = Vec::with_capacity(t_rows * t_cols);
+        if let Some(sheet) = self.workbook.sheet_mut(anchor.sheet) {
+            for r in 0..t_rows {
+                for c in 0..t_cols {
+                    let sr = if v_rows == 1 { 0 } else { r };
+                    let sc = if v_cols == 1 { 0 } else { c };
+                    let cell_val = if sr < v_rows && sc < v_cols {
+                        vals.get(sr * v_cols + sc)
+                            .cloned()
+                            .unwrap_or(CellValue::Error(CellError::Na))
+                    } else {
+                        CellValue::Error(CellError::Na)
+                    };
+                    let Ok(coord) = CellCoord::new(
+                        norm.start_row.get() + r as u32,
+                        norm.start_col.get() + c as u32,
+                    ) else {
+                        continue;
+                    };
+                    sheet.set(coord, cell_val);
+                    let k = CellKey::new(anchor.sheet, coord);
+                    if k != anchor {
+                        owned.push(k);
+                        self.spill_owner.insert(k, anchor);
+                    }
+                }
+            }
+        }
+        if !owned.is_empty() {
+            self.spill_owned.insert(anchor, owned);
         }
     }
 
@@ -717,6 +814,7 @@ impl CalcEngine {
 
     fn clear_formula_edges(&mut self, key: CellKey) {
         self.formulas.remove(&key);
+        self.cse_array_ranges.remove(&key);
         self.volatile_cells.remove(&key);
         if let Some(old_precs) = self.precedents.remove(&key) {
             for prec in old_precs {
@@ -774,7 +872,10 @@ fn ast_has_subtotal(expr: &Expr) -> bool {
     while let Some(node) = stack.pop() {
         match node {
             Expr::FuncCall { name, args } => {
-                if name.eq_ignore_ascii_case("SUBTOTAL") {
+                if name.eq_ignore_ascii_case("SUBTOTAL")
+                    || name.eq_ignore_ascii_case("AGGREGATE")
+                    || name.eq_ignore_ascii_case("_XLFN.AGGREGATE")
+                {
                     return true;
                 }
                 stack.extend(args.iter());

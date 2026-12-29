@@ -313,6 +313,7 @@ impl StudioState {
                     .iter()
                     .filter_map(|&r| Row0::new(r).and_then(Row1::try_from).ok().map(Row1::get))
                     .collect(),
+                auto_filter_hidden_rows: Vec::new(),
                 hidden_cols: ex
                     .hidden_cols
                     .iter()

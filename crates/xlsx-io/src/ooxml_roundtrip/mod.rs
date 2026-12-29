@@ -26,9 +26,9 @@ use passthrough::{
     is_calc_chain_rel_raw, sanitize_sheet_tag_id, workbook_rank, worksheet_rank,
 };
 use sheets::{
-    build_chart_xml, build_comments_vml, format_cell_xml_raw, parse_chart_xml,
-    parse_comments_xml, parse_drawing_anchors, parse_shared_strings_rich, parse_sheet_xml,
-    parse_table_xml,
+    build_chart_xml, build_comments_vml, extract_active_filter_range, format_cell_xml_raw,
+    parse_chart_xml, parse_comments_xml, parse_drawing_anchors, parse_shared_strings_rich,
+    parse_sheet_xml, parse_table_xml,
 };
 use styles::{
     border_key_to_ooxml, cell_styles_fit, extract_styles_sections, parse_cell_xfs,
@@ -343,13 +343,17 @@ pub fn read_package(
             .map(|r| r.raw.clone())
             .collect();
 
+        let mut active_filter_ranges = Vec::new();
         for rel in &sheet_rels {
             if rel.rel_type.ends_with("/table") {
                 let table_path = resolve_target(&sheet_dir, &rel.target);
                 if let Some(t_bytes) = parts.get(&table_path) {
                     if let Ok(t_xml) = read_sml_xml(t_bytes) {
-                        if let Some(tdef) = parse_table_xml(&t_xml, pkg.sheets.len()) {
+                        if let Some((tdef, af_range)) = parse_table_xml(&t_xml, pkg.sheets.len()) {
                             sheet.tables.push(tdef);
+                            if let Some(r) = af_range {
+                                active_filter_ranges.push(r);
+                            }
                         }
                     }
                 }
@@ -367,6 +371,20 @@ pub fn read_package(
                 preserve_drawing,
                 &mut sheet,
             )?;
+            if let Some(r) = extract_active_filter_range(s_xml) {
+                active_filter_ranges.push(r);
+            }
+            if !active_filter_ranges.is_empty() && !sheet.hidden_rows.is_empty() {
+                for &hr in &sheet.hidden_rows {
+                    let inside = active_filter_ranges.iter().any(|r| {
+                        let norm = r.normalized();
+                        hr > norm.start_row.get() && hr <= norm.end_row.get()
+                    });
+                    if inside {
+                        sheet.auto_filter_hidden_rows.push(hr);
+                    }
+                }
+            }
         }
 
         pkg.sheets.push(sheet);

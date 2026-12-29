@@ -581,7 +581,20 @@ pub(super) fn parse_iso8601_date_to_serial(raw: &str, date_system: DateSystem) -
     Some((day_serial as f64) + frac)
 }
 
-pub(super) fn parse_table_xml(xml: &str, sheet_idx: usize) -> Option<TableDef> {
+pub(super) fn extract_active_filter_range(xml: &str) -> Option<CellRange1> {
+    let af_start = xml.find("<autoFilter")?;
+    let rest = &xml[af_start..];
+    let af_end = rest.find("</autoFilter>")?;
+    let af_slice = &rest[..af_end];
+    if !af_slice.contains("<filterColumn") {
+        return None;
+    }
+    let tag_end = find_tag_end(af_slice, 0)?;
+    let af_tag = &af_slice[..=tag_end];
+    extract_attr(af_tag, "ref").and_then(|s| parse_range_ref(&xml_unescape(&s)))
+}
+
+pub(super) fn parse_table_xml(xml: &str, sheet_idx: usize) -> Option<(TableDef, Option<CellRange1>)> {
     if validate_xml_safety(xml).is_err() {
         return None;
     }
@@ -640,14 +653,18 @@ pub(super) fn parse_table_xml(xml: &str, sheet_idx: usize) -> Option<TableDef> {
         cpos = tag_end + 1;
     }
 
-    Some(TableDef {
-        name,
-        sheet: sheet_idx,
-        range,
-        columns,
-        header_row_count,
-        totals_row_count,
-    })
+    let active_filter_range = extract_active_filter_range(xml);
+    Some((
+        TableDef {
+            name,
+            sheet: sheet_idx,
+            range,
+            columns,
+            header_row_count,
+            totals_row_count,
+        },
+        active_filter_range,
+    ))
 }
 
 pub(super) fn parse_sheet_xml(

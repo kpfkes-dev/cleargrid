@@ -253,7 +253,29 @@ fn fn_median(args: &[CellValue]) -> Result<CellValue, CellError> {
 }
 
 fn fn_average(args: &[CellValue]) -> Result<CellValue, CellError> {
-    let nums = collect_numbers(args, true)?;
+    let mut nums = Vec::new();
+    for a in args {
+        match a {
+            CellValue::Error(e) => return Err(*e),
+            CellValue::Number(n) => nums.push(normalize_number(*n)?),
+            CellValue::Bool(b) => nums.push(if *b { 1.0 } else { 0.0 }),
+            CellValue::Text(s) => {
+                let n = s.trim().parse::<f64>().map_err(|_| CellError::Value)?;
+                nums.push(normalize_number(n)?);
+            }
+            CellValue::Empty => {}
+            CellValue::Image(_) => return Err(CellError::Value),
+            CellValue::Array { values, .. } => {
+                for item in values {
+                    match item {
+                        CellValue::Error(e) => return Err(*e),
+                        CellValue::Number(n) => nums.push(normalize_number(*n)?),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
     if nums.is_empty() { return Err(CellError::Div0); }
     let sum: f64 = nums.iter().sum();
     Ok(CellValue::number(sum / nums.len() as f64))

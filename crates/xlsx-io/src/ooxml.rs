@@ -124,6 +124,9 @@ pub struct SheetModel {
     pub cell_styles: BTreeMap<CellCoord, CellStyleSpec>,
     pub merges: Vec<String>,
     pub hidden_rows: Vec<u32>,
+    /// Subset of `hidden_rows` that lie inside an active AutoFilter (with `<filterColumn>`).
+    /// Excluded by both `SUBTOTAL(1..11)` and `SUBTOTAL(101..111)`.
+    pub auto_filter_hidden_rows: Vec<u32>,
     pub hidden_cols: Vec<u32>,
     /// Explicit column widths in Excel character units (1-indexed column).
     pub col_widths: BTreeMap<u32, f64>,
@@ -171,6 +174,7 @@ impl SheetModel {
             cell_styles: BTreeMap::new(),
             merges: Vec::new(),
             hidden_rows: Vec::new(),
+            auto_filter_hidden_rows: Vec::new(),
             hidden_cols: Vec::new(),
             col_widths: BTreeMap::new(),
             freeze_rows: 0,
@@ -208,6 +212,32 @@ impl SheetModel {
                 formula: canonical,
             },
         );
+    }
+
+    /// Returns declared legacy CSE array target ranges (`<f t="array" ref="...">`)
+    /// keyed by their anchor cell coordinate.
+    pub fn cse_array_ranges(&self) -> BTreeMap<CellCoord, CellRange1> {
+        let mut out = BTreeMap::new();
+        for (&coord, raw_f) in &self.formula_xml {
+            if extract_attr(raw_f, "t").as_deref() != Some("array") {
+                continue;
+            }
+            let Some(ref_str) = extract_attr(raw_f, "ref") else {
+                continue;
+            };
+            let range = if let Some((l, r)) = ref_str.split_once(':') {
+                match (parse_a1_ref(l.trim()), parse_a1_ref(r.trim())) {
+                    (Ok(a), Ok(b)) => CellRange1::new(a.coord.row, a.coord.col, b.coord.row, b.coord.col).normalized(),
+                    _ => continue,
+                }
+            } else if let Ok(a) = parse_a1_ref(ref_str.trim()) {
+                CellRange1::new(a.coord.row, a.coord.col, a.coord.row, a.coord.col)
+            } else {
+                continue;
+            };
+            out.insert(coord, range);
+        }
+        out
     }
 
     pub fn get_value(&self, coord: CellCoord) -> CellValue {
