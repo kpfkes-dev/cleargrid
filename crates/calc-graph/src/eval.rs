@@ -3,8 +3,8 @@
 use std::cmp::Ordering;
 
 use engine_core::{
-    col_label_to_index, normalize_number, parse_a1_ref, CellCoord, CellError, CellRange1,
-    CellValue, Col1, Row1,
+    col_label_to_index, normalize_number, parse_a1_ref, round_to_15_sig_digits, CellCoord,
+    CellError, CellRange1, CellValue, Col1, Row1,
 };
 use formula_parser::{parse_formula, BinaryOp, Expr, SheetPrefix, UnaryOp};
 
@@ -441,7 +441,17 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
             let sum_like = matches!(upper.as_str(), "SUM" | "PRODUCT");
             let mut evaluated = Vec::with_capacity(args.len());
             for a in args {
-                let mut v = eval_arg_expr(a, ctx);
+                let mut v = if matches!(
+                    a,
+                    Expr::Binary {
+                        op: BinaryOp::Union,
+                        ..
+                    }
+                ) {
+                    eval_union_arg(a, ctx)
+                } else {
+                    eval_arg_expr(a, ctx)
+                };
                 if sum_like {
                     if let Expr::Text(s) = a {
                         match s.trim().parse::<f64>() {
@@ -824,6 +834,48 @@ fn eval_filtered_arg(
                 ),
                 None => CellValue::Error(CellError::Ref),
             }
+        }
+        Expr::Binary {
+            op: BinaryOp::Union,
+            left,
+            right,
+        } => {
+            let mut out = Vec::new();
+            let lv = eval_filtered_arg(
+                left,
+                skip_hidden_all,
+                skip_hidden_filter,
+                skip_nested_subtotal,
+                skip_nested_aggregate,
+                ignore_errors,
+                ctx,
+            );
+            let rv = eval_filtered_arg(
+                right,
+                skip_hidden_all,
+                skip_hidden_filter,
+                skip_nested_subtotal,
+                skip_nested_aggregate,
+                ignore_errors,
+                ctx,
+            );
+            for item in [lv, rv] {
+                match item {
+                    CellValue::Array { values, .. } => {
+                        if out.len().saturating_add(values.len()) > MAX_ARRAY_CELLS {
+                            return CellValue::Error(CellError::Num);
+                        }
+                        out.extend(values);
+                    }
+                    scalar => {
+                        if out.len().saturating_add(1) > MAX_ARRAY_CELLS {
+                            return CellValue::Error(CellError::Num);
+                        }
+                        out.push(scalar);
+                    }
+                }
+            }
+            CellValue::array(1, out.len(), out).unwrap_or(CellValue::Error(CellError::Value))
         }
         other => {
             let v = eval_arg_expr(other, ctx);
@@ -1253,6 +1305,45 @@ fn to_text(v: &CellValue) -> String {
     }
 }
 
+fn eval_union_arg(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
+    let mut out = Vec::new();
+    match collect_union_values(expr, ctx, &mut out) {
+        Ok(()) => CellValue::array(1, out.len(), out).unwrap_or(CellValue::Error(CellError::Value)),
+        Err(e) => CellValue::Error(e),
+    }
+}
+
+fn collect_union_values(
+    expr: &Expr,
+    ctx: &dyn EvalContext,
+    out: &mut Vec<CellValue>,
+) -> Result<(), CellError> {
+    if let Expr::Binary {
+        op: BinaryOp::Union,
+        left,
+        right,
+    } = expr
+    {
+        collect_union_values(left, ctx, out)?;
+        return collect_union_values(right, ctx, out);
+    }
+    match eval_arg_expr(expr, ctx) {
+        CellValue::Array { values, .. } => {
+            if out.len().saturating_add(values.len()) > MAX_ARRAY_CELLS {
+                return Err(CellError::Num);
+            }
+            out.extend(values);
+        }
+        scalar => {
+            if out.len().saturating_add(1) > MAX_ARRAY_CELLS {
+                return Err(CellError::Num);
+            }
+            out.push(scalar);
+        }
+    }
+    Ok(())
+}
+
 fn compare_values(a: &CellValue, b: &CellValue) -> Ordering {
     match (a, b) {
         (CellValue::Empty, CellValue::Empty) => Ordering::Equal,
@@ -1266,7 +1357,15 @@ fn compare_values(a: &CellValue, b: &CellValue) -> Ordering {
         (CellValue::Number(x), CellValue::Number(y)) => {
             let nx = if *x == 0.0 { 0.0 } else { *x };
             let ny = if *y == 0.0 { 0.0 } else { *y };
-            nx.total_cmp(&ny)
+            if nx == ny {
+                return Ordering::Equal;
+            }
+            if nx.is_sign_negative() != ny.is_sign_negative() {
+                return nx.total_cmp(&ny);
+            }
+            let rx = round_to_15_sig_digits(nx).unwrap_or(nx);
+            let ry = round_to_15_sig_digits(ny).unwrap_or(ny);
+            rx.total_cmp(&ry)
         }
         (CellValue::Text(x), CellValue::Text(y)) => cmp_unicode_ci(x, y),
         (CellValue::Bool(x), CellValue::Bool(y)) => x.cmp(y),

@@ -106,7 +106,8 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         "TEXTSPLIT" => fn_textsplit(args),
         "CHAR" => fn_char(args),
         "UNICHAR" => fn_unichar(args),
-        "CODE" | "UNICODE" => fn_code(args),
+        "CODE" => fn_code_win1252(args),
+        "UNICODE" => fn_code(args),
         _ => return None,
     };
     Some(res.unwrap_or_else(CellValue::Error))
@@ -528,7 +529,7 @@ fn fn_char(args: &[CellValue]) -> Result<CellValue, CellError> {
     if !(1.0..=255.0).contains(&n) {
         return Err(CellError::Value);
     }
-    let ch = char::from_u32(n as u32).ok_or(CellError::Value)?;
+    let ch = crate::helpers::win1252_byte_to_char(n as u8);
     Ok(CellValue::Text(ch.to_string()))
 }
 
@@ -543,6 +544,12 @@ fn fn_unichar(args: &[CellValue]) -> Result<CellValue, CellError> {
     }
     let ch = char::from_u32(n as u32).ok_or(CellError::Value)?;
     Ok(CellValue::Text(ch.to_string()))
+}
+
+fn fn_code_win1252(args: &[CellValue]) -> Result<CellValue, CellError> {
+    let s = as_text(args.first().ok_or(CellError::Value)?)?;
+    let ch = s.chars().next().ok_or(CellError::Value)?;
+    Ok(CellValue::number(crate::helpers::char_to_win1252_code(ch) as f64))
 }
 
 fn fn_code(args: &[CellValue]) -> Result<CellValue, CellError> {

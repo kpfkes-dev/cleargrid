@@ -167,12 +167,23 @@ pub(crate) fn serial_1900_to_civil(
     Ok(civil_from_days(epoch + adj))
 }
 
+/// Excel 1900 max date serial (9999-12-31 = 2,958,465).
+const MAX_DATE_SERIAL_1900: i64 = 2_958_465;
+
 fn fn_date(args: &[CellValue], date_1904: bool) -> Result<CellValue, CellError> {
     if args.len() < 3 { return Err(CellError::Value); }
-    let y = as_number(&args[0])?.trunc() as i32;
-    let m = as_number(&args[1])?.trunc() as i32;
-    let d = as_number(&args[2])?.trunc() as i32;
-    Ok(CellValue::number(civil_to_serial_1900(y, m, d, date_1904)? as f64))
+    let y_f = as_number(&args[0])?.trunc();
+    let m_f = as_number(&args[1])?.trunc();
+    let d_f = as_number(&args[2])?.trunc();
+    if !(0.0..10_000.0).contains(&y_f) || m_f.abs() > 1_000_000.0 || d_f.abs() > 10_000_000.0 {
+        return Err(CellError::Num);
+    }
+    let serial = civil_to_serial_1900(y_f as i32, m_f as i32, d_f as i32, date_1904)?;
+    let serial_1900 = if date_1904 { serial + DATE_1904_OFFSET } else { serial };
+    if serial_1900 > MAX_DATE_SERIAL_1900 {
+        return Err(CellError::Num);
+    }
+    Ok(CellValue::number(serial as f64))
 }
 
 fn fn_ymd_part(args: &[CellValue], part: u8, date_1904: bool) -> Result<CellValue, CellError> {
@@ -426,11 +437,46 @@ fn fn_bitshift(args: &[CellValue], left: bool) -> Result<CellValue, CellError> {
 }
 
 fn fn_dec2base(args: &[CellValue], radix: u32) -> Result<CellValue, CellError> {
-    let n = as_number(args.first().ok_or(CellError::Value)?)?.trunc() as i64;
-    if n < 0 { return Err(CellError::Num); }
+    let raw = as_number(args.first().ok_or(CellError::Value)?)?.trunc();
+    if radix == 2 {
+        if !(-512.0..=511.0).contains(&raw) {
+            return Err(CellError::Num);
+        }
+        let n = raw as i64;
+        if n < 0 {
+            return Ok(CellValue::Text(format!("{:010b}", n & 0x3FF)));
+        }
+        let s = format!("{n:b}");
+        if let Some(p) = args.get(1) {
+            let pf = as_number(p)?.trunc();
+            if !(1.0..=10.0).contains(&pf) {
+                return Err(CellError::Num);
+            }
+            let places = pf as usize;
+            if places < s.len() {
+                return Err(CellError::Num);
+            }
+            return Ok(CellValue::Text(format!("{s:0>places$}")));
+        }
+        return Ok(CellValue::Text(s));
+    }
+    if radix == 16 && !(-549_755_813_888.0..=549_755_813_887.0).contains(&raw) {
+        return Err(CellError::Num);
+    }
+    let n = raw as i64;
+    if n < 0 {
+        if radix == 16 {
+            return Ok(CellValue::Text(format!("{:010X}", n & 0xFF_FFFF_FFFF)));
+        }
+        return Err(CellError::Num);
+    }
     let s = if radix == 16 { format!("{n:X}") } else { format!("{n:b}") };
     if let Some(p) = args.get(1) {
-        let places = as_number(p)?.trunc() as usize;
+        let pf = as_number(p)?.trunc();
+        if !(1.0..=10.0).contains(&pf) {
+            return Err(CellError::Num);
+        }
+        let places = pf as usize;
         if places < s.len() { return Err(CellError::Num); }
         Ok(CellValue::Text(format!("{s:0>places$}")))
     } else {
