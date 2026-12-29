@@ -81,6 +81,7 @@ impl StudioState {
                     refers_to: "Forecast!$A$2:$B$4".to_owned(),
                 },
             ],
+            sql_queries: Vec::new(),
             active_row: 3,
             active_col: 2,
             sel_r0: 3,

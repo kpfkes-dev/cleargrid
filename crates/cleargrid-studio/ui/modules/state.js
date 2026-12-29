@@ -28,7 +28,7 @@ export const state = {
   optionsCat: 0,
   recentTab: "recent",
   recentQuery: "",
-  drawer: null, // "pr" | "xray"
+  drawer: null, // "pr" | "xray" | "sql"
   xray: null,
   xrayTab: "trace",
   modal: null, // "format" | "fn" | "palette" | "find" | "comment" | "link" | "symbol" | "condfmt" | "names" | "goalseek" | "textcols" | "help" | "paste_special"
@@ -98,6 +98,7 @@ export const state = {
   fmtTab: "Number",
   fmtCat: "Custom",
   fmtCustom: "#,##0;[Red]-#,##0",
+  sqlDraft: { name: "", targetSheet: "SQL", query: "SELECT * FROM Sales LIMIT 10" },
   toastTimer: null,
 };
 

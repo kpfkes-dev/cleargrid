@@ -111,6 +111,41 @@ export function bindEvents() {
   });
   document.querySelectorAll("[data-xray-tab]").forEach((el) => el.onclick = () => { state.xrayTab = el.dataset.xrayTab; render(); });
   document.querySelectorAll("[data-refresh-xray]").forEach((el) => el.onclick = () => openXray(state.xrayTab));
+  document.querySelectorAll("[data-open-sql]").forEach((el) => el.onclick = () => {
+    state.drawer = state.drawer === "sql" ? null : "sql";
+    if (state.drawer === "sql" && !state.sqlDraft.query && state.snap.sqlQueries && state.snap.sqlQueries.length) {
+      const first = state.snap.sqlQueries[0];
+      state.sqlDraft = { name: first.name, targetSheet: first.targetSheet, query: first.query };
+    }
+    render();
+  });
+  if (q("sql-name")) q("sql-name").oninput = (e) => { state.sqlDraft.name = e.target.value; };
+  if (q("sql-target")) q("sql-target").oninput = (e) => { state.sqlDraft.targetSheet = e.target.value; };
+  if (q("sql-query")) q("sql-query").oninput = (e) => { state.sqlDraft.query = e.target.value; };
+  document.querySelectorAll("[data-sql-load]").forEach((el) => el.onclick = () => {
+    const found = (state.snap.sqlQueries || []).find((x) => x.name === el.dataset.sqlLoad);
+    if (found) {
+      state.sqlDraft = { name: found.name, targetSheet: found.targetSheet, query: found.query };
+      render();
+    }
+  });
+  if (q("btn-sql-run")) q("btn-sql-run").onclick = () => {
+    runCmd("data.sql_run", {
+      name: state.sqlDraft.name,
+      targetSheet: state.sqlDraft.targetSheet,
+      query: state.sqlDraft.query,
+    });
+  };
+  if (q("btn-sql-save")) q("btn-sql-save").onclick = () => {
+    runCmd("data.sql_save", {
+      name: state.sqlDraft.name,
+      targetSheet: state.sqlDraft.targetSheet,
+      query: state.sqlDraft.query,
+    });
+  };
+  if (q("btn-sql-delete")) q("btn-sql-delete").onclick = () => {
+    if (state.sqlDraft.name) runCmd("data.sql_delete", { name: state.sqlDraft.name });
+  };
   document.querySelectorAll("[data-close-drawer]").forEach((el) => el.onclick = () => { state.drawer = null; render(); });
 
   document.querySelectorAll("[data-open-modal]").forEach((el) => {

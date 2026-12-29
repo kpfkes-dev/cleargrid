@@ -1874,6 +1874,166 @@ impl StudioState {
                 self.import_csv_into_sheet(&path)?;
                 msg = format!("Imported {}", path);
             }
+            "data.sql_run" => {
+                let query = payload
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                if query.is_empty() {
+                    return Err("SQL query is empty.".to_owned());
+                }
+                let target_sheet = payload
+                    .get("targetSheet")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("SQL")
+                    .to_owned();
+                let save_name = payload
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_owned();
+                let save_flag = payload.get("save").and_then(Value::as_bool).unwrap_or(false);
+
+                let pkg = self.to_workbook_package();
+                let base_dir = self
+                    .file_path
+                    .as_deref()
+                    .and_then(|p| Path::new(p).parent());
+                let res = legacy_formats::execute_sql_workbook(&pkg, &query, base_dir)
+                    .map_err(|e| e.to_string())?;
+
+                self.push_undo();
+                if !self.sheets_order.iter().any(|s| s == &target_sheet) {
+                    self.sheets_order.push(target_sheet.clone());
+                }
+                let mut ex = self
+                    .extras
+                    .get(&target_sheet)
+                    .cloned()
+                    .unwrap_or_default();
+                ex.raw_cells.clear();
+                ex.meta.clear();
+                for (c, col_name) in res.columns.iter().enumerate() {
+                    ex.raw_cells.insert((0, c as u32), col_name.clone());
+                    let mut m = CellMeta::default();
+                    m.bold = true;
+                    m.border = "bottom".to_owned();
+                    ex.meta.insert((0, c as u32), m);
+                }
+                for (r_idx, row) in res.rows.iter().enumerate() {
+                    let r = (r_idx + 1) as u32;
+                    for (c_idx, val) in row.iter().enumerate() {
+                        let txt = cell_value_to_string(val);
+                        if !txt.is_empty() {
+                            ex.raw_cells.insert((r, c_idx as u32), txt);
+                        }
+                    }
+                }
+                self.extras.insert(target_sheet.clone(), ex);
+                self.active_sheet = target_sheet.clone();
+                self.active_row = 0;
+                self.active_col = 0;
+                self.sel_r0 = 0;
+                self.sel_c0 = 0;
+                self.sel_r1 = res.rows.len() as u32;
+                self.sel_c1 = res.columns.len().saturating_sub(1) as u32;
+                if save_flag && !save_name.is_empty() {
+                    if let Some(existing) = self
+                        .sql_queries
+                        .iter_mut()
+                        .find(|q| q.name.eq_ignore_ascii_case(&save_name))
+                    {
+                        existing.target_sheet = target_sheet.clone();
+                        existing.query = query.clone();
+                    } else {
+                        self.sql_queries.push(SavedSqlQuery {
+                            name: save_name,
+                            target_sheet: target_sheet.clone(),
+                            query: query.clone(),
+                        });
+                    }
+                }
+                self.dirty = true;
+                self.recalc_all();
+                extra_data = Some(json!({
+                    "sheet": target_sheet,
+                    "rows": res.rows.len(),
+                    "cols": res.columns.len(),
+                    "columns": res.columns,
+                }));
+                msg = format!(
+                    "SQL returned {} row(s) x {} col(s) -> {}",
+                    res.rows.len(),
+                    res.columns.len(),
+                    target_sheet
+                );
+            }
+            "data.sql_save" => {
+                let name = payload
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .to_owned();
+                let target_sheet = payload
+                    .get("targetSheet")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("SQL")
+                    .to_owned();
+                let query = payload
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                if name.is_empty() {
+                    return Err("SQL query name is required.".to_owned());
+                }
+                if query.is_empty() {
+                    return Err("SQL query text is required.".to_owned());
+                }
+                if let Some(existing) = self
+                    .sql_queries
+                    .iter_mut()
+                    .find(|q| q.name.eq_ignore_ascii_case(&name))
+                {
+                    existing.name = name.clone();
+                    existing.target_sheet = target_sheet;
+                    existing.query = query;
+                } else {
+                    self.sql_queries.push(SavedSqlQuery {
+                        name: name.clone(),
+                        target_sheet,
+                        query,
+                    });
+                }
+                self.dirty = true;
+                msg = format!("Saved SQL query '{}'", name);
+            }
+            "data.sql_delete" => {
+                let name = payload
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                if name.is_empty() {
+                    return Err("SQL query name is required.".to_owned());
+                }
+                let before = self.sql_queries.len();
+                self.sql_queries.retain(|q| !q.name.eq_ignore_ascii_case(name));
+                if self.sql_queries.len() == before {
+                    return Err(format!("SQL query not found: '{}'", name));
+                }
+                self.dirty = true;
+                msg = format!("Deleted SQL query '{}'", name);
+            }
 
             // === REVIEW ===
             "review.comment_add" => {

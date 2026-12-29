@@ -1,12 +1,17 @@
 use engine_core::{CellCoord, CellError, CellValue, DateSystem, NamedRange};
 use xlsx_io::{
-    diff_cgrid, export_cgrid, import_cgrid, CgridDiffLine, CgridError, PackageKind, SheetModel,
-    WorkbookPackage,
+    diff_cgrid, export_cgrid, import_cgrid, CgridDiffLine, CgridError, PackageKind, SavedSqlQuery,
+    SheetModel, WorkbookPackage,
 };
 
 fn sample_pkg() -> WorkbookPackage {
     let mut pkg = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
     pkg.defined_names.push(NamedRange::workbook("TaxRate", "=0.2"));
+    pkg.sql_queries.push(SavedSqlQuery {
+        name: "Top Sales".to_owned(),
+        target_sheet: "SQL Out".to_owned(),
+        query: "SELECT region, SUM(qty) AS total\nFROM Sales\nGROUP BY region".to_owned(),
+    });
     let mut sh = SheetModel::new("Sheet1");
     sh.merges.push("C1:D1".to_owned());
     sh.hidden_rows.push(5);
@@ -25,6 +30,7 @@ fn cgrid_canonical_round_trip_and_git_diff() {
     let text1 = export_cgrid(&pkg);
     assert!(text1.starts_with("# ClearGrid .cgrid v1\n"));
     assert!(text1.contains("name workbook TaxRate =0.2\n"));
+    assert!(text1.contains("query\tTop Sales\tSQL Out\tSELECT region, SUM(qty) AS total\\nFROM Sales\\nGROUP BY region\n"));
     assert!(text1.contains("A1 n 10\nB1 f A1*2\nB1 v n 20\nA2 s hello\\nworld\\\\ok\n"));
     assert!(!text1.contains('\r')); // strictly LF
 

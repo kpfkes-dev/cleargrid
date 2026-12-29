@@ -21,8 +21,8 @@ use std::path::Path;
 use std::time::Instant;
 use xlsx_io::{
     export_cgrid, import_cgrid, read_package, write_package, CellEntry, CellStyleSpec, ChartAnchor,
-    ChartSeriesSpec, PackageKind, SheetChartSpec, SheetComment, SheetCondRule, SheetModel,
-    WorkbookPackage, ZipLimits,
+    ChartSeriesSpec, PackageKind, SavedSqlQuery, SheetChartSpec, SheetComment, SheetCondRule,
+    SheetModel, WorkbookPackage, ZipLimits,
 };
 
 mod borders;
@@ -251,6 +251,7 @@ pub struct StudioState {
     pub calc_cache: BTreeMap<String, BTreeMap<(u32, u32), CellValue>>,
     pub spill_origins: BTreeMap<String, BTreeMap<(u32, u32), (u32, u32)>>,
     pub named_ranges: Vec<NamedRangeDto>,
+    pub sql_queries: Vec<SavedSqlQuery>,
     pub active_row: u32,
     pub active_col: u32,
     pub sel_r0: u32,

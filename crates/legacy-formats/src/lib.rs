@@ -12,5 +12,8 @@ pub use csv::{
     detect_delimiter, detect_encoding, infer_csv_value, parse_csv, parse_csv_line,
     parse_fixed_width, DetectedEncoding,
 };
-pub use sql_sheet::{execute_sql, is_parquet_magic, SqlError, SqlResult, SqlTable};
+pub use sql_sheet::{
+    execute_sql, execute_sql_with_base_dir, execute_sql_with_tables, execute_sql_workbook,
+    is_parquet_magic, SqlError, SqlResult, SqlTable,
+};
 pub use xml2003::{parse_spreadsheetml_2003, Xml2003Sheet};

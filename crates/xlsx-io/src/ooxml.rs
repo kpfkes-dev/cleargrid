@@ -222,12 +222,22 @@ impl SheetModel {
     }
 }
 
+/// A saved workbook SQL query persisted in `.cgrid` v1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedSqlQuery {
+    pub name: String,
+    pub target_sheet: String,
+    pub query: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkbookPackage {
     pub kind: PackageKind,
     pub date_system: DateSystem,
     pub sheets: Vec<SheetModel>,
     pub defined_names: Vec<NamedRange>,
+    /// Saved SQL queries persisted in `.cgrid` v1.
+    pub sql_queries: Vec<SavedSqlQuery>,
     /// Unknown/unmodeled OOXML parts preserved byte-for-byte on round-trip.
     pub passthrough_parts: BTreeMap<String, Vec<u8>>,
     /// Extra `<[Content_Types].xml>` Override/Default entries preserved verbatim.
@@ -248,6 +258,7 @@ impl WorkbookPackage {
             date_system,
             sheets: Vec::new(),
             defined_names: Vec::new(),
+            sql_queries: Vec::new(),
             passthrough_parts: BTreeMap::new(),
             extra_content_types: Vec::new(),
             extra_workbook_rels: Vec::new(),

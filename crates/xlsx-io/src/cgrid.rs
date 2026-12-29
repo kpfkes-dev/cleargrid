@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use engine_core::{parse_a1_ref, parse_error_code, CellCoord, CellValue, DateSystem, NamedRange};
 
-use crate::ooxml::{CellEntry, PackageKind, SheetModel, WorkbookPackage};
+use crate::ooxml::{CellEntry, PackageKind, SavedSqlQuery, SheetModel, WorkbookPackage};
 
 pub const CGRID_HEADER: &str = "# ClearGrid .cgrid v1";
 
@@ -51,6 +51,21 @@ pub fn export_cgrid(pkg: &WorkbookPackage) -> String {
             "name {scope} {} {}\n",
             escape_str(&nr.name),
             escape_str(&nr.refers_to)
+        ));
+    }
+
+    let mut queries = pkg.sql_queries.clone();
+    queries.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then_with(|| a.target_sheet.cmp(&b.target_sheet))
+    });
+    for q in queries {
+        out.push_str(&format!(
+            "query\t{}\t{}\t{}\n",
+            escape_str(&q.name),
+            escape_str(&q.target_sheet),
+            escape_str(&q.query)
         ));
     }
 
@@ -99,12 +114,40 @@ pub fn import_cgrid(text: &str) -> Result<WorkbookPackage, CgridError> {
     let mut kind = PackageKind::Xlsx;
     let mut date_system = DateSystem::Date1900;
     let mut defined_names: Vec<NamedRange> = Vec::new();
+    let mut sql_queries: Vec<SavedSqlQuery> = Vec::new();
     let mut sheets: Vec<SheetModel> = Vec::new();
     let mut cur_sheet: Option<SheetModel> = None;
 
     for (idx, raw) in lines {
         let line_no = idx + 1;
-        let line = raw.trim();
+        let raw_no_eol = raw.trim_end_matches(['\r', '\n']);
+        if let Some(rest) = raw_no_eol.strip_prefix("query\t") {
+            let mut parts = rest.splitn(3, '\t');
+            let (Some(name_s), Some(target_s), Some(sql_s)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                return Err(CgridError::InvalidLine {
+                    line: line_no,
+                    message: "invalid query record".to_owned(),
+                });
+            };
+            sql_queries.push(SavedSqlQuery {
+                name: unescape_str(name_s).map_err(|m| CgridError::InvalidLine {
+                    line: line_no,
+                    message: m,
+                })?,
+                target_sheet: unescape_str(target_s).map_err(|m| CgridError::InvalidLine {
+                    line: line_no,
+                    message: m,
+                })?,
+                query: unescape_str(sql_s).map_err(|m| CgridError::InvalidLine {
+                    line: line_no,
+                    message: m,
+                })?,
+            });
+            continue;
+        }
+        let line = raw_no_eol.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
@@ -293,6 +336,7 @@ pub fn import_cgrid(text: &str) -> Result<WorkbookPackage, CgridError> {
         date_system,
         sheets,
         defined_names,
+        sql_queries,
         passthrough_parts: BTreeMap::new(),
         extra_content_types: Vec::new(),
         extra_workbook_rels: Vec::new(),

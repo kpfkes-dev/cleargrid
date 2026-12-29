@@ -8,6 +8,7 @@ impl StudioState {
         self.dirty = false;
         self.pr_branch = None;
         self.named_ranges.clear();
+        self.sql_queries.clear();
         self.pivot.open = false;
         self.trace_precedents.clear();
         self.trace_dependents.clear();
@@ -179,7 +180,7 @@ impl StudioState {
         Ok(())
     }
 
-    fn to_workbook_package(&self) -> WorkbookPackage {
+    pub(super) fn to_workbook_package(&self) -> WorkbookPackage {
         let mut sheets = Vec::new();
         for (s_idx, s_name) in self.sheets_order.iter().enumerate() {
             let ex = self.extras.get(s_name).cloned().unwrap_or_default();
@@ -346,6 +347,7 @@ impl StudioState {
             date_system: self.pkg_date_system,
             sheets,
             defined_names: self.pkg_defined_names.clone(),
+            sql_queries: self.sql_queries.clone(),
             passthrough_parts: self.pkg_passthrough_parts.clone(),
             extra_content_types: self.pkg_extra_content_types.clone(),
             extra_workbook_rels: self.pkg_extra_workbook_rels.clone(),
@@ -360,6 +362,7 @@ impl StudioState {
         self.pkg_kind = pkg.kind;
         self.pkg_date_system = pkg.date_system;
         self.pkg_defined_names = pkg.defined_names.clone();
+        self.sql_queries = pkg.sql_queries.clone();
         self.pkg_passthrough_parts = pkg.passthrough_parts.clone();
         self.pkg_extra_content_types = pkg.extra_content_types.clone();
         self.pkg_extra_workbook_rels = pkg.extra_workbook_rels.clone();

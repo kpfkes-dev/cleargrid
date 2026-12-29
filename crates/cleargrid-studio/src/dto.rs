@@ -386,6 +386,14 @@ pub struct CommandInfoDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SavedSqlQueryDto {
+    pub name: String,
+    pub target_sheet: String,
+    pub query: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkbookSnapshotDto {
     pub file_name: String,
     pub file_path: Option<String>,
@@ -419,6 +427,8 @@ pub struct WorkbookSnapshotDto {
     pub cond_rules: Vec<CondRuleDto>,
     pub comments: Vec<CommentDto>,
     pub named_ranges: Vec<NamedRangeDto>,
+    #[serde(default)]
+    pub sql_queries: Vec<SavedSqlQueryDto>,
     pub strokes: Vec<DrawingStrokeDto>,
     pub protected: bool,
     pub zoom: u16,

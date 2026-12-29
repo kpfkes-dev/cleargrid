@@ -283,3 +283,58 @@ fn stdin_json_oracle_mode_remains_compatible() {
         r#"{"type":"number","value":6.0}"#
     );
 }
+
+#[test]
+fn sql_subcommand_runs_join_formats_and_rejects_parquet() {
+    let dir = TempDir::new("sql_cli");
+    let cgrid = dir.path("book.cgrid");
+    let content = "\
+# ClearGrid .cgrid v1
+kind=xlsx
+date_system=1900
+[sheet:Sales]
+A1 s region
+B1 s qty
+A2 s North
+B2 n 10
+A3 s South
+B3 n 4
+A4 s West
+B4 n 7
+A5 s North
+B5 n 5
+[sheet:Regions]
+A1 s region
+B1 s manager
+A2 s North
+B2 s Alice
+A3 s South
+B3 s Bob
+";
+    fs::write(&cgrid, content).expect("write cgrid");
+
+    let query = "SELECT s.region, r.manager, SUM(s.qty) AS total FROM Sales AS s LEFT JOIN Regions AS r ON s.region = r.region GROUP BY s.region, r.manager ORDER BY total DESC LIMIT 3";
+
+    let tsv = run_cli(&["sql", cgrid.to_str().unwrap(), query, "--format", "tsv"]);
+    assert_eq!(tsv.status.code(), Some(0));
+    let tsv_out = String::from_utf8_lossy(&tsv.stdout);
+    assert!(tsv_out.starts_with("region\tmanager\ttotal\nNorth\tAlice\t15\nWest\t\t7\nSouth\tBob\t4"));
+
+    let json = run_cli(&["sql", cgrid.to_str().unwrap(), query, "--format", "json"]);
+    assert_eq!(json.status.code(), Some(0));
+    let json_out = String::from_utf8_lossy(&json.stdout);
+    assert!(json_out.contains("\"columns\":[\"region\",\"manager\",\"total\"]"));
+    assert!(json_out.contains("[\"West\",null,7]"));
+
+    let md = run_cli(&["sql", cgrid.to_str().unwrap(), query, "--format", "markdown"]);
+    assert_eq!(md.status.code(), Some(0));
+    let md_out = String::from_utf8_lossy(&md.stdout);
+    assert!(md_out.contains("| North | Alice | 15 |"));
+    assert!(md_out.contains("| West |  | 7 |"));
+
+    let pq = dir.path("sample.parquet");
+    fs::write(&pq, b"PAR1\x00\xff").expect("write parquet");
+    let pq_out = run_cli(&["sql", pq.to_str().unwrap(), "SELECT * FROM data"]);
+    assert_eq!(pq_out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&pq_out.stderr).contains("Parquet"));
+}
