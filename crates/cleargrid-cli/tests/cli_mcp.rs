@@ -268,3 +268,68 @@ fn mcp_read_write_custom_sheet_s_defaults_rejects_missing_and_persists_to_disk()
     assert_eq!(a1.value, CellValue::Number(42.0));
     assert_eq!(b1.value, CellValue::Number(84.0));
 }
+
+#[test]
+fn mcp_rejects_invalid_formula_and_skips_rewrite_on_empty_or_noop_edits() {
+    let dir = TempDir::new("audit_3_12");
+    let xlsx = dir.path("guard.xlsx");
+    make_sample_xlsx(&xlsx);
+    let orig_bytes = fs::read(&xlsx).unwrap();
+    let sentinel_bytes = b"SENTINEL_UNMODIFIED_MARKER".to_vec();
+
+    let mut child = Command::new(CLI_BIN)
+        .args(["mcp", xlsx.to_str().unwrap(), "--read-write"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn cleargrid-cli mcp --read-write");
+
+    // Overwrite on-disk bytes after load to detect any spurious rewrite on empty/no-op/error patch.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    // Wait until server announces ready on stderr before replacing sentinel.
+    let mut stderr_reader = BufReader::new(child.stderr.take().unwrap());
+    let mut ready_line = String::new();
+    stderr_reader.read_line(&mut ready_line).unwrap();
+    fs::write(&xlsx, &sentinel_bytes).unwrap();
+
+    let mut stdin = child.stdin.take().unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    let mut send_recv = |req: &str| -> String {
+        stdin.write_all(req.as_bytes()).unwrap();
+        stdin.write_all(b"\n").unwrap();
+        stdin.flush().unwrap();
+        let mut buf = String::new();
+        reader.read_line(&mut buf).unwrap();
+        buf
+    };
+
+    // Regression #3: invalid formula syntax rejected without saving or applied:true.
+    let bad_f = send_recv(
+        r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"patch_cells","arguments":{"dry_run":false,"edits":[{"ref":"B2","value":"=SUM("}]}}}"#,
+    );
+    assert!(
+        bad_f.contains("\"isError\":true") && !bad_f.contains("applied\\\":true"),
+        "bad_f={bad_f}"
+    );
+    assert_eq!(fs::read(&xlsx).unwrap(), sentinel_bytes, "must not rewrite file on invalid formula");
+
+    // Regression #12: empty edits list must not rewrite the file.
+    let empty = send_recv(
+        r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"patch_cells","arguments":{"dry_run":false,"edits":[]}}}"#,
+    );
+    assert!(empty.contains("\"isError\":false"), "empty={empty}");
+    assert_eq!(fs::read(&xlsx).unwrap(), sentinel_bytes, "must not rewrite file on empty edits");
+
+    // Regression #12: no-op edit (same value) must not rewrite the file.
+    let noop = send_recv(
+        r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"patch_cells","arguments":{"dry_run":false,"edits":[{"ref":"B2","value":"10"}]}}}"#,
+    );
+    assert!(noop.contains("\"isError\":false"), "noop={noop}");
+    assert_eq!(fs::read(&xlsx).unwrap(), sentinel_bytes, "must not rewrite file on no-op edits");
+
+    // Restore valid bytes and exit cleanly.
+    fs::write(&xlsx, &orig_bytes).unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}

@@ -126,4 +126,13 @@ fn xml_maps_and_agile_encryption_descriptor() {
     assert_eq!(info.spin_count, 100_000);
     assert_eq!(info.salt_value, "BBBB");
     assert_eq!(info.encrypted_key_value, "EEEE");
+
+    // Regression #14: invalid spinCount values must fail instead of silently turning into 0.
+    for bad_spin in ["4294967296", "-1", "notanumber"] {
+        let bad_xml = enc_xml.replace("spinCount=\"100000\"", &format!("spinCount=\"{bad_spin}\""));
+        assert!(
+            parse_agile_encryption_info(&bad_xml).is_err(),
+            "expected error for spinCount={bad_spin}"
+        );
+    }
 }

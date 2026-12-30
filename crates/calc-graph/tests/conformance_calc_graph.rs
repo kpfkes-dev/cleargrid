@@ -192,3 +192,56 @@ fn sum_whole_column_range_without_cache() {
     eng.recalculate_with_handler(&SumHandler);
     assert_eq!(eng.get_value(key(0, 2, 2)), CellValue::Number(20.0));
 }
+
+#[test]
+fn whole_column_self_cycle_is_reported() {
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    eng.add_sheet("Sheet1").unwrap();
+    let a1 = key(0, 1, 1);
+    eng.set_value(key(0, 2, 1), CellValue::number(5.0));
+    eng.set_formula(a1, "=SUM(A:A)").unwrap();
+    let report = eng.recalculate();
+    assert!(
+        !report.cycles.is_empty(),
+        "expected self-cycle for =SUM(A:A) in A1"
+    );
+    assert!(report.cycles.contains(&a1));
+}
+
+#[test]
+fn spill_operator_expands_full_dynamic_array_range() {
+    struct SumHandler;
+    impl calc_graph::FunctionHandler for SumHandler {
+        fn call(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
+            if !name.eq_ignore_ascii_case("SUM") {
+                return None;
+            }
+            let mut total = 0.0;
+            fn acc(v: &CellValue, total: &mut f64) {
+                match v {
+                    CellValue::Number(n) => *total += *n,
+                    CellValue::Array { values, .. } => {
+                        for item in values {
+                            acc(item, total);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for a in args {
+                acc(a, &mut total);
+            }
+            Some(CellValue::number(total))
+        }
+    }
+
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    eng.add_sheet("Sheet1").unwrap();
+    let d1 = key(0, 1, 4);
+    let f1 = key(0, 1, 6);
+    eng.set_formula(d1, "={1,2;3,4}").unwrap();
+    eng.set_formula(f1, "=SUM(D1#)").unwrap();
+    let report = eng.recalculate_with_handler(&SumHandler);
+    assert!(report.cycles.is_empty());
+    assert_eq!(eng.get_value(f1), CellValue::Number(10.0));
+}

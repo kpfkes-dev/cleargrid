@@ -127,6 +127,100 @@ fn count_unquoted(line: &str, delim: char) -> usize {
     count
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CsvError {
+    UnclosedQuote,
+    TrailingCharsAfterQuote,
+}
+
+impl std::fmt::Display for CsvError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnclosedQuote => write!(f, "unclosed quoted field at EOF"),
+            Self::TrailingCharsAfterQuote => {
+                write!(f, "unexpected characters after closing quote")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CsvError {}
+
+/// Strict RFC-4180 CSV parser that rejects trailing characters after a closing quote
+/// (`"x"junk`) and unclosed quotes at EOF.
+pub fn parse_csv_strict(input: &str, delim: char) -> Result<Vec<Vec<String>>, CsvError> {
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut after_quote = false;
+    let mut chars = input.chars().peekable();
+    let mut saw_any = false;
+
+    while let Some(c) = chars.next() {
+        saw_any = true;
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                    after_quote = true;
+                }
+            } else {
+                field.push(c);
+            }
+        } else if after_quote {
+            if c == delim {
+                row.push(std::mem::take(&mut field));
+                after_quote = false;
+            } else if c == '\r' {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+                saw_any = false;
+                after_quote = false;
+            } else if c == '\n' {
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+                saw_any = false;
+                after_quote = false;
+            } else {
+                return Err(CsvError::TrailingCharsAfterQuote);
+            }
+        } else if c == '"' && field.is_empty() {
+            in_quotes = true;
+        } else if c == delim {
+            row.push(std::mem::take(&mut field));
+        } else if c == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            row.push(std::mem::take(&mut field));
+            rows.push(std::mem::take(&mut row));
+            saw_any = false;
+        } else if c == '\n' {
+            row.push(std::mem::take(&mut field));
+            rows.push(std::mem::take(&mut row));
+            saw_any = false;
+        } else {
+            field.push(c);
+        }
+    }
+
+    if in_quotes {
+        return Err(CsvError::UnclosedQuote);
+    }
+    if saw_any || !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
 /// RFC-4180 CSV parser supporting quoted fields, `""` escapes, embedded newlines, and trailing empties.
 pub fn parse_csv(input: &str, delim: char) -> Vec<Vec<String>> {
     let mut rows = Vec::new();

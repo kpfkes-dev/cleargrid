@@ -365,3 +365,28 @@ fn non_default_sheet_s_defaults_and_rejects_missing_sheet() {
         Err(BridgeError::SheetNotFound)
     );
 }
+
+#[test]
+fn patch_cells_rejects_invalid_formula_syntax_without_mutating() {
+    let mut s = build_sample_pnl();
+    s.set_mode(PermissionMode::ReadWrite);
+    let before = s.list_cells();
+
+    let res = s.patch_cells(
+        None,
+        &[PatchEdit {
+            cell_ref: "B2".to_owned(),
+            value: Some("=SUM(".to_owned()),
+        }],
+        false,
+    );
+    assert_eq!(res, Err(BridgeError::InvalidParams));
+    assert_eq!(s.list_cells(), before);
+
+    // Direct JSON-RPC must also return an error and never emit applied:true.
+    let rpc = s.handle_jsonrpc(
+        r#"{"jsonrpc":"2.0","id":77,"method":"patch_cells","params":{"dry_run":false,"edits":[{"ref":"B2","value":"=SUM("}]}}"#,
+    );
+    assert!(rpc.contains("\"error\"") && !rpc.contains("\"applied\":true"), "rpc={rpc}");
+    assert_eq!(s.list_cells(), before);
+}

@@ -1,7 +1,7 @@
 use engine_core::{CellCoord, CellError, CellValue, DateSystem, NamedRange};
 use xlsx_io::{
     diff_cgrid, export_cgrid, import_cgrid, CgridDiffLine, CgridError, PackageKind, SavedSqlQuery,
-    SheetModel, WorkbookPackage,
+    SheetComment, SheetModel, WorkbookPackage,
 };
 
 fn sample_pkg() -> WorkbookPackage {
@@ -20,6 +20,18 @@ fn sample_pkg() -> WorkbookPackage {
     sh.set_cell(CellCoord::new(1, 1).unwrap(), CellValue::Number(10.0), None);
     sh.set_cell(CellCoord::new(3, 1).unwrap(), CellValue::Bool(true), None);
     sh.set_cell(CellCoord::new(4, 1).unwrap(), CellValue::Error(CellError::Div0), None);
+    // Regression #9: preserve trailing spaces in text values across round-trip.
+    sh.set_cell(
+        CellCoord::new(5, 1).unwrap(),
+        CellValue::Text("trailing   ".to_owned()),
+        None,
+    );
+    // Regression #10: serialize and restore SheetModel.comments.
+    sh.comments.push(SheetComment {
+        cell: "A1".to_owned(),
+        author: "Reviewer".to_owned(),
+        text: "Check value\tnow ".to_owned(),
+    });
     pkg.sheets.push(sh);
     pkg
 }

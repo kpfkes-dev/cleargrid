@@ -87,6 +87,12 @@ fn rejects_excessive_nesting_depth_without_stack_overflow() {
     let deep_unary = format!("={}1", "-".repeat(1_000));
     assert!(matches!(parse_formula(&deep_unary), Err(ParseError::Syntax(_))));
 
+    // Regression #1: postfix `%` chains must enforce MAX_PARSE_DEPTH.
+    let deep_percent = format!("=1{}", "%".repeat(129));
+    assert!(matches!(parse_formula(&deep_percent), Err(ParseError::Syntax(_))));
+    let ok_percent = format!("=1{}", "%".repeat(128));
+    assert!(parse_formula(&ok_percent).is_ok());
+
     // Reasonable nesting within MAX_PARSE_DEPTH still parses.
     let ok_parens = format!("={}1{}", "(".repeat(32), ")".repeat(32));
     assert!(parse_formula(&ok_parens).is_ok());

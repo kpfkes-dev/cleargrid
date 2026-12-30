@@ -171,6 +171,10 @@ pub trait EvalContext {
     ) -> Option<Vec<(CellCoord, CellValue)>> {
         None
     }
+    /// Returns the spilled output range anchored at `(sheet, coord)` when present.
+    fn get_spill_range(&self, _sheet: usize, _coord: CellCoord) -> Option<CellRange1> {
+        None
+    }
 }
 
 /// Strips any leading repeated `_xlfn.` / `_xlws.` prefixes (ASCII case-insensitive).
@@ -401,6 +405,18 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
             CellValue::array(r_count, c_count, flat).unwrap_or(CellValue::Error(CellError::Value))
         }
         Expr::Unary { op, expr } => {
+            if *op == UnaryOp::Spill {
+                if let Expr::CellRef { sheet, cell } = expr.as_ref() {
+                    let sh = match resolve_sheet_prefix(sheet, ctx) {
+                        Ok(s) => s,
+                        Err(e) => return CellValue::Error(e),
+                    };
+                    if let Some(range) = ctx.get_spill_range(sh, cell.coord) {
+                        return eval_range_values(sh, range, ctx);
+                    }
+                    return ctx.get_cell(sh, cell.coord);
+                }
+            }
             let v = eval_expr(expr, ctx);
             if let CellValue::Error(e) = v {
                 return CellValue::Error(e);
@@ -650,6 +666,28 @@ fn extract_ref_rect(expr: &Expr, ctx: &dyn EvalContext) -> Result<(usize, CellRa
         Expr::StructuredRef { table, specifier } => ctx
             .resolve_structured_ref(table.as_deref(), specifier)
             .ok_or(CellError::Ref),
+        Expr::Unary {
+            op: UnaryOp::Spill,
+            expr,
+        } => match expr.as_ref() {
+            Expr::CellRef { sheet, cell } => {
+                let sh = resolve_sheet_prefix(sheet, ctx)?;
+                if let Some(range) = ctx.get_spill_range(sh, cell.coord) {
+                    Ok((sh, range.normalized()))
+                } else {
+                    Ok((
+                        sh,
+                        CellRange1::new(
+                            cell.coord.row,
+                            cell.coord.col,
+                            cell.coord.row,
+                            cell.coord.col,
+                        ),
+                    ))
+                }
+            }
+            _ => Err(CellError::Value),
+        },
         _ => Err(CellError::Value),
     }
 }
@@ -834,6 +872,30 @@ fn eval_filtered_arg(
                 ),
                 None => CellValue::Error(CellError::Ref),
             }
+        }
+        Expr::Unary {
+            op: UnaryOp::Spill,
+            expr: inner,
+        } => {
+            if let Expr::CellRef { sheet, cell } = inner.as_ref() {
+                let sh = match resolve_sheet_prefix(sheet, ctx) {
+                    Ok(s) => s,
+                    Err(e) => return CellValue::Error(e),
+                };
+                if let Some(range) = ctx.get_spill_range(sh, cell.coord) {
+                    return eval_filtered_range(
+                        sh,
+                        range,
+                        skip_hidden_all,
+                        skip_hidden_filter,
+                        skip_nested_subtotal,
+                        skip_nested_aggregate,
+                        ignore_errors,
+                        ctx,
+                    );
+                }
+            }
+            eval_arg_expr(expr, ctx)
         }
         Expr::Binary {
             op: BinaryOp::Union,

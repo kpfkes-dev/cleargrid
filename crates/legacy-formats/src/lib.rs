@@ -10,7 +10,7 @@ pub mod xml2003;
 pub use binary::{decode_biff8_record, decode_rk, decode_xlsb_id, decode_xlsb_len, parse_ods_value};
 pub use csv::{
     detect_delimiter, detect_encoding, infer_csv_value, parse_csv, parse_csv_line,
-    parse_fixed_width, DetectedEncoding,
+    parse_csv_strict, parse_fixed_width, CsvError, DetectedEncoding,
 };
 pub use sql_sheet::{
     execute_sql, execute_sql_with_base_dir, execute_sql_with_tables, execute_sql_workbook,

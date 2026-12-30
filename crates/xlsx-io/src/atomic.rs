@@ -10,7 +10,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Atomically writes `bytes` to `path` via a sibling temporary file, `sync_all()`, and `rename()`.
+/// If `path` is a symbolic link, resolves its target first so the symlink itself is preserved.
 pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let resolved = if fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        fs::canonicalize(path)?
+    } else {
+        path.to_path_buf()
+    };
+    let path = resolved.as_path();
+
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

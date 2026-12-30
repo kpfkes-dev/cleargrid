@@ -19,7 +19,7 @@ use std::path::Path;
 use engine_core::{CellCoord, CellValue, Col0, Row0};
 use xlsx_io::{SheetModel, WorkbookPackage};
 
-use crate::csv::{detect_delimiter, infer_csv_value, parse_csv};
+use crate::csv::{detect_delimiter, infer_csv_value, parse_csv_strict};
 
 /// Errors produced by the native SQL sheet engine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,7 +183,8 @@ impl SqlTable {
         }
         let clean = csv.strip_prefix('\u{feff}').unwrap_or(csv);
         let delim = detect_delimiter(clean);
-        let mut parsed = parse_csv(clean, delim)
+        let mut parsed = parse_csv_strict(clean, delim)
+            .map_err(|e| SqlError::Syntax(e.to_string()))?
             .into_iter()
             .filter(|r| r.iter().any(|f| !f.trim().is_empty()));
         let Some(columns) = parsed.next() else {
@@ -241,7 +242,8 @@ impl SqlTable {
         } else {
             detect_delimiter(header_clean)
         };
-        let columns = parse_csv(header_clean, delim)
+        let columns = parse_csv_strict(header_clean, delim)
+            .map_err(|e| SqlError::Syntax(e.to_string()))?
             .into_iter()
             .next()
             .unwrap_or_default();
@@ -251,7 +253,11 @@ impl SqlTable {
         while read_csv_record(&mut reader, &mut buf)? {
             let trimmed = buf.trim_end_matches(['\r', '\n']);
             if !trimmed.trim().is_empty() {
-                if let Some(fields) = parse_csv(trimmed, delim).into_iter().next() {
+                if let Some(fields) = parse_csv_strict(trimmed, delim)
+                    .map_err(|e| SqlError::Syntax(e.to_string()))?
+                    .into_iter()
+                    .next()
+                {
                     if fields.iter().any(|f| !f.trim().is_empty()) {
                         let mut row = Vec::with_capacity(col_count);
                         for i in 0..col_count {
@@ -353,22 +359,55 @@ impl SqlTable {
 
 fn read_csv_record(reader: &mut impl BufRead, buf: &mut String) -> Result<bool, SqlError> {
     buf.clear();
+    let mut raw: Vec<u8> = Vec::new();
+    let mut in_quotes = false;
     let mut read_any = false;
-    let mut quote_count = 0usize;
     loop {
-        let start = buf.len();
-        let n = reader
-            .read_line(buf)
-            .map_err(|e| SqlError::Io(e.to_string()))?;
-        if n == 0 {
-            return Ok(read_any);
+        let available = reader.fill_buf().map_err(|e| SqlError::Io(e.to_string()))?;
+        if available.is_empty() {
+            break;
         }
-        read_any = true;
-        quote_count += buf[start..].bytes().filter(|&b| b == b'"').count();
-        if quote_count % 2 == 0 {
-            return Ok(true);
+        let mut consumed = 0usize;
+        let mut done = false;
+        let mut saw_cr = false;
+        while consumed < available.len() {
+            let b = available[consumed];
+            consumed += 1;
+            read_any = true;
+            if b == b'"' {
+                in_quotes = !in_quotes;
+                raw.push(b);
+            } else if !in_quotes && b == b'\n' {
+                raw.push(b);
+                done = true;
+                break;
+            } else if !in_quotes && b == b'\r' {
+                raw.push(b);
+                saw_cr = true;
+                done = true;
+                break;
+            } else {
+                raw.push(b);
+            }
+        }
+        reader.consume(consumed);
+        if done {
+            if saw_cr {
+                let next = reader.fill_buf().map_err(|e| SqlError::Io(e.to_string()))?;
+                if next.first() == Some(&b'\n') {
+                    raw.push(b'\n');
+                    reader.consume(1);
+                }
+            }
+            break;
         }
     }
+    if !read_any {
+        return Ok(false);
+    }
+    let s = String::from_utf8(raw).map_err(|e| SqlError::Io(e.to_string()))?;
+    buf.push_str(&s);
+    Ok(true)
 }
 
 fn sheet_cell_value(sheet: &SheetModel, r0: u32, c0: u32) -> CellValue {
