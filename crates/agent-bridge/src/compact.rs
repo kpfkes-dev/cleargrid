@@ -13,8 +13,8 @@ use auditing_views::{
 use calc_graph::{CalcConfig, CalcEngine, CellKey};
 use engine_core::{
     col_index_to_label, format_sheet_name, parse_a1_ref, parse_error_code, resolve_r1c1_ref,
-    round_to_15_sig_digits, unescape_sheet_name, CellCoord, CellRange1, CellValue, NamedRange,
-    TableDef,
+    round_to_15_sig_digits, unescape_sheet_name, CellCoord, CellError, CellRange1, CellValue,
+    NamedRange, TableDef,
 };
 use functions_core::CoreFunctions;
 
@@ -843,8 +843,23 @@ impl BridgeSession {
         // Normalize and validate every edit before doing any simulation or mutation.
         let mut normalized_edits: Vec<(String, String, Option<String>)> =
             Vec::with_capacity(edits.len());
+        let mut formula_probe = CalcEngine::new(CalcConfig::default());
+        let probe_sheet = formula_probe
+            .add_sheet("_")
+            .map_err(|_| BridgeError::InvalidParams)?;
+        let probe_key = CellKey::new(
+            probe_sheet,
+            CellCoord::new(1, 1).map_err(|_| BridgeError::InvalidParams)?,
+        );
         for edit in edits {
             Self::validate_ref(&edit.cell_ref)?;
+            if let Some(val) = edit.value.as_deref() {
+                if val.trim_start().starts_with('=') {
+                    formula_probe
+                        .set_formula(probe_key, val)
+                        .map_err(|_| BridgeError::InvalidParams)?;
+                }
+            }
             let (opt_sh, a1_part) = split_optional_sheet(edit.cell_ref.trim());
             let parsed = parse_a1_ref(&a1_part).map_err(|_| BridgeError::InvalidParams)?;
             let upper_a1 = parsed.coord.format_a1();
@@ -1019,6 +1034,7 @@ impl BridgeSession {
         }
 
         let mut tracked_keys: Vec<(String, String, CellKey, bool)> = Vec::new();
+        let mut formula_parse_errors: BTreeMap<String, String> = BTreeMap::new();
         for (sh_name, entries) in &grouped {
             let Some(&sh_idx) = sheet_indices.get(sh_name) else {
                 continue;
@@ -1031,7 +1047,13 @@ impl BridgeSession {
                 let upper_a1 = parsed.coord.format_a1();
                 let is_formula = raw.trim_start().starts_with('=');
                 if is_formula {
-                    let _ = engine.set_formula(key, raw);
+                    if engine.set_formula(key, raw).is_err() {
+                        engine.set_value(key, CellValue::Error(CellError::Value));
+                        formula_parse_errors.insert(
+                            format_canonical_loc(sh_name, &upper_a1),
+                            CellError::Value.as_str().to_owned(),
+                        );
+                    }
                 } else {
                     engine.set_value(key, parse_literal_value(raw));
                 }
@@ -1046,8 +1068,14 @@ impl BridgeSession {
         let mut eval_errors = Vec::new();
 
         for (sh_name, upper_a1, key, is_formula) in tracked_keys {
-            let v = engine.get_value(key);
             let loc = format_canonical_loc(&sh_name, &upper_a1);
+            if let Some(err_str) = formula_parse_errors.get(&loc) {
+                formula_locs.insert(loc.clone());
+                eval_errors.push((sh_name, upper_a1, err_str.clone()));
+                values.insert(loc, err_str.clone());
+                continue;
+            }
+            let v = engine.get_value(key);
             if is_formula {
                 formula_locs.insert(loc.clone());
                 if let CellValue::Error(e) = &v {

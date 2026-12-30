@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use engine_core::{parse_a1_ref, parse_error_code, CellCoord, CellValue, DateSystem, NamedRange};
 
-use crate::ooxml::{CellEntry, PackageKind, SavedSqlQuery, SheetModel, WorkbookPackage};
+use crate::ooxml::{CellEntry, PackageKind, SavedSqlQuery, SheetComment, SheetModel, WorkbookPackage};
 
 pub const CGRID_HEADER: &str = "# ClearGrid .cgrid v1";
 
@@ -83,6 +83,14 @@ pub fn export_cgrid(pkg: &WorkbookPackage) -> String {
         for c in &sh.hidden_cols {
             out.push_str(&format!("hide_col {c}\n"));
         }
+        for c in &sh.comments {
+            out.push_str(&format!(
+                "comment\t{}\t{}\t{}\n",
+                escape_str(&c.cell),
+                escape_str(&c.author),
+                escape_str(&c.text)
+            ));
+        }
         for (coord, cell) in &sh.cells {
             let r = coord.format_a1();
             if let Some(formula) = &cell.formula {
@@ -147,10 +155,43 @@ pub fn import_cgrid(text: &str) -> Result<WorkbookPackage, CgridError> {
             });
             continue;
         }
-        let line = raw_no_eol.trim();
-        if line.is_empty() || line.starts_with('#') {
+        if let Some(rest) = raw_no_eol.strip_prefix("comment\t") {
+            let Some(sheet) = cur_sheet.as_mut() else {
+                return Err(CgridError::InvalidLine {
+                    line: line_no,
+                    message: "comment record outside [sheet:...]".to_owned(),
+                });
+            };
+            let mut parts = rest.splitn(3, '\t');
+            let (Some(cell_s), Some(author_s), Some(text_s)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                return Err(CgridError::InvalidLine {
+                    line: line_no,
+                    message: "invalid comment record".to_owned(),
+                });
+            };
+            sheet.comments.push(SheetComment {
+                cell: unescape_str(cell_s).map_err(|m| CgridError::InvalidLine {
+                    line: line_no,
+                    message: m,
+                })?,
+                author: unescape_str(author_s).map_err(|m| CgridError::InvalidLine {
+                    line: line_no,
+                    message: m,
+                })?,
+                text: unescape_str(text_s).map_err(|m| CgridError::InvalidLine {
+                    line: line_no,
+                    message: m,
+                })?,
+            });
             continue;
         }
+        let line_trim_start = raw_no_eol.trim_start();
+        if line_trim_start.is_empty() || line_trim_start.starts_with('#') {
+            continue;
+        }
+        let line = raw_no_eol.trim();
         if let Some(k) = line.strip_prefix("kind=") {
             kind = match k.trim() {
                 "xlsx" => PackageKind::Xlsx,
@@ -258,8 +299,8 @@ pub fn import_cgrid(text: &str) -> Result<WorkbookPackage, CgridError> {
             continue;
         }
 
-        // Parse `<REF> <tag> <payload>`
-        let Some((cell_ref, after_ref)) = line.split_once(' ') else {
+        // Parse `<REF> <tag> <payload>` without trimming trailing spaces on text payloads.
+        let Some((cell_ref, after_ref)) = line_trim_start.split_once(' ') else {
             return Err(CgridError::InvalidLine {
                 line: line_no,
                 message: "missing cell kind".to_owned(),

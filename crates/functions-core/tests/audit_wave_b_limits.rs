@@ -115,6 +115,37 @@ fn workday_uses_o1_math_and_bounds_check() {
         ),
         Some(CellValue::number(41711.0))
     );
+
+    // Regression #6: extreme holiday serials (f64::MAX) must return #NUM! without panic
+    // in both 1900 and 1904 date systems for WORKDAY and WORKDAY.INTL.
+    use calc_graph::FunctionHandler;
+    for date_1904 in [false, true] {
+        assert_eq!(
+            CoreFunctions.call_with_date_system(
+                "WORKDAY",
+                &[
+                    CellValue::number(41712.0),
+                    CellValue::number(1.0),
+                    CellValue::number(f64::MAX),
+                ],
+                date_1904,
+            ),
+            Some(CellValue::Error(CellError::Num))
+        );
+        assert_eq!(
+            CoreFunctions.call_with_date_system(
+                "WORKDAY.INTL",
+                &[
+                    CellValue::number(41712.0),
+                    CellValue::number(1.0),
+                    CellValue::number(1.0),
+                    CellValue::number(f64::MAX),
+                ],
+                date_1904,
+            ),
+            Some(CellValue::Error(CellError::Num))
+        );
+    }
 }
 
 #[test]

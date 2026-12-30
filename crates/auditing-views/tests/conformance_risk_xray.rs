@@ -133,3 +133,54 @@ fn risk_xray_ignores_string_literals_and_structured_table_refs() {
     assert_eq!(r2.volatile_formulas, 1, "findings={:?}", r2.findings);
     assert_eq!(r2.error_cells, 1, "findings={:?}", r2.findings);
 }
+
+#[test]
+fn risk_xray_cross_sheet_cycle_and_quoted_volatile_sheet_name() {
+    // Regression #2: preserve sheet qualifier in extract_refs so cross-sheet cycles are detected.
+    let cycle_sheets = vec![
+        RiskSheetInput {
+            name: "First".to_owned(),
+            hidden: false,
+            cells: vec![("A1".into(), "='Second'!B2".into())],
+        },
+        RiskSheetInput {
+            name: "Second".to_owned(),
+            hidden: false,
+            cells: vec![("B2".into(), "=First!A1".into())],
+        },
+    ];
+    let cycle_report = audit_workbook_risk(&cycle_sheets);
+    assert!(
+        cycle_report.circular_refs >= 1,
+        "expected cross-sheet cycle, findings={:?}",
+        cycle_report.findings
+    );
+    assert!(cycle_report
+        .findings
+        .iter()
+        .any(|f| f.category == "circular_ref" && f.location == "First!A1"));
+    assert!(cycle_report
+        .findings
+        .iter()
+        .any(|f| f.category == "circular_ref" && f.location == "Second!B2"));
+
+    // Regression #11: ignore single-quoted sheet names like `'NOW('!A1` when scanning for volatile fns.
+    let quoted_sheet = vec![
+        RiskSheetInput {
+            name: "NOW(".to_owned(),
+            hidden: false,
+            cells: vec![("A1".into(), "42".into())],
+        },
+        RiskSheetInput {
+            name: "Main".to_owned(),
+            hidden: false,
+            cells: vec![("A1".into(), "='NOW('!A1".into())],
+        },
+    ];
+    let q_report = audit_workbook_risk(&quoted_sheet);
+    assert_eq!(
+        q_report.volatile_formulas, 0,
+        "sheet name must not trigger volatile finding: {:?}",
+        q_report.findings
+    );
+}

@@ -115,12 +115,23 @@ impl Parser {
 
     fn parse_unary_or_postfix(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_unary()?;
+        let mut count = 0usize;
         while matches!(self.peek().kind, TokenKind::Percent) {
             self.bump();
+            if let Err(err) = self.enter_depth() {
+                for _ in 0..count {
+                    self.leave_depth();
+                }
+                return Err(err);
+            }
+            count += 1;
             expr = Expr::Unary {
                 op: UnaryOp::Percent,
                 expr: Box::new(expr),
             };
+        }
+        for _ in 0..count {
+            self.leave_depth();
         }
         Ok(expr)
     }

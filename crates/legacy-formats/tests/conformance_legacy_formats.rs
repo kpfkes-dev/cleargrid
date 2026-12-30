@@ -3,8 +3,8 @@
 use engine_core::{CellError, CellValue};
 use legacy_formats::{
     decode_biff8_record, decode_rk, decode_xlsb_id, decode_xlsb_len, detect_delimiter,
-    detect_encoding, infer_csv_value, parse_csv, parse_fixed_width, parse_ods_value,
-    parse_spreadsheetml_2003, DetectedEncoding,
+    detect_encoding, infer_csv_value, parse_csv, parse_csv_strict, parse_fixed_width,
+    parse_ods_value, parse_spreadsheetml_2003, CsvError, DetectedEncoding,
 };
 
 #[test]
@@ -34,6 +34,16 @@ fn csv_encoding_delimiter_quoting_and_fixed_width() {
     assert_eq!(infer_csv_value("true"), CellValue::Bool(true));
     assert_eq!(infer_csv_value(""), CellValue::Empty);
     assert_eq!(infer_csv_value("NaN"), CellValue::Text("NaN".into()));
+
+    // Regression #7: strict CSV rejects trailing junk after closing quote and unclosed quote at EOF.
+    assert_eq!(
+        parse_csv_strict("\"x\"junk,2", ','),
+        Err(CsvError::TrailingCharsAfterQuote)
+    );
+    assert_eq!(
+        parse_csv_strict("\"unclosed", ','),
+        Err(CsvError::UnclosedQuote)
+    );
 }
 
 #[test]

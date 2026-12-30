@@ -124,6 +124,7 @@ struct GraphEvalCtx<'a> {
     formulas: &'a BTreeMap<CellKey, FormulaEntry>,
     hidden_rows: &'a BTreeMap<usize, BTreeSet<u32>>,
     filter_hidden_rows: &'a BTreeMap<usize, BTreeSet<u32>>,
+    spill_owned: &'a BTreeMap<CellKey, Vec<CellKey>>,
     active_sheet: usize,
     current: CellCoord,
     handler: Option<&'a dyn FunctionHandler>,
@@ -209,6 +210,22 @@ impl<'a> EvalContext for GraphEvalCtx<'a> {
         range: CellRange1,
     ) -> Option<Vec<(CellCoord, CellValue)>> {
         Some(self.workbook.sheet(sheet)?.cells_in_range(range))
+    }
+
+    fn get_spill_range(&self, sheet: usize, coord: CellCoord) -> Option<CellRange1> {
+        let anchor = CellKey::new(sheet, coord);
+        let owned = self.spill_owned.get(&anchor)?;
+        let mut min_r = coord.row;
+        let mut max_r = coord.row;
+        let mut min_c = coord.col;
+        let mut max_c = coord.col;
+        for k in owned {
+            min_r = min_r.min(k.coord.row);
+            max_r = max_r.max(k.coord.row);
+            min_c = min_c.min(k.coord.col);
+            max_c = max_c.max(k.coord.col);
+        }
+        Some(CellRange1::new(min_r, min_c, max_r, max_c))
     }
 }
 
@@ -460,6 +477,19 @@ impl CalcEngine {
         collect_precedents(&ast, key.sheet, Some(key.coord), &self.workbook, &mut refs);
         collect_whole_col_ranges(&ast, key.sheet, &self.workbook, &mut watched_ranges);
         if !watched_ranges.is_empty() {
+            // Register self-cycle when a whole-column formula lies inside its own watched range.
+            if watched_ranges.iter().any(|&(sh, range)| {
+                if sh != key.sheet {
+                    return false;
+                }
+                let n = range.normalized();
+                key.coord.row >= n.start_row
+                    && key.coord.row <= n.end_row
+                    && key.coord.col >= n.start_col
+                    && key.coord.col <= n.end_col
+            }) {
+                refs.insert(key);
+            }
             for &fk in self.formulas.keys() {
                 if fk == key {
                     continue;
@@ -735,6 +765,7 @@ impl CalcEngine {
                 formulas: &self.formulas,
                 hidden_rows: &self.hidden_rows,
                 filter_hidden_rows: &self.filter_hidden_rows,
+                spill_owned: &self.spill_owned,
                 active_sheet: key.sheet,
                 current: key.coord,
                 handler,

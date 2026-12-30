@@ -307,6 +307,10 @@ pub fn audit_workbook_risk_with_errors(
 
     // Dependency graph for cycle detection: `"Sheet!A1"` -> set of `"Sheet!B1"`.
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let sheet_names: BTreeMap<String, String> = sheets
+        .iter()
+        .map(|s| (s.name.to_ascii_lowercase(), s.name.clone()))
+        .collect();
 
     for sh in sheets {
         if sh.hidden {
@@ -348,7 +352,9 @@ pub fn audit_workbook_risk_with_errors(
             formula_count += 1;
 
             let body_no_strings = strip_string_literals(&trimmed[1..]);
+            let body_no_quoted = strip_single_quoted_names(&body_no_strings);
             let upper_no_strings = body_no_strings.to_ascii_uppercase();
+            let upper_no_quoted = body_no_quoted.to_ascii_uppercase();
 
             // 2. Inline error codes inside formula (ignoring string literals)
             if let Some(&err) = ERROR_CODES.iter().find(|&&c| upper_no_strings.contains(c)) {
@@ -362,8 +368,8 @@ pub fn audit_workbook_risk_with_errors(
                 });
             }
 
-            // 3. Volatile functions (ignoring string literals)
-            if let Some(vf) = find_called_fn(&upper_no_strings, VOLATILE_FNS) {
+            // 3. Volatile functions (ignoring string literals and single-quoted sheet names)
+            if let Some(vf) = find_called_fn(&upper_no_quoted, VOLATILE_FNS) {
                 volatile_formulas += 1;
                 findings.push(RiskFinding {
                     severity: RiskSeverity::Warning,
@@ -377,7 +383,7 @@ pub fn audit_workbook_risk_with_errors(
             let has_ext_book = has_external_workbook_ref(&body_no_strings);
             let has_url =
                 upper_no_strings.contains("HTTP://") || upper_no_strings.contains("HTTPS://");
-            let net_fn = find_called_fn(&upper_no_strings, NETWORK_FNS);
+            let net_fn = find_called_fn(&upper_no_quoted, NETWORK_FNS);
             if has_ext_book || has_url || net_fn.is_some() {
                 external_links += 1;
                 findings.push(RiskFinding {
@@ -400,7 +406,7 @@ pub fn audit_workbook_risk_with_errors(
             }
 
             // 6. Collect same-sheet/cross-sheet edges for cycle detection
-            let deps = extract_refs(&sh.name, &trimmed[1..]);
+            let deps = extract_refs(&sh.name, &trimmed[1..], &sheet_names);
             if !deps.is_empty() {
                 edges.insert(loc, deps);
             }
@@ -492,6 +498,32 @@ fn strip_string_literals(body: &str) -> String {
         } else if ch == '"' {
             in_str = true;
             out.push('"');
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Replaces the contents of Excel single-quoted sheet names (`'...'`, with `''` escapes)
+/// with empty quotes `''` so lexical function scans ignore sheet names like `'NOW('!A1`.
+fn strip_single_quoted_names(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
+    let mut in_quoted = false;
+    while let Some(ch) = chars.next() {
+        if in_quoted {
+            if ch == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    chars.next();
+                } else {
+                    in_quoted = false;
+                    out.push('\'');
+                }
+            }
+        } else if ch == '\'' {
+            in_quoted = true;
+            out.push('\'');
         } else {
             out.push(ch);
         }
@@ -627,52 +659,180 @@ fn has_magic_number(body: &str) -> bool {
     false
 }
 
-fn extract_refs(default_sheet: &str, body: &str) -> BTreeSet<String> {
+fn canonical_sheet(name: &str, sheet_names: &BTreeMap<String, String>) -> String {
+    sheet_names
+        .get(&name.to_ascii_lowercase())
+        .cloned()
+        .unwrap_or_else(|| name.to_owned())
+}
+
+fn try_parse_cell_ref(body: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = body.as_bytes();
+    let mut i = start;
+    if bytes.get(i) == Some(&b'$') {
+        i += 1;
+    }
+    let col_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        i += 1;
+    }
+    let col_end = i;
+    if col_end == col_start || col_end - col_start > 3 {
+        return None;
+    }
+    if bytes.get(i) == Some(&b'$') {
+        i += 1;
+    }
+    let row_start = i;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    let row_end = i;
+    if row_end == row_start {
+        return None;
+    }
+    let next_ok = i >= bytes.len()
+        || !(bytes[i].is_ascii_alphanumeric() || bytes[i] == b'(' || bytes[i] == b'_');
+    if !next_ok {
+        return None;
+    }
+    let clean: String = body[col_start..row_end]
+        .chars()
+        .filter(|c| *c != '$')
+        .collect::<String>()
+        .to_ascii_uppercase();
+    Some((clean, row_end))
+}
+
+fn extract_refs(
+    default_sheet: &str,
+    body: &str,
+    sheet_names: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let bytes = body.as_bytes();
     let mut i = 0;
-    let mut in_str = false;
+    let mut active_range_sheet: Option<String> = None;
+
     while i < bytes.len() {
         if bytes[i] == b'"' {
-            in_str = !in_str;
+            active_range_sheet = None;
             i += 1;
-            continue;
-        }
-        if !in_str && (bytes[i].is_ascii_alphabetic() || bytes[i] == b'$') {
-            let start = i;
-            if bytes[i] == b'$' {
-                i += 1;
-            }
-            let col_start = i;
-            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-                i += 1;
-            }
-            let col_end = i;
-            if col_end > col_start && col_end - col_start <= 3 {
-                if i < bytes.len() && bytes[i] == b'$' {
+            while i < bytes.len() {
+                if bytes[i] == b'"' {
                     i += 1;
+                    if bytes.get(i) == Some(&b'"') {
+                        i += 1;
+                        continue;
+                    }
+                    break;
                 }
-                let row_start = i;
-                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                    i += 1;
-                }
-                let row_end = i;
-                let prev_ok = start == 0
-                    || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_');
-                let next_ok =
-                    i >= bytes.len() || !(bytes[i].is_ascii_alphanumeric() || bytes[i] == b'(');
-                if row_end > row_start && prev_ok && next_ok {
-                    let clean: String = body[col_start..row_end]
-                        .chars()
-                        .filter(|c| *c != '$')
-                        .collect::<String>()
-                        .to_ascii_uppercase();
-                    out.insert(format!("{default_sheet}!{clean}"));
-                }
+                i += 1;
             }
             continue;
         }
-        i += 1;
+
+        if bytes[i] == b'\'' {
+            let mut j = i + 1;
+            let mut raw = String::new();
+            let mut closed = false;
+            while j < bytes.len() {
+                if bytes[j] == b'\'' {
+                    if bytes.get(j + 1) == Some(&b'\'') {
+                        raw.push('\'');
+                        j += 2;
+                        continue;
+                    }
+                    j += 1;
+                    closed = true;
+                    break;
+                }
+                if let Some(ch) = body[j..].chars().next() {
+                    raw.push(ch);
+                    j += ch.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            if closed && bytes.get(j) == Some(&b'!') {
+                j += 1;
+                if let Some((cell, next_i)) = try_parse_cell_ref(body, j) {
+                    if !raw.contains('[') {
+                        let sh = canonical_sheet(&raw, sheet_names);
+                        out.insert(format!("{sh}!{cell}"));
+                        active_range_sheet = Some(sh);
+                    } else {
+                        active_range_sheet = None;
+                    }
+                    i = next_i;
+                    continue;
+                }
+                active_range_sheet = None;
+                i = j;
+                continue;
+            }
+            active_range_sheet = None;
+            i = j;
+            continue;
+        }
+
+        if let Some(ch) = body[i..].chars().next() {
+            if ch.is_alphanumeric() || ch == '$' || ch == '_' {
+                let start = i;
+                let mut j = i;
+                while let Some(c) = body[j..].chars().next() {
+                    if c.is_alphanumeric() || matches!(c, '_' | '.') {
+                        j += c.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                if bytes.get(j) == Some(&b'!') && j > start {
+                    let raw_sheet = &body[start..j];
+                    let prev_is_bracket = start > 0 && bytes[start - 1] == b']';
+                    j += 1;
+                    if let Some((cell, next_i)) = try_parse_cell_ref(body, j) {
+                        if !prev_is_bracket {
+                            let sh = canonical_sheet(raw_sheet, sheet_names);
+                            out.insert(format!("{sh}!{cell}"));
+                            active_range_sheet = Some(sh);
+                        } else {
+                            active_range_sheet = None;
+                        }
+                        i = next_i;
+                        continue;
+                    }
+                    active_range_sheet = None;
+                    i = j;
+                    continue;
+                }
+
+                if let Some((cell, next_i)) = try_parse_cell_ref(body, i) {
+                    let prev_ok = i == 0
+                        || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+                    if prev_ok {
+                        let sh = if i > 0 && bytes[i - 1] == b':' {
+                            active_range_sheet.as_deref().unwrap_or(default_sheet)
+                        } else {
+                            default_sheet
+                        };
+                        out.insert(format!("{sh}!{cell}"));
+                        active_range_sheet = Some(sh.to_owned());
+                        i = next_i;
+                        continue;
+                    }
+                }
+                i = if j > start { j } else { i + ch.len_utf8() };
+                active_range_sheet = None;
+                continue;
+            }
+            if ch != ':' {
+                active_range_sheet = None;
+            }
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
     }
     out
 }

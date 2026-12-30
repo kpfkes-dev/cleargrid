@@ -53,7 +53,7 @@ impl McpState {
         Ok(())
     }
 
-    fn persist_after_patch(&mut self, patch_result_json: &str) -> Result<(), String> {
+    fn persist_after_patch(&mut self) -> Result<(), String> {
         if self.mode != PermissionMode::ReadWrite {
             return Ok(());
         }
@@ -128,7 +128,7 @@ impl McpState {
                     }
                 }
             }
-        } else if !patch_result_json.contains("\"applied\":true") {
+        } else {
             return Ok(());
         }
 
@@ -146,7 +146,15 @@ impl McpState {
                 ))
             }
         };
-        write_file_atomic(&path, &bytes).map_err(|e| format!("atomic save failed: {e}"))?;
+        let target_path = if std::fs::symlink_metadata(&path)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            std::fs::canonicalize(&path).map_err(|e| format!("resolve symlink failed: {e}"))?
+        } else {
+            path
+        };
+        write_file_atomic(&target_path, &bytes).map_err(|e| format!("atomic save failed: {e}"))?;
         self.workbook_pkg = Some(pkg);
         Ok(())
     }
@@ -478,12 +486,11 @@ fn handle_mcp_line(state: &mut McpState, trimmed: &str) -> Option<String> {
             if method == "patch_cells"
                 && state.mode == PermissionMode::ReadWrite
                 && raw_resp.contains("\"applied\":true")
+                && !raw_resp.contains("\"chg\":[]")
                 && extract_raw_json_value(&raw_resp, "error").is_none()
             {
-                if let Err(e) = state.persist_after_patch(&raw_resp) {
-                    if !raw_resp.contains("\"chg\":[]") {
-                        let _ = state.session.undo();
-                    }
+                if let Err(e) = state.persist_after_patch() {
+                    let _ = state.session.undo();
                     return Some(rpc_error(&id, -32005, &format!("SAVE_FAILED: {e}")));
                 }
             }
@@ -540,11 +547,10 @@ fn handle_tools_call(state: &mut McpState, id: &str, request_json: &str) -> Stri
         if tool_name == "patch_cells"
             && state.mode == PermissionMode::ReadWrite
             && res_val.contains("\"applied\":true")
+            && !res_val.contains("\"chg\":[]")
         {
-            if let Err(e) = state.persist_after_patch(&res_val) {
-                if !res_val.contains("\"chg\":[]") {
-                    let _ = state.session.undo();
-                }
+            if let Err(e) = state.persist_after_patch() {
+                let _ = state.session.undo();
                 let msg = format!(
                     "{{\"error\":\"SAVE_FAILED\",\"message\":\"{}\"}}",
                     json_escape(&e)

@@ -95,7 +95,7 @@ pub fn parse_agile_encryption_info(xml: &str) -> Result<AgileEncryptionInfo, Pac
         hash_size: parse_u32_attr(enc_key_attrs, "hashSize")
             .or_else(|| parse_u32_attr(key_data_attrs, "hashSize"))
             .unwrap_or(0),
-        spin_count: parse_u32_attr(enc_key_attrs, "spinCount").unwrap_or(0),
+        spin_count: parse_u32_attr_checked(enc_key_attrs, "spinCount")?.unwrap_or(0),
         salt_size: parse_u32_attr(enc_key_attrs, "saltSize")
             .or_else(|| parse_u32_attr(key_data_attrs, "saltSize"))
             .unwrap_or(0),
@@ -126,4 +126,13 @@ fn extract_attr(attrs: &str, name: &str) -> Option<String> {
 
 fn parse_u32_attr(attrs: &str, name: &str) -> Option<u32> {
     extract_attr(attrs, name)?.parse::<u32>().ok()
+}
+
+fn parse_u32_attr_checked(attrs: &str, name: &str) -> Result<Option<u32>, PackageError> {
+    match extract_attr(attrs, name) {
+        None => Ok(None),
+        Some(raw) => raw.trim().parse::<u32>().map(Some).map_err(|_| {
+            PackageError::CorruptZip(format!("invalid {name} in EncryptionInfo: '{raw}'"))
+        }),
+    }
 }

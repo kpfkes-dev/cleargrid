@@ -426,3 +426,36 @@ code,note,qty,price,zero,neg_zero,frac
     assert_eq!(file_tbl.rows()[1], tbl.rows()[1]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sql_csv_file_supports_bare_cr_and_rejects_malformed_quotes() {
+    let dir = std::env::temp_dir().join(format!("cleargrid_sql_cr_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Regression #8: bare-CR line endings must preserve every row.
+    let cr_path = dir.join("bare_cr.csv");
+    std::fs::write(&cr_path, "id,name\r1,Alice\r2,Bob\r3,Charlie\r").unwrap();
+    let tbl = SqlTable::from_csv_file("cr_tbl", &cr_path).unwrap();
+    assert_eq!(tbl.columns, vec!["id", "name"]);
+    assert_eq!(tbl.row_count(), 3);
+    assert_eq!(tbl.rows()[0], vec![CellValue::Number(1.0), CellValue::Text("Alice".into())]);
+    assert_eq!(tbl.rows()[2], vec![CellValue::Number(3.0), CellValue::Text("Charlie".into())]);
+
+    // Regression #7: malformed quotes return Syntax error in both string and file paths.
+    assert!(matches!(
+        SqlTable::from_csv("bad1", "a,b\n\"x\"junk,2\n"),
+        Err(SqlError::Syntax(_))
+    ));
+    assert!(matches!(
+        SqlTable::from_csv("bad2", "a,b\n\"unclosed,2"),
+        Err(SqlError::Syntax(_))
+    ));
+    let bad_path = dir.join("bad_quote.csv");
+    std::fs::write(&bad_path, "a,b\n\"x\"junk,2\n").unwrap();
+    assert!(matches!(
+        SqlTable::from_csv_file("bad_file", &bad_path),
+        Err(SqlError::Syntax(_))
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}

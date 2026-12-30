@@ -208,6 +208,36 @@ fn write_file_atomic_creates_overwrites_and_cleans_temp() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn write_file_atomic_preserves_symlink_and_updates_target() {
+    let dir = std::env::temp_dir().join(format!("cleargrid_atomic_sym_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let real_target = dir.join("real.xlsx");
+    let link_path = dir.join("link.xlsx");
+    std::fs::write(&real_target, b"initial").unwrap();
+
+    #[cfg(unix)]
+    let created = std::os::unix::fs::symlink(&real_target, &link_path).is_ok();
+    #[cfg(windows)]
+    let created = std::os::windows::fs::symlink_file(&real_target, &link_path).is_ok();
+
+    if created {
+        xlsx_io::write_file_atomic(&link_path, b"updated").unwrap();
+        assert!(
+            std::fs::symlink_metadata(&link_path)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "symlink must remain a symlink"
+        );
+        assert_eq!(std::fs::read(&real_target).unwrap(), b"updated");
+        assert_eq!(std::fs::read(&link_path).unwrap(), b"updated");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn build_synthetic_agile_cfb_with_integrity(
     payload: &[u8],
     password: &str,

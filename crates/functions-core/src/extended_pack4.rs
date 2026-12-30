@@ -804,7 +804,33 @@ fn parse_weekend_mask(arg: Option<&CellValue>) -> Result<[bool; 7], CellError> {
     }
 }
 
-fn collect_holidays(arg: Option<&CellValue>) -> Result<std::collections::BTreeSet<i64>, CellError> {
+const MAX_EXCEL_SERIAL_1900: i128 = 2_958_465;
+
+fn max_excel_serial(date_1904: bool) -> i128 {
+    if date_1904 {
+        MAX_EXCEL_SERIAL_1900 - i128::from(crate::date_fin_eng::DATE_1904_OFFSET)
+    } else {
+        MAX_EXCEL_SERIAL_1900
+    }
+}
+
+fn parse_serial_checked(v: &CellValue, date_1904: bool) -> Result<i64, CellError> {
+    let f = as_number(v)?;
+    if !f.is_finite() {
+        return Err(CellError::Num);
+    }
+    let floored = f.floor();
+    let max_serial = max_excel_serial(date_1904);
+    if floored < 0.0 || floored > max_serial as f64 {
+        return Err(CellError::Num);
+    }
+    Ok(floored as i64)
+}
+
+fn collect_holidays(
+    arg: Option<&CellValue>,
+    date_1904: bool,
+) -> Result<std::collections::BTreeSet<i64>, CellError> {
     let mut set = std::collections::BTreeSet::new();
     let Some(a) = arg else { return Ok(set); };
     match a {
@@ -816,40 +842,42 @@ fn collect_holidays(arg: Option<&CellValue>) -> Result<std::collections::BTreeSe
                     CellValue::Empty => {}
                     CellValue::Error(e) => return Err(*e),
                     other => {
-                        set.insert(as_number(other)?.floor() as i64);
+                        set.insert(parse_serial_checked(other, date_1904)?);
                     }
                 }
             }
         }
         other => {
-            set.insert(as_number(other)?.floor() as i64);
+            set.insert(parse_serial_checked(other, date_1904)?);
         }
     }
     Ok(set)
 }
 
-fn weekday_mon0(serial: i64, date_1904: bool) -> usize {
+fn weekday_mon0(serial: i64, date_1904: bool) -> Result<usize, CellError> {
     let d1900 = if date_1904 {
-        serial + crate::date_fin_eng::DATE_1904_OFFSET
+        serial
+            .checked_add(crate::date_fin_eng::DATE_1904_OFFSET)
+            .ok_or(CellError::Num)?
     } else {
         serial
     };
     // Excel serial 1 = 1900-01-01 (Sunday in Excel's 1900-leap-adjusted weekday? Check:
     // serial 61 = 1900-03-01 Thu: (61+5)%7 = 3 -> Thu=3 (Mon=0..Sun=6)!
     // Check 41709 = 2014-03-11 Tue: (41709+5)%7 = 41714%7 = 1 -> Tue=1 (Mon=0..Sun=6)!
-    (d1900 + 5).rem_euclid(7) as usize
+    Ok(d1900.checked_add(5).ok_or(CellError::Num)?.rem_euclid(7) as usize)
 }
 
 fn eval_networkdays(args: &[CellValue], intl: bool, date_1904: bool) -> CellValue {
     if args.len() < 2 {
         return CellValue::Error(CellError::Value);
     }
-    let s = match as_number(&args[0]) {
-        Ok(v) => v.floor() as i64,
+    let s = match parse_serial_checked(&args[0], date_1904) {
+        Ok(v) => v,
         Err(e) => return CellValue::Error(e),
     };
-    let e = match as_number(&args[1]) {
-        Ok(v) => v.floor() as i64,
+    let e = match parse_serial_checked(&args[1], date_1904) {
+        Ok(v) => v,
         Err(e) => return CellValue::Error(e),
     };
     let (weekend_mask, holidays) = if intl {
@@ -857,13 +885,13 @@ fn eval_networkdays(args: &[CellValue], intl: bool, date_1904: bool) -> CellValu
             Ok(m) => m,
             Err(err) => return CellValue::Error(err),
         };
-        let hol = match collect_holidays(args.get(3)) {
+        let hol = match collect_holidays(args.get(3), date_1904) {
             Ok(h) => h,
             Err(err) => return CellValue::Error(err),
         };
         (mask, hol)
     } else {
-        let hol = match collect_holidays(args.get(2)) {
+        let hol = match collect_holidays(args.get(2), date_1904) {
             Ok(h) => h,
             Err(err) => return CellValue::Error(err),
         };
@@ -873,7 +901,11 @@ fn eval_networkdays(args: &[CellValue], intl: bool, date_1904: bool) -> CellValu
     let (lo, hi) = if e >= s { (s, e) } else { (e, s) };
     let mut days = 0i64;
     for d in lo..=hi {
-        if !weekend_mask[weekday_mon0(d, date_1904)] && !holidays.contains(&d) {
+        let wd = match weekday_mon0(d, date_1904) {
+            Ok(w) => w,
+            Err(err) => return CellValue::Error(err),
+        };
+        if !weekend_mask[wd] && !holidays.contains(&d) {
             days += 1;
         }
     }
@@ -887,19 +919,19 @@ fn count_non_weekend_in_direction(
     weekend_mask: &[bool; 7],
     work_per_week: i128,
     date_1904: bool,
-) -> i128 {
+) -> Result<i128, CellError> {
     let delta = (i128::from(end) - i128::from(start)).abs();
     let full_weeks = delta / 7;
     let rem = delta % 7;
     let mut count = full_weeks * work_per_week;
-    let start_wd = weekday_mon0(start, date_1904) as i64;
+    let start_wd = weekday_mon0(start, date_1904)? as i64;
     for k in 1..=rem {
         let wd = (start_wd + step * (k as i64)).rem_euclid(7) as usize;
         if !weekend_mask[wd] {
             count += 1;
         }
     }
-    count
+    Ok(count)
 }
 
 fn advance_workdays_no_holidays(
@@ -913,7 +945,7 @@ fn advance_workdays_no_holidays(
     let full_weeks = (n - 1) / work_per_week;
     let mut rem = n - full_weeks * work_per_week;
     let mut cur = i128::from(start).checked_add(i128::from(step).checked_mul(full_weeks.checked_mul(7)?)?)?;
-    let start_wd = weekday_mon0(start, date_1904) as i64;
+    let start_wd = weekday_mon0(start, date_1904).ok()? as i64;
     let mut offset = 0i64;
     while rem > 0 {
         offset += step;
@@ -928,15 +960,13 @@ fn advance_workdays_no_holidays(
 
 fn eval_workday(args: &[CellValue], intl: bool, date_1904: bool) -> CellValue {
     // Excel valid serial date range: 1900-01-01..=9999-12-31 (1904: shifted by -1462).
-    const MAX_SERIAL_1900: i128 = 2_958_465;
-    let max_serial: i128 = if date_1904 { MAX_SERIAL_1900 - 1462 } else { MAX_SERIAL_1900 };
+    let max_serial = max_excel_serial(date_1904);
 
     if args.len() < 2 {
         return CellValue::Error(CellError::Value);
     }
-    let start_f = match as_number(&args[0]) {
-        Ok(v) if v.is_finite() => v.floor(),
-        Ok(_) => return CellValue::Error(CellError::Num),
+    let start_serial = match parse_serial_checked(&args[0], date_1904) {
+        Ok(v) => v,
         Err(e) => return CellValue::Error(e),
     };
     let days_f = match as_number(&args[1]) {
@@ -944,10 +974,6 @@ fn eval_workday(args: &[CellValue], intl: bool, date_1904: bool) -> CellValue {
         Ok(_) => return CellValue::Error(CellError::Num),
         Err(e) => return CellValue::Error(e),
     };
-    if start_f < 0.0 || start_f > max_serial as f64 {
-        return CellValue::Error(CellError::Num);
-    }
-    let start_serial = start_f as i64;
     if days_f.abs() > max_serial as f64 {
         return CellValue::Error(CellError::Num);
     }
@@ -957,13 +983,13 @@ fn eval_workday(args: &[CellValue], intl: bool, date_1904: bool) -> CellValue {
             Ok(m) => m,
             Err(err) => return CellValue::Error(err),
         };
-        let hol = match collect_holidays(args.get(3)) {
+        let hol = match collect_holidays(args.get(3), date_1904) {
             Ok(h) => h,
             Err(err) => return CellValue::Error(err),
         };
         (mask, hol)
     } else {
-        let hol = match collect_holidays(args.get(2)) {
+        let hol = match collect_holidays(args.get(2), date_1904) {
             Ok(h) => h,
             Err(err) => return CellValue::Error(err),
         };
@@ -986,13 +1012,24 @@ fn eval_workday(args: &[CellValue], intl: bool, date_1904: bool) -> CellValue {
         return CellValue::Error(CellError::Num);
     }
 
-    let mut relevant: Vec<i64> = holidays
-        .into_iter()
-        .filter(|&h| {
-            let in_dir = if step > 0 { h > start_serial } else { h < start_serial };
-            in_dir && !weekend_mask[weekday_mon0(h, date_1904)]
-        })
-        .collect();
+    let mut relevant: Vec<i64> = Vec::new();
+    for h in holidays {
+        let in_dir = if step > 0 {
+            h > start_serial
+        } else {
+            h < start_serial
+        };
+        if !in_dir {
+            continue;
+        }
+        let wd = match weekday_mon0(h, date_1904) {
+            Ok(w) => w,
+            Err(err) => return CellValue::Error(err),
+        };
+        if !weekend_mask[wd] {
+            relevant.push(h);
+        }
+    }
     if step > 0 {
         relevant.sort_unstable();
     } else {
@@ -1002,14 +1039,17 @@ fn eval_workday(args: &[CellValue], intl: bool, date_1904: bool) -> CellValue {
 
     let mut needed = target;
     for (skipped, h) in relevant.into_iter().enumerate() {
-        let nw = count_non_weekend_in_direction(
+        let nw = match count_non_weekend_in_direction(
             start_serial,
             h,
             step,
             &weekend_mask,
             work_per_week,
             date_1904,
-        );
+        ) {
+            Ok(c) => c,
+            Err(err) => return CellValue::Error(err),
+        };
         if nw - 1 - (skipped as i128) >= target {
             break;
         }
