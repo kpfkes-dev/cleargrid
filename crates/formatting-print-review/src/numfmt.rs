@@ -244,6 +244,17 @@ fn format_number_sections(n: f64, code: &str, date1904: bool) -> FormattedCell {
     FormattedCell { text, color }
 }
 
+fn format_sci_15(n: f64) -> String {
+    let raw = format!("{:.14E}", n);
+    if let Some((mant, exp)) = raw.split_once('E') {
+        let mant = mant.trim_end_matches('0').trim_end_matches('.');
+        let exp_num = exp.parse::<i32>().unwrap_or(0);
+        let sign = if exp_num >= 0 { '+' } else { '-' };
+        return format!("{mant}E{sign}{:02}", exp_num.abs());
+    }
+    raw
+}
+
 fn format_general(n: f64) -> String {
     if n == 0.0 {
         return "0".to_owned();
@@ -251,17 +262,13 @@ fn format_general(n: f64) -> String {
     if n.fract() == 0.0 && n.abs() < 1e15 {
         return format!("{}", n as i64);
     }
+    if n.abs() >= 1e15 || n.abs() < 1e-9 {
+        return format_sci_15(n);
+    }
     let rounded = round_significant(n, 15);
     let abs = rounded.abs();
     if abs != 0.0 && (abs >= 1e15 || abs < 1e-9) {
-        let raw = format!("{:.14E}", rounded);
-        if let Some((mant, exp)) = raw.split_once('E') {
-            let mant = mant.trim_end_matches('0').trim_end_matches('.');
-            let exp_num = exp.parse::<i32>().unwrap_or(0);
-            let sign = if exp_num >= 0 { '+' } else { '-' };
-            return format!("{mant}E{sign}{:02}", exp_num.abs());
-        }
-        return raw;
+        return format_sci_15(rounded);
     }
     let s = format!("{}", rounded);
     if s == "-0" { "0".to_owned() } else { s }
