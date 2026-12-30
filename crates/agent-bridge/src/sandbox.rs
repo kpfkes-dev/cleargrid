@@ -226,7 +226,7 @@ impl BridgeSession {
             .branches
             .get(branch)
             .ok_or(BridgeError::BranchNotFound)?;
-        for (cell_ref, _) in &br.edits {
+        for cell_ref in br.edits.keys() {
             if self.cells.get(cell_ref) != br.base.get(cell_ref) {
                 return Err(BridgeError::Conflict);
             }

@@ -217,16 +217,14 @@ where
         // Step 3: reduce highest-precedence binary op inside `range`.
         let mut best: Option<(usize, u8)> = None;
         for i in range.clone() {
-            if let Tok::Op(op) = tokens[i] {
-                if i > range.start && i + 1 < range.end {
-                    if let (Tok::Num(_), Tok::Num(_)) = (&tokens[i - 1], &tokens[i + 1]) {
+            if let Tok::Op(op) = tokens[i]
+                && i > range.start && i + 1 < range.end
+                    && let (Tok::Num(_), Tok::Num(_)) = (&tokens[i - 1], &tokens[i + 1]) {
                         let p = precedence(op);
                         if best.is_none_or(|(_, bp)| p > bp) {
                             best = Some((i, p));
                         }
                     }
-                }
-            }
         }
 
         let Some((op_idx, _)) = best else {

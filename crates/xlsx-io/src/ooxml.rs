@@ -987,18 +987,17 @@ fn read_package_legacy(bytes: &[u8], limits: &ZipLimits) -> Result<WorkbookPacka
 
         // Comments linked to this sheet
         let comments_path = format!("xl/comments{sheet_idx}.xml");
-        if let Some(c_bytes) = parts.remove(&comments_path) {
-            if let Ok(c_xml) = std::str::from_utf8(&c_bytes) {
+        if let Some(c_bytes) = parts.remove(&comments_path)
+            && let Ok(c_xml) = std::str::from_utf8(&c_bytes) {
                 let _ = validate_xml_safety(c_xml);
                 parse_comments_xml(c_xml, &mut sheet);
             }
-        }
 
         // Drawings & charts linked to this sheet
         let drawing_rels_path = format!("xl/drawings/_rels/drawing{sheet_idx}.xml.rels");
         let drawing_xml_path = format!("xl/drawings/drawing{sheet_idx}.xml");
-        if let Some(d_bytes) = parts.remove(&drawing_xml_path) {
-            if let Ok(d_xml) = std::str::from_utf8(&d_bytes) {
+        if let Some(d_bytes) = parts.remove(&drawing_xml_path)
+            && let Ok(d_xml) = std::str::from_utf8(&d_bytes) {
                 let _ = validate_xml_safety(d_xml);
                 let rel_map = parts
                     .remove(&drawing_rels_path)
@@ -1015,17 +1014,14 @@ fn read_package_legacy(bytes: &[u8], limits: &ZipLimits) -> Result<WorkbookPacka
                         } else {
                             format!("xl/drawings/{target}")
                         };
-                        if let Some(ch_bytes) = parts.remove(&chart_path) {
-                            if let Ok(ch_xml) = std::str::from_utf8(&ch_bytes) {
-                                if let Some(spec) = parse_chart_xml(ch_xml, pos_x, pos_y, width, height) {
+                        if let Some(ch_bytes) = parts.remove(&chart_path)
+                            && let Ok(ch_xml) = std::str::from_utf8(&ch_bytes)
+                                && let Some(spec) = parse_chart_xml(ch_xml, pos_x, pos_y, width, height) {
                                     sheet.charts.push(spec);
                                 }
-                            }
-                        }
                     }
                 }
             }
-        }
         parts.remove(&format!("xl/worksheets/_rels/sheet{sheet_idx}.xml.rels"));
 
         pkg.sheets.push(sheet);
@@ -1103,8 +1099,8 @@ fn parse_sheet_xml(
     sheet: &mut SheetModel,
 ) -> Result<(), PackageError> {
     // Freeze panes.
-    if let Some(p_pos) = xml.find("<pane ") {
-        if let Some(end) = xml[p_pos..].find("/>") {
+    if let Some(p_pos) = xml.find("<pane ")
+        && let Some(end) = xml[p_pos..].find("/>") {
             let tag = &xml[p_pos..p_pos + end + 2];
             if extract_attr(tag, "state").as_deref() == Some("frozen") {
                 sheet.freeze_cols = extract_attr(tag, "xSplit")
@@ -1117,7 +1113,6 @@ fn parse_sheet_xml(
                     .unwrap_or(0);
             }
         }
-    }
 
     // Hidden columns + explicit column widths.
     let mut col_rest = xml;
@@ -1127,8 +1122,8 @@ fn parse_sheet_xml(
             None => break,
         };
         let tag = &col_rest[pos..pos + end + 2];
-        if let (Some(min_s), Some(max_s)) = (extract_attr(tag, "min"), extract_attr(tag, "max")) {
-            if let (Ok(min_c), Ok(max_c)) = (min_s.parse::<u32>(), max_s.parse::<u32>()) {
+        if let (Some(min_s), Some(max_s)) = (extract_attr(tag, "min"), extract_attr(tag, "max"))
+            && let (Ok(min_c), Ok(max_c)) = (min_s.parse::<u32>(), max_s.parse::<u32>()) {
                 let is_hidden = extract_attr(tag, "hidden").as_deref() == Some("1");
                 let width_opt = extract_attr(tag, "width").and_then(|s| s.parse::<f64>().ok());
                 for c in min_c..=max_c {
@@ -1140,17 +1135,15 @@ fn parse_sheet_xml(
                     }
                 }
             }
-        }
         col_rest = &col_rest[pos + end + 2..];
     }
 
     // AutoFilter.
-    if let Some(af_pos) = xml.find("<autoFilter ") {
-        if let Some(end) = xml[af_pos..].find("/>") {
+    if let Some(af_pos) = xml.find("<autoFilter ")
+        && let Some(end) = xml[af_pos..].find("/>") {
             let tag = &xml[af_pos..af_pos + end + 2];
             sheet.auto_filter = extract_attr(tag, "ref").map(|s| xml_unescape(&s));
         }
-    }
 
     // Conditional formatting rules.
     let mut cf_rest = xml;
@@ -1161,8 +1154,8 @@ fn parse_sheet_xml(
         let after = &cf_rest[pos + open_end + 1..];
         let Some(close_pos) = after.find("</conditionalFormatting>") else { break; };
         let cf_body = &after[..close_pos];
-        if let Some(rp) = cf_body.find("<cfRule ") {
-            if let Some(r_end) = cf_body[rp..].find('>') {
+        if let Some(rp) = cf_body.find("<cfRule ")
+            && let Some(r_end) = cf_body[rp..].find('>') {
                 let r_tag = &cf_body[rp..rp + r_end + 1];
                 let r_type = extract_attr(r_tag, "type").unwrap_or_default();
                 let operator = if r_type == "containsText" {
@@ -1178,7 +1171,6 @@ fn parse_sheet_xml(
                 let preset = dxf_presets.get(dxf_id).cloned().unwrap_or_else(|| "green".to_owned());
                 sheet.cond_rules.push(SheetCondRule { sqref, operator, value, preset });
             }
-        }
         cf_rest = &after[close_pos + "</conditionalFormatting>".len()..];
     }
 
@@ -1190,13 +1182,11 @@ fn parse_sheet_xml(
             None => break,
         };
         let tag = &row_rest[pos..pos + end + 1];
-        if extract_attr(tag, "hidden").as_deref() == Some("1") {
-            if let Some(r_s) = extract_attr(tag, "r") {
-                if let Ok(r) = r_s.parse::<u32>() {
+        if extract_attr(tag, "hidden").as_deref() == Some("1")
+            && let Some(r_s) = extract_attr(tag, "r")
+                && let Ok(r) = r_s.parse::<u32>() {
                     sheet.hidden_rows.push(r);
                 }
-            }
-        }
         row_rest = &row_rest[pos + end + 1..];
     }
 
@@ -1220,21 +1210,15 @@ fn parse_sheet_xml(
         let open_end = c_rest[pos..].find('>').ok_or_else(|| PackageError::CorruptXml("unclosed <c>".to_owned()))?;
         let tag = &c_rest[pos..pos + open_end + 1];
         if tag.ends_with("/>") {
-            if let Some(r_ref) = extract_attr(tag, "r") {
-                if let Ok(a1) = parse_a1_ref(&r_ref) {
-                    if let Some(s_attr) =
+            if let Some(r_ref) = extract_attr(tag, "r")
+                && let Ok(a1) = parse_a1_ref(&r_ref)
+                    && let Some(s_attr) =
                         extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok())
-                    {
-                        if s_attr > 0 {
-                            if let Some(spec) = cell_xfs.get(s_attr) {
-                                if !spec.is_default() {
+                        && s_attr > 0
+                            && let Some(spec) = cell_xfs.get(s_attr)
+                                && !spec.is_default() {
                                     sheet.cell_styles.insert(a1.coord, spec.clone());
                                 }
-                            }
-                        }
-                    }
-                }
-            }
             c_rest = &c_rest[pos + open_end + 1..];
             continue;
         }
@@ -1242,17 +1226,14 @@ fn parse_sheet_xml(
         let close = c_rest[body_start..].find("</c>").ok_or_else(|| PackageError::CorruptXml("missing </c>".to_owned()))?;
         let body = &c_rest[body_start..body_start + close];
 
-        if let Some(r_ref) = extract_attr(tag, "r") {
-            if let Ok(a1) = parse_a1_ref(&r_ref) {
-                if let Some(s_attr) = extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok()) {
-                    if s_attr > 0 {
-                        if let Some(spec) = cell_xfs.get(s_attr) {
-                            if !spec.is_default() {
+        if let Some(r_ref) = extract_attr(tag, "r")
+            && let Ok(a1) = parse_a1_ref(&r_ref) {
+                if let Some(s_attr) = extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok())
+                    && s_attr > 0
+                        && let Some(spec) = cell_xfs.get(s_attr)
+                            && !spec.is_default() {
                                 sheet.cell_styles.insert(a1.coord, spec.clone());
                             }
-                        }
-                    }
-                }
                 let t_attr = extract_attr(tag, "t");
                 let formula = extract_element(body, "f").map(|s| xml_unescape(&s));
                 let val = match t_attr.as_deref() {
@@ -1289,7 +1270,6 @@ fn parse_sheet_xml(
                 };
                 sheet.cells.insert(a1.coord, CellEntry { value: val, formula });
             }
-        }
         c_rest = &c_rest[body_start + close + 4..];
     }
 
@@ -1568,17 +1548,16 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
     while let Some(pos) = nf_rest.find("<numFmt ") {
         let Some(end) = nf_rest[pos..].find("/>") else { break };
         let tag = &nf_rest[pos..pos + end + 2];
-        if let (Some(id_s), Some(code)) = (extract_attr(tag, "numFmtId"), extract_attr(tag, "formatCode")) {
-            if let Ok(id) = id_s.parse::<u32>() {
+        if let (Some(id_s), Some(code)) = (extract_attr(tag, "numFmtId"), extract_attr(tag, "formatCode"))
+            && let Ok(id) = id_s.parse::<u32>() {
                 num_fmts.insert(id, xml_unescape(&code));
             }
-        }
         nf_rest = &nf_rest[pos + end + 2..];
     }
 
     let mut fonts: Vec<(String, u16, bool, bool, bool, bool, String)> = Vec::new();
-    if let Some(fs) = styles_xml.find("<fonts") {
-        if let Some(fe) = styles_xml[fs..].find("</fonts>") {
+    if let Some(fs) = styles_xml.find("<fonts")
+        && let Some(fe) = styles_xml[fs..].find("</fonts>") {
             let mut f_rest = &styles_xml[fs..fs + fe];
             while let Some(p) = f_rest.find("<font>") {
                 let Some(e) = f_rest[p..].find("</font>") else { break };
@@ -1608,11 +1587,10 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
                 f_rest = &f_rest[p + e + 7..];
             }
         }
-    }
 
     let mut borders_parsed: Vec<String> = Vec::new();
-    if let Some(bs) = styles_xml.find("<borders") {
-        if let Some(be) = styles_xml[bs..].find("</borders>") {
+    if let Some(bs) = styles_xml.find("<borders")
+        && let Some(be) = styles_xml[bs..].find("</borders>") {
             let section = &styles_xml[bs..bs + be];
             let mut b_rest = section.find('>').map(|gt| &section[gt + 1..]).unwrap_or("");
             while let Some(p) = b_rest.find("<border") {
@@ -1623,11 +1601,10 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
                 b_rest = &b_rest[p + e + 9..];
             }
         }
-    }
 
     let mut fills: Vec<String> = Vec::new();
-    if let Some(fls) = styles_xml.find("<fills") {
-        if let Some(fle) = styles_xml[fls..].find("</fills>") {
+    if let Some(fls) = styles_xml.find("<fills")
+        && let Some(fle) = styles_xml[fls..].find("</fills>") {
             let mut fl_rest = &styles_xml[fls..fls + fle];
             while let Some(p) = fl_rest.find("<fill>") {
                 let Some(e) = fl_rest[p..].find("</fill>") else { break };
@@ -1641,7 +1618,6 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
                 fl_rest = &fl_rest[p + e + 7..];
             }
         }
-    }
 
     let mut out = Vec::new();
     let Some(xs) = styles_xml.find("<cellXfs") else { return out };
@@ -1666,14 +1642,13 @@ fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
         let fill_color = fills.get(fill_id).cloned().unwrap_or_default();
         let border = borders_parsed.get(border_id).cloned().unwrap_or_default();
         let (mut h_align, mut v_align, mut wrap) = (String::new(), String::new(), false);
-        if let Some(ap) = body.find("<alignment ") {
-            if let Some(ae) = body[ap..].find("/>") {
+        if let Some(ap) = body.find("<alignment ")
+            && let Some(ae) = body[ap..].find("/>") {
                 let atag = &body[ap..ap + ae + 2];
                 h_align = extract_attr(atag, "horizontal").unwrap_or_default();
                 v_align = extract_attr(atag, "vertical").unwrap_or_default();
                 wrap = extract_attr(atag, "wrapText").as_deref() == Some("1");
             }
-        }
         out.push(CellStyleSpec {
             num_fmt,
             font_name,

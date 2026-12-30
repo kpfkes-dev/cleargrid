@@ -80,11 +80,10 @@ impl StudioState {
             }
             let entry = groups.entry(key).or_insert_with(|| vec![Vec::new(); val_cols.len()]);
             for (i, (_, vc)) in val_cols.iter().enumerate() {
-                if let Some(CellValue::Number(n)) = src_cache.get(&(r, *vc)) {
-                    if n.is_finite() {
+                if let Some(CellValue::Number(n)) = src_cache.get(&(r, *vc))
+                    && n.is_finite() {
                         entry[i].push(*n);
                     }
-                }
             }
         }
 
@@ -104,10 +103,12 @@ impl StudioState {
         let mut pv = SheetExtra::default();
         pv.col_widths.insert(0, 140);
         pv.raw_cells.insert((0, 0), "Row Labels".to_owned());
-        let mut hm = CellMeta::default();
-        hm.bold = true;
-        hm.bg_color = "#EEF2F6".to_owned();
-        hm.border = "bottom".to_owned();
+        let hm = CellMeta {
+            bold: true,
+            bg_color: "#EEF2F6".to_owned(),
+            border: "bottom".to_owned(),
+            ..Default::default()
+        };
         pv.meta.insert((0, 0), hm);
 
         let agg_lbl = match self.pivot.aggregation.as_str() {
@@ -122,22 +123,26 @@ impl StudioState {
             let c = (i + 1) as u32;
             pv.col_widths.insert(c, 130);
             pv.raw_cells.insert((0, c), format!("{} of {}", agg_lbl, vname));
-            let mut m = CellMeta::default();
-            m.bold = true;
-            m.h_align = "right".to_owned();
-            m.bg_color = "#EEF2F6".to_owned();
-            m.border = "bottom".to_owned();
+            let m = CellMeta {
+                bold: true,
+                h_align: "right".to_owned(),
+                bg_color: "#EEF2F6".to_owned(),
+                border: "bottom".to_owned(),
+                ..Default::default()
+            };
             pv.meta.insert((0, c), m);
         }
         let att_col = (val_cols.len() + 1) as u32;
         if val_cols.len() >= 2 {
             pv.col_widths.insert(att_col, 118);
             pv.raw_cells.insert((0, att_col), "Attainment".to_owned());
-            let mut m = CellMeta::default();
-            m.bold = true;
-            m.h_align = "right".to_owned();
-            m.bg_color = "#EEF2F6".to_owned();
-            m.border = "bottom".to_owned();
+            let m = CellMeta {
+                bold: true,
+                h_align: "right".to_owned(),
+                bg_color: "#EEF2F6".to_owned(),
+                border: "bottom".to_owned(),
+                ..Default::default()
+            };
             pv.meta.insert((0, att_col), m);
         }
 
@@ -149,46 +154,56 @@ impl StudioState {
                 let v = agg(vs, &self.pivot.aggregation);
                 totals[i] += v;
                 pv.raw_cells.insert((r, (i + 1) as u32), format!("{}", v));
-                let mut m = CellMeta::default();
-                m.num_fmt = if self.pivot.aggregation == "count" { "integer".to_owned() } else { "currency".to_owned() };
-                m.h_align = "right".to_owned();
+                let m = CellMeta {
+                    num_fmt: if self.pivot.aggregation == "count" { "integer".to_owned() } else { "currency".to_owned() },
+                    h_align: "right".to_owned(),
+                    ..Default::default()
+                };
                 pv.meta.insert((r, (i + 1) as u32), m);
             }
             if val_cols.len() >= 2 {
                 pv.raw_cells.insert((r, att_col), format!("=B{}/C{}", r + 1, r + 1));
-                let mut m = CellMeta::default();
-                m.num_fmt = "percent".to_owned();
-                m.h_align = "right".to_owned();
+                let m = CellMeta {
+                    num_fmt: "percent".to_owned(),
+                    h_align: "right".to_owned(),
+                    ..Default::default()
+                };
                 pv.meta.insert((r, att_col), m);
             }
             r += 1;
         }
         // Grand Total
         pv.raw_cells.insert((r, 0), "Grand Total".to_owned());
-        let mut gm = CellMeta::default();
-        gm.bold = true;
-        gm.bg_color = "#F3F4F6".to_owned();
-        gm.border = "top_bottom".to_owned();
+        let gm = CellMeta {
+            bold: true,
+            bg_color: "#F3F4F6".to_owned(),
+            border: "top_bottom".to_owned(),
+            ..Default::default()
+        };
         pv.meta.insert((r, 0), gm);
         for (i, tot) in totals.iter().enumerate() {
             pv.raw_cells.insert((r, (i + 1) as u32), format!("=SUM({}:{})", addr_a1(1, (i + 1) as u32), addr_a1(r - 1, (i + 1) as u32)));
-            let mut m = CellMeta::default();
-            m.bold = true;
-            m.bg_color = "#F3F4F6".to_owned();
-            m.border = "top_bottom".to_owned();
-            m.num_fmt = if self.pivot.aggregation == "count" { "integer".to_owned() } else { "currency".to_owned() };
-            m.h_align = "right".to_owned();
+            let m = CellMeta {
+                bold: true,
+                bg_color: "#F3F4F6".to_owned(),
+                border: "top_bottom".to_owned(),
+                num_fmt: if self.pivot.aggregation == "count" { "integer".to_owned() } else { "currency".to_owned() },
+                h_align: "right".to_owned(),
+                ..Default::default()
+            };
             pv.meta.insert((r, (i + 1) as u32), m);
             let _ = tot;
         }
         if val_cols.len() >= 2 {
             pv.raw_cells.insert((r, att_col), format!("=B{}/C{}", r + 1, r + 1));
-            let mut m = CellMeta::default();
-            m.bold = true;
-            m.bg_color = "#F3F4F6".to_owned();
-            m.border = "top_bottom".to_owned();
-            m.num_fmt = "percent".to_owned();
-            m.h_align = "right".to_owned();
+            let m = CellMeta {
+                bold: true,
+                bg_color: "#F3F4F6".to_owned(),
+                border: "top_bottom".to_owned(),
+                num_fmt: "percent".to_owned(),
+                h_align: "right".to_owned(),
+                ..Default::default()
+            };
             pv.meta.insert((r, att_col), m);
             pv.cond_rules.push(CondRuleDto {
                 id: 90,
@@ -363,11 +378,10 @@ impl StudioState {
                 }
                 row_count += 1;
                 for (i, (_, vc)) in numeric_fields.iter().take(2).enumerate() {
-                    if let Some(CellValue::Number(n)) = cache.and_then(|m| m.get(&(r, *vc))) {
-                        if n.is_finite() {
+                    if let Some(CellValue::Number(n)) = cache.and_then(|m| m.get(&(r, *vc)))
+                        && n.is_finite() {
                             totals[i] += *n;
                         }
-                    }
                 }
             }
         }

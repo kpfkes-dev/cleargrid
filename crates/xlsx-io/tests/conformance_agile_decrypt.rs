@@ -11,7 +11,7 @@ use xlsx_io::agile_decrypt::hmac_sha512;
 type Aes256CbcEnc = cbc::Encryptor<Aes256>;
 
 fn aes256_cbc_encrypt(key: &[u8], iv: &[u8], plain: &[u8]) -> Vec<u8> {
-    let padded_len = (plain.len() + 15) / 16 * 16;
+    let padded_len = plain.len().div_ceil(16) * 16;
     let mut buf = vec![0u8; padded_len];
     buf[..plain.len()].copy_from_slice(plain);
     let enc = Aes256CbcEnc::new_from_slices(key, iv).unwrap();

@@ -281,11 +281,11 @@ mod tests {
         let mut st = StudioState::new_demo();
         st.dispatch("cell.select", json!({ "row": 8, "col": 1, "rowEnd": 9, "colEnd": 2 })).unwrap();
         st.dispatch("home.clear_contents", json!({})).unwrap();
-        assert!(st.active_extra().raw_cells.get(&(8, 1)).is_none());
+        assert!(!st.active_extra().raw_cells.contains_key(&(8, 1)));
         st.dispatch("home.undo", json!({})).unwrap();
         assert_eq!(st.active_extra().raw_cells.get(&(8, 1)).map(String::as_str), Some("4800"));
         st.dispatch("home.redo", json!({})).unwrap();
-        assert!(st.active_extra().raw_cells.get(&(8, 1)).is_none());
+        assert!(!st.active_extra().raw_cells.contains_key(&(8, 1)));
     }
 
     #[test]
@@ -505,10 +505,9 @@ mod tests {
             a3,
             "<f t=\"array\" ref=\"A3:A4\">SUM(B1:B2)</f>".into(),
         );
-        let style = |fmt: &str| {
-            let mut st = CellStyleSpec::default();
-            st.num_fmt = fmt.into();
-            st
+        let style = |fmt: &str| CellStyleSpec {
+            num_fmt: fmt.into(),
+            ..Default::default()
         };
         sh.cell_styles.insert(c1, style("mm-dd-yy"));
         sh.cell_styles.insert(d1, style("0.00%"));
@@ -1131,8 +1130,10 @@ mod tests {
                     formula: None,
                 },
             );
-            let mut style = CellStyleSpec::default();
-            style.num_fmt = fmt.into();
+            let style = CellStyleSpec {
+                num_fmt: fmt.into(),
+                ..Default::default()
+            };
             sh.cell_styles.insert(coord, style);
         }
         let mut pkg = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
@@ -2040,7 +2041,7 @@ mod tests {
         assert_eq!(st.active_extra().raw_cells.get(&(0, 0)).map(String::as_str), Some("v1"));
         st.dispatch("home.undo", json!({})).unwrap();
         assert!(st.dirty, "undo past saved revision must be dirty");
-        assert!(st.active_extra().raw_cells.get(&(0, 0)).is_none());
+        assert!(!st.active_extra().raw_cells.contains_key(&(0, 0)));
         st.dispatch("home.redo", json!({})).unwrap();
         assert!(!st.dirty, "redo back to saved revision must be clean");
 

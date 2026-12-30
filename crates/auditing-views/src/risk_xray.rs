@@ -659,14 +659,13 @@ fn has_magic_number(body: &str) -> bool {
             while i < bytes.len() && (bytes[i].is_ascii_digit() || bytes[i] == b'.') {
                 i += 1;
             }
-            if !prev_is_ident {
-                if let Ok(n) = body[start..i].parse::<f64>() {
+            if !prev_is_ident
+                && let Ok(n) = body[start..i].parse::<f64>() {
                     let benign = matches!(n, 0.0 | 1.0 | 2.0 | 10.0 | 100.0 | 1000.0);
                     if !benign {
                         return true;
                     }
                 }
-            }
             continue;
         }
         i += 1;

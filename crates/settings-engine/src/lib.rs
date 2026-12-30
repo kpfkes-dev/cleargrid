@@ -119,11 +119,10 @@ impl WorkbookSettings {
         if let Some(cnt) = extract_attr(xml, "iterateCount").and_then(|v| v.parse::<u32>().ok()) {
             s.max_iter = cnt.clamp(1, 32_767);
         }
-        if let Some(delta) = extract_attr(xml, "iterateDelta").and_then(|v| v.parse::<f64>().ok()) {
-            if delta > 0.0 {
+        if let Some(delta) = extract_attr(xml, "iterateDelta").and_then(|v| v.parse::<f64>().ok())
+            && delta > 0.0 {
                 s.max_change = delta;
             }
-        }
         if extract_attr(xml, "refMode").as_deref() == Some("R1C1") {
             s.ref_style = RefStyle::R1C1;
         }

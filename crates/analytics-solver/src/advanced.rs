@@ -35,8 +35,8 @@ fn norm_zero(v: f64) -> f64 {
 fn pivot(tab: &mut [Vec<f64>], pivot_row: usize, enter: usize) {
     let cols = tab[0].len();
     let p = tab[pivot_row][enter];
-    for j in 0..cols {
-        tab[pivot_row][j] /= p;
+    for v in tab[pivot_row].iter_mut().take(cols) {
+        *v /= p;
     }
     let prow = tab[pivot_row].clone();
     for (i, row) in tab.iter_mut().enumerate() {
@@ -152,8 +152,8 @@ pub fn solve_lp_general(c: &[f64], constraints: &[Constraint]) -> Result<LpSolut
 
     // Assign compact indices: [0..n) decision, [n..n_non_art) slack/surplus, [n_non_art..next_col) artificial.
     let mut col_map = vec![0usize; next_col];
-    for j in 0..n {
-        col_map[j] = j;
+    for (j, slot) in col_map.iter_mut().enumerate().take(n) {
+        *slot = j;
     }
     let mut cur_s = n;
     let mut cur_a = n_non_art;
@@ -171,27 +171,25 @@ pub fn solve_lp_general(c: &[f64], constraints: &[Constraint]) -> Result<LpSolut
     let mut tab = vec![vec![0.0_f64; total_cols]; m + 1];
     let mut basis = vec![0usize; m];
 
-    for i in 0..m {
-        for j in 0..n {
-            tab[i][j] = rows[i].0[j];
-        }
+    for (i, row) in tab.iter_mut().enumerate().take(m) {
+        row[..n].copy_from_slice(&rows[i].0[..n]);
         if let Some((orig_s, sign)) = slack_idx[i] {
-            tab[i][col_map[orig_s]] = sign;
+            row[col_map[orig_s]] = sign;
         }
         if let Some(orig_a) = art_idx[i] {
             let ca = col_map[orig_a];
-            tab[i][ca] = 1.0;
+            row[ca] = 1.0;
             basis[i] = ca;
         } else if let Some((orig_s, _)) = slack_idx[i] {
             basis[i] = col_map[orig_s];
         }
-        tab[i][rhs_col] = rows[i].2;
+        row[rhs_col] = rows[i].2;
     }
 
     if has_art {
         // Phase I: maximize -sum(artificial).
-        for j in n_non_art..next_col {
-            tab[m][j] = 1.0;
+        for v in tab[m].iter_mut().take(next_col).skip(n_non_art) {
+            *v = 1.0;
         }
         // Canonicalize Phase-I objective row against artificial basis rows.
         for i in 0..m {
@@ -208,12 +206,11 @@ pub fn solve_lp_general(c: &[f64], constraints: &[Constraint]) -> Result<LpSolut
         }
         // Pivot out any remaining artificial variable still in basis at value 0.
         for i in 0..m {
-            if basis[i] >= n_non_art {
-                if let Some(enter) = (0..n_non_art).find(|&j| tab[i][j].abs() > EPS) {
+            if basis[i] >= n_non_art
+                && let Some(enter) = (0..n_non_art).find(|&j| tab[i][j].abs() > EPS) {
                     pivot(&mut tab, i, enter);
                     basis[i] = enter;
                 }
-            }
         }
     }
 
@@ -300,11 +297,10 @@ pub fn solve_milp(
                 return Err(e);
             }
         };
-        if let Some(ref b) = best {
-            if sol.objective <= b.objective + 1e-7 {
+        if let Some(ref b) = best
+            && sol.objective <= b.objective + 1e-7 {
                 continue;
             }
-        }
         // Find first fractional integer/binary variable.
         let frac = (0..n).find(|&j| {
             var_types[j] != VarType::Continuous && (sol.x[j] - sol.x[j].round()).abs() > 1e-6

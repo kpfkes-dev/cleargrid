@@ -436,7 +436,7 @@ impl StudioState {
                 if let Some(v) = payload.get("calcMode").and_then(Value::as_str) { self.settings.calc_mode = CalcMode::from_xml(v).as_xml().to_owned(); }
                 if let Some(v) = payload.get("iterative").and_then(Value::as_bool) { self.settings.iterative = v; }
                 if let Some(v) = payload.get("maxIter").and_then(Value::as_u64) { self.settings.max_iter = v.clamp(1, 32_767) as u32; }
-                if let Some(v) = payload.get("maxChange").and_then(Value::as_f64) { if v > 0.0 { self.settings.max_change = v; } }
+                if let Some(v) = payload.get("maxChange").and_then(Value::as_f64) && v > 0.0 { self.settings.max_change = v; }
                 if let Some(v) = payload.get("refStyle").and_then(Value::as_str) {
                     let _ = if v == "R1C1" { RefStyle::R1C1 } else { RefStyle::A1 };
                     self.settings.ref_style = if v == "R1C1" { "R1C1" } else { "A1" }.to_owned();
@@ -445,11 +445,10 @@ impl StudioState {
                 if let Some(v) = payload.get("spellCheck").and_then(Value::as_bool) { self.settings.spell_check = v; }
                 if let Some(v) = payload.get("autosave").and_then(Value::as_bool) { self.settings.autosave = v; }
                 if let Some(v) = payload.get("autosaveInterval").and_then(Value::as_u64) { self.settings.autosave_interval = settings_engine::clamp_autosave_secs(v as u32); }
-                if let Some(v) = payload.get("language").and_then(Value::as_str) {
-                    if supported_locales().contains(&v) {
+                if let Some(v) = payload.get("language").and_then(Value::as_str)
+                    && supported_locales().contains(&v) {
                         self.settings.language = v.to_owned();
                     }
-                }
                 if let Some(v) = payload.get("a11yHints").and_then(Value::as_bool) { self.settings.a11y_hints = v; }
                 if let Some(v) = payload.get("allowPlugins").and_then(Value::as_bool) { self.settings.allow_plugins = v; }
                 if let Some(v) = payload.get("riskBadgeEnabled").and_then(Value::as_bool) { self.settings.risk_badge_enabled = v; }

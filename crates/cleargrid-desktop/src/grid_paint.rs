@@ -271,8 +271,8 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                         );
                     }
                 }
-                if let Some(series) = app.model.sparklines.get(&(row, col)) {
-                    if !series.is_empty() {
+                if let Some(series) = app.model.sparklines.get(&(row, col))
+                    && !series.is_empty() {
                         let inner = cell_rect.shrink2(Vec2::new(5.0, 4.0));
                         let max_v = series.iter().copied().map(f64::abs).fold(1.0_f64, f64::max);
                         let bw = (inner.width() / series.len() as f32).max(2.0);
@@ -285,7 +285,6 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                             painter.rect_filled(br, 1.0, t.accent);
                         }
                     }
-                }
                 if app.model.hyperlinks.contains_key(&(row, col)) {
                     painter.line_segment(
                         [Pos2::new(cell_rect.left() + 5.0, cell_rect.bottom() - 4.0), Pos2::new(cell_rect.right() - 5.0, cell_rect.bottom() - 4.0)],
@@ -307,13 +306,11 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                         fb.shrink(2.0),
                         if is_filtered { t.text_on_accent } else { t.icon_primary },
                     );
-                    if resp.clicked() {
-                        if let Some(p) = resp.interact_pointer_pos() {
-                            if fb.expand(3.0).contains(p) {
+                    if resp.clicked()
+                        && let Some(p) = resp.interact_pointer_pos()
+                            && fb.expand(3.0).contains(p) {
                                 filter_click_hit = Some((col, fb.left_bottom()));
                             }
-                        }
-                    }
                 }
             }
         }

@@ -43,13 +43,11 @@ pub fn broadcast_shape(values: &[&CellValue]) -> Result<Option<(usize, usize)>, 
         if let CellValue::Array {
             rows: r, cols: c, ..
         } = v
-        {
-            if (*r != 1 && *r != rows) || (*c != 1 && *c != cols) {
+            && ((*r != 1 && *r != rows) || (*c != 1 && *c != cols)) {
                 return Err(CellError::Na);
             }
-        }
     }
-    if rows.checked_mul(cols).map_or(true, |n| n > MAX_ARRAY_CELLS) {
+    if rows.checked_mul(cols).is_none_or(|n| n > MAX_ARRAY_CELLS) {
         return Err(CellError::Num);
     }
     Ok(Some((rows, cols)))
@@ -183,10 +181,9 @@ pub fn strip_xlfn_prefixes(name: &str) -> (&str, bool) {
     let mut s = name;
     let mut stripped = false;
     loop {
-        if s.len() >= 6 && s[..6].eq_ignore_ascii_case("_xlfn.") {
-            s = &s[6..];
-            stripped = true;
-        } else if s.len() >= 6 && s[..6].eq_ignore_ascii_case("_xlws.") {
+        if s.len() >= 6
+            && (s[..6].eq_ignore_ascii_case("_xlfn.") || s[..6].eq_ignore_ascii_case("_xlws."))
+        {
             s = &s[6..];
             stripped = true;
         } else {
@@ -389,7 +386,7 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
                 || c_count == 0
                 || r_count
                     .checked_mul(c_count)
-                    .map_or(true, |n| n > MAX_ARRAY_CELLS)
+                    .is_none_or(|n| n > MAX_ARRAY_CELLS)
             {
                 return CellValue::Error(CellError::Num);
             }
@@ -405,8 +402,8 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
             CellValue::array(r_count, c_count, flat).unwrap_or(CellValue::Error(CellError::Value))
         }
         Expr::Unary { op, expr } => {
-            if *op == UnaryOp::Spill {
-                if let Expr::CellRef { sheet, cell } = expr.as_ref() {
+            if *op == UnaryOp::Spill
+                && let Expr::CellRef { sheet, cell } = expr.as_ref() {
                     let sh = match resolve_sheet_prefix(sheet, ctx) {
                         Ok(s) => s,
                         Err(e) => return CellValue::Error(e),
@@ -416,7 +413,6 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
                     }
                     return ctx.get_cell(sh, cell.coord);
                 }
-            }
             let v = eval_expr(expr, ctx);
             if let CellValue::Error(e) = v {
                 return CellValue::Error(e);
@@ -468,14 +464,13 @@ pub fn eval_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
                 } else {
                     eval_arg_expr(a, ctx)
                 };
-                if sum_like {
-                    if let Expr::Text(s) = a {
+                if sum_like
+                    && let Expr::Text(s) = a {
                         match s.trim().parse::<f64>() {
                             Ok(n) if n.is_finite() => v = CellValue::Number(n),
                             _ => return CellValue::Error(CellError::Value),
                         }
                     }
-                }
                 evaluated.push(v);
             }
             ctx.call_function(&upper, &evaluated)
@@ -498,14 +493,12 @@ pub fn eval_arg_expr(expr: &Expr, ctx: &dyn EvalContext) -> CellValue {
         left,
         right,
     } = expr
-    {
-        if let Some(res) = resolve_range_endpoints(left, right, ctx) {
+        && let Some(res) = resolve_range_endpoints(left, right, ctx) {
             return match res {
                 Ok((sh, range)) => eval_range_values(sh, range, ctx),
                 Err(e) => CellValue::Error(e),
             };
         }
-    }
     eval_expr(expr, ctx)
 }
 
@@ -536,11 +529,10 @@ fn resolve_range_endpoints(
                 Ok(s) => s,
                 Err(e) => return Some(Err(e)),
             };
-            if let Some(rs) = r_sheet {
-                if let Err(e) = resolve_sheet_prefix(&Some(rs.clone()), ctx) {
+            if let Some(rs) = r_sheet
+                && let Err(e) = resolve_sheet_prefix(&Some(rs.clone()), ctx) {
                     return Some(Err(e));
                 }
-            }
             Some(Ok((
                 sh,
                 CellRange1::new(
@@ -567,11 +559,10 @@ fn resolve_range_endpoints(
                 Ok(s) => s,
                 Err(e) => return Some(Err(e)),
             };
-            if let Some(rs) = r_sheet {
-                if let Err(e) = resolve_sheet_prefix(&Some(rs.clone()), ctx) {
+            if let Some(rs) = r_sheet
+                && let Err(e) = resolve_sheet_prefix(&Some(rs.clone()), ctx) {
                     return Some(Err(e));
                 }
-            }
             Some(Ok((sh, CellRange1::new(Row1::MIN, l_col, Row1::MAX, r_col))))
         }
         _ => None,
@@ -582,7 +573,7 @@ fn eval_range_values(sh: usize, range: CellRange1, ctx: &dyn EvalContext) -> Cel
     let norm = range.normalized();
     let rows = norm.row_count() as usize;
     let cols = norm.col_count() as usize;
-    if rows.checked_mul(cols).map_or(true, |n| n > MAX_ARRAY_CELLS) {
+    if rows.checked_mul(cols).is_none_or(|n| n > MAX_ARRAY_CELLS) {
         if let Some(cells) = ctx.populated_cells_in_range(sh, norm) {
             if cells.is_empty() {
                 return CellValue::Empty;
@@ -728,6 +719,7 @@ fn is_nested_subtotal_formula(formula: &str, include_aggregate: bool) -> bool {
     upper.contains("SUBTOTAL(") || (include_aggregate && upper.contains("AGGREGATE("))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_filtered_range(
     sheet: usize,
     range: CellRange1,
@@ -757,13 +749,11 @@ fn eval_filtered_range(
             if skip_hidden_filter && ctx.is_row_filter_hidden(sheet, r) {
                 continue;
             }
-            if skip_nested_subtotal {
-                if let Some(f) = ctx.get_cell_formula(sheet, coord) {
-                    if is_nested_subtotal_formula(&f, skip_nested_aggregate) {
+            if skip_nested_subtotal
+                && let Some(f) = ctx.get_cell_formula(sheet, coord)
+                    && is_nested_subtotal_formula(&f, skip_nested_aggregate) {
                         continue;
                     }
-                }
-            }
             if ignore_errors && matches!(v, CellValue::Error(_)) {
                 continue;
             }
@@ -779,13 +769,11 @@ fn eval_filtered_range(
             }
             for c in norm.start_col.get()..=norm.end_col.get() {
                 if let Ok(coord) = CellCoord::new(r, c) {
-                    if skip_nested_subtotal {
-                        if let Some(f) = ctx.get_cell_formula(sheet, coord) {
-                            if is_nested_subtotal_formula(&f, skip_nested_aggregate) {
+                    if skip_nested_subtotal
+                        && let Some(f) = ctx.get_cell_formula(sheet, coord)
+                            && is_nested_subtotal_formula(&f, skip_nested_aggregate) {
                                 continue;
                             }
-                        }
-                    }
                     let v = ctx.get_cell(sheet, coord);
                     if ignore_errors && matches!(v, CellValue::Error(_)) {
                         continue;
@@ -822,13 +810,11 @@ fn eval_filtered_arg(
             {
                 return CellValue::Empty;
             }
-            if skip_nested_subtotal {
-                if let Some(f) = ctx.get_cell_formula(sh, cell.coord) {
-                    if is_nested_subtotal_formula(&f, skip_nested_aggregate) {
+            if skip_nested_subtotal
+                && let Some(f) = ctx.get_cell_formula(sh, cell.coord)
+                    && is_nested_subtotal_formula(&f, skip_nested_aggregate) {
                         return CellValue::Empty;
                     }
-                }
-            }
             let v = ctx.get_cell(sh, cell.coord);
             if ignore_errors && matches!(v, CellValue::Error(_)) {
                 CellValue::Empty
@@ -1012,7 +998,7 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
             if !(1..=19).contains(&fn_num) || !(0..=7).contains(&options) {
                 return None;
             }
-            let ignore_nested = matches!(options, 0 | 1 | 2 | 3);
+            let ignore_nested = matches!(options, 0..=3);
             let ignore_hidden = matches!(options, 1 | 3 | 5 | 7);
             let ignore_errors = matches!(options, 2 | 3 | 6 | 7);
             let needs_k = (14..=19).contains(&fn_num);
@@ -1278,7 +1264,7 @@ fn apply_unary_array(op: UnaryOp, v: CellValue) -> CellValue {
             cols,
             values,
         } => {
-            if rows.checked_mul(cols).map_or(true, |n| n > MAX_ARRAY_CELLS) {
+            if rows.checked_mul(cols).is_none_or(|n| n > MAX_ARRAY_CELLS) {
                 return CellValue::Error(CellError::Num);
             }
             let out: Vec<CellValue> = values

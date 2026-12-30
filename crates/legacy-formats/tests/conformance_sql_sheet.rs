@@ -361,6 +361,7 @@ fn sql_reads_real_parquet_codecs_types_and_joins() {
 }
 
 #[test]
+#[allow(clippy::approx_constant)]
 fn sql_csv_supports_multiline_quoted_fields_and_preserves_leading_zeros() {
     let csv = "\
 code,note,qty,price,zero,neg_zero,frac
@@ -480,7 +481,7 @@ fn sql_quoted_column_with_parens_unicode_and_null_vs_empty_group() {
     );
 
     let r_col = execute_sql_with_base_dir(
-        &[prices.clone()],
+        std::slice::from_ref(&prices),
         r#"SELECT "Цена (USD)" AS usd FROM prices WHERE "Группа" = 'привет' ORDER BY usd ASC"#,
         None,
     )
@@ -491,7 +492,7 @@ fn sql_quoted_column_with_parens_unicode_and_null_vs_empty_group() {
     assert_eq!(r_col.rows[1], vec![CellValue::Number(20.0)]);
 
     let r_agg = execute_sql_with_base_dir(
-        &[prices.clone()],
+        std::slice::from_ref(&prices),
         r#"SELECT SUM("Цена (USD)") AS total FROM prices WHERE "Группа" LIKE 'прив%'"#,
         None,
     )

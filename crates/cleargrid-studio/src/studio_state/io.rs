@@ -203,11 +203,10 @@ impl StudioState {
                 } else {
                     (None, parse_raw_to_cell_value(raw))
                 };
-                if let (Ok(r0), Ok(c0)) = (Row0::new(r), Col0::new(c)) {
-                    if let Ok(coord) = CellCoord::from_zero_based(r0, c0) {
+                if let (Ok(r0), Ok(c0)) = (Row0::new(r), Col0::new(c))
+                    && let Ok(coord) = CellCoord::from_zero_based(r0, c0) {
                         cells.insert(coord, CellEntry { value: cached, formula });
                     }
-                }
             }
             let comments: Vec<SheetComment> = ex
                 .meta
@@ -305,13 +304,11 @@ impl StudioState {
                     v_align: va,
                     wrap: m.wrap,
                 };
-                if !spec.is_default() {
-                    if let (Ok(r0), Ok(c0)) = (Row0::new(r), Col0::new(c)) {
-                        if let Ok(coord) = CellCoord::from_zero_based(r0, c0) {
+                if !spec.is_default()
+                    && let (Ok(r0), Ok(c0)) = (Row0::new(r), Col0::new(c))
+                        && let Ok(coord) = CellCoord::from_zero_based(r0, c0) {
                             cell_styles.insert(coord, spec);
                         }
-                    }
-                }
             }
             sheets.push(SheetModel {
                 name: s_name.clone(),
@@ -371,6 +368,7 @@ impl StudioState {
         }
     }
 
+    #[allow(clippy::wrong_self_convention)]
     pub fn from_workbook_package(&mut self, pkg: &WorkbookPackage) {
         self.reset_undo_history();
         self.sheets_order.clear();
@@ -419,32 +417,30 @@ impl StudioState {
                 if let Some(v) = extract_xml_attr(raw, "iterate") {
                     self.settings.iterative = v == "1" || v.eq_ignore_ascii_case("true");
                 }
-                if let Some(v) = extract_xml_attr(raw, "iterateCount") {
-                    if let Ok(n) = v.parse::<u32>() {
-                        if n > 0 {
+                if let Some(v) = extract_xml_attr(raw, "iterateCount")
+                    && let Ok(n) = v.parse::<u32>()
+                        && n > 0 {
                             self.settings.max_iter = n;
                         }
-                    }
-                }
-                if let Some(v) = extract_xml_attr(raw, "iterateDelta") {
-                    if let Ok(f) = v.parse::<f64>() {
-                        if f.is_finite() && f >= 0.0 {
+                if let Some(v) = extract_xml_attr(raw, "iterateDelta")
+                    && let Ok(f) = v.parse::<f64>()
+                        && f.is_finite() && f >= 0.0 {
                             self.settings.max_change = f;
                         }
-                    }
-                }
             }
         }
         for sh in &pkg.sheets {
-            let mut ex = SheetExtra::default();
-            ex.pkg_visibility = sh.visibility.clone();
-            ex.pkg_row_heights_pt = sh.row_heights.clone();
-            ex.pkg_sheet_protection_xml = sh.sheet_protection_xml.clone();
-            ex.protected = sh.sheet_protection_xml.as_deref().is_some_and(|xml| {
-                extract_xml_attr(xml, "sheet")
-                    .is_none_or(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            });
-            ex.pkg_data_validations_xml = sh.data_validations_xml.clone();
+            let mut ex = SheetExtra {
+                pkg_visibility: sh.visibility.clone(),
+                pkg_row_heights_pt: sh.row_heights.clone(),
+                pkg_sheet_protection_xml: sh.sheet_protection_xml.clone(),
+                protected: sh.sheet_protection_xml.as_deref().is_some_and(|xml| {
+                    extract_xml_attr(xml, "sheet")
+                        .is_none_or(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                }),
+                pkg_data_validations_xml: sh.data_validations_xml.clone(),
+                ..Default::default()
+            };
             if let Some(xml) = &sh.data_validations_xml {
                 ex.data_validations = parse_data_validations_xml(xml);
             }
@@ -592,8 +588,8 @@ impl StudioState {
                 }
             }
             for m in &sh.merges {
-                if let Some((r0, c0, r1, c1)) = parse_range(m) {
-                    if let (Ok(sr), Ok(sc), Ok(er), Ok(ec)) = (
+                if let Some((r0, c0, r1, c1)) = parse_range(m)
+                    && let (Ok(sr), Ok(sc), Ok(er), Ok(ec)) = (
                         Row0::new(r0).and_then(Row1::try_from),
                         Col0::new(c0).and_then(Col1::try_from),
                         Row0::new(r1).and_then(Row1::try_from),
@@ -607,7 +603,6 @@ impl StudioState {
                             ex.merged.push(bounds);
                         }
                     }
-                }
             }
             ex.filter_range = sh.auto_filter.as_deref().and_then(parse_range);
             ex.freeze_rows = sh.freeze_rows;
@@ -651,7 +646,7 @@ impl StudioState {
             let base = std::env::var_os("APPDATA")
                 .or_else(|| std::env::var_os("HOME"))
                 .map(std::path::PathBuf::from)?;
-            return Some(base.join("ClearGrid"));
+            Some(base.join("ClearGrid"))
         }
         #[cfg(target_os = "macos")]
         {
@@ -681,7 +676,6 @@ impl StudioState {
     pub(super) fn load_persisted_settings(&mut self) {
         #[cfg(test)]
         {
-            return;
         }
         #[cfg(not(test))]
         {
@@ -703,7 +697,6 @@ impl StudioState {
     pub(super) fn persist_settings(&self) {
         #[cfg(test)]
         {
-            return;
         }
         #[cfg(not(test))]
         {
@@ -852,7 +845,7 @@ impl StudioState {
     pub(super) fn load_recent_files() -> Vec<RecentFileDto> {
         #[cfg(test)]
         {
-            return Vec::new();
+            Vec::new()
         }
         #[cfg(not(test))]
         {
@@ -868,7 +861,6 @@ impl StudioState {
     fn persist_recent_files(&self) {
         #[cfg(test)]
         {
-            return;
         }
         #[cfg(not(test))]
         {

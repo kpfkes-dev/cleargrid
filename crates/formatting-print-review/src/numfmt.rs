@@ -87,8 +87,8 @@ fn parse_bracket_meta(section: &str) -> (Option<String>, Option<(String, f64)>, 
     let chars: Vec<char> = section.chars().collect();
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '[' {
-            if let Some(close) = chars[i + 1..].iter().position(|&c| c == ']') {
+        if chars[i] == '['
+            && let Some(close) = chars[i + 1..].iter().position(|&c| c == ']') {
                 let inner: String = chars[i + 1..i + 1 + close].iter().collect();
                 if let Some(&c_name) = NAMED_COLORS.iter().find(|n| n.eq_ignore_ascii_case(&inner))
                 {
@@ -110,7 +110,6 @@ fn parse_bracket_meta(section: &str) -> (Option<String>, Option<(String, f64)>, 
                     continue;
                 }
             }
-        }
         rest.push(chars[i]);
         i += 1;
     }
@@ -120,11 +119,10 @@ fn parse_bracket_meta(section: &str) -> (Option<String>, Option<(String, f64)>, 
 fn parse_condition(inner: &str) -> Option<(String, f64)> {
     let ops = [">=", "<=", "<>", ">", "<", "="];
     for op in ops {
-        if let Some(rhs) = inner.strip_prefix(op) {
-            if let Ok(v) = rhs.trim().parse::<f64>() {
+        if let Some(rhs) = inner.strip_prefix(op)
+            && let Ok(v) = rhs.trim().parse::<f64>() {
                 return Some((op.to_owned(), v));
             }
-        }
     }
     None
 }
@@ -267,7 +265,7 @@ fn format_general(n: f64) -> String {
     }
     let rounded = round_significant(n, 15);
     let abs = rounded.abs();
-    if abs != 0.0 && (abs >= 1e15 || abs < 1e-9) {
+    if abs != 0.0 && !(1e-9..1e15).contains(&abs) {
         return format_sci_15(rounded);
     }
     let s = format!("{}", rounded);
@@ -487,7 +485,7 @@ fn format_numeric_pattern(mut mag: f64, pattern: &str) -> String {
         let mut digit_count = 0usize;
         for &ch in &padded_rev {
             if ch != ' ' {
-                if digit_count > 0 && digit_count % 3 == 0 {
+                if digit_count > 0 && digit_count.is_multiple_of(3) {
                     g.push(',');
                 }
                 g.push(ch);
@@ -741,8 +739,8 @@ fn is_date_time_pattern(p: &str) -> bool {
             i += 2;
             continue;
         }
-        if c == '[' {
-            if let Some(close) = chars[i + 1..].iter().position(|&ch| ch == ']') {
+        if c == '['
+            && let Some(close) = chars[i + 1..].iter().position(|&ch| ch == ']') {
                 let inner: String = chars[i + 1..i + 1 + close].iter().collect();
                 let lo = inner.to_ascii_lowercase();
                 if matches!(lo.as_str(), "h" | "hh" | "m" | "mm" | "s" | "ss") {
@@ -751,7 +749,6 @@ fn is_date_time_pattern(p: &str) -> bool {
                 i += close + 2;
                 continue;
             }
-        }
         let lc = c.to_ascii_lowercase();
         if matches!(lc, 'y' | 'm' | 'd' | 'h' | 's') {
             return true;
@@ -798,8 +795,8 @@ fn tokenize_date_time(pattern: &str) -> Vec<DtToken> {
             }
             continue;
         }
-        if c == '[' {
-            if let Some(close) = chars[i + 1..].iter().position(|&ch| ch == ']') {
+        if c == '['
+            && let Some(close) = chars[i + 1..].iter().position(|&ch| ch == ']') {
                 let inner: String = chars[i + 1..i + 1 + close].iter().collect();
                 let lo = inner.to_ascii_lowercase();
                 match lo.as_str() {
@@ -821,7 +818,6 @@ fn tokenize_date_time(pattern: &str) -> Vec<DtToken> {
                     _ => {}
                 }
             }
-        }
         let lc = c.to_ascii_lowercase();
         if lc == 'a' {
             if i + 5 <= chars.len() {
@@ -893,11 +889,10 @@ fn tokenize_date_time(pattern: &str) -> Vec<DtToken> {
                 .iter()
                 .find(|t| is_dt_tok(t))
                 .is_some_and(is_sec_tok);
-            if after_hour || before_sec {
-                if let DtToken::Month { is_minute, .. } = &mut tokens[idx] {
+            if (after_hour || before_sec)
+                && let DtToken::Month { is_minute, .. } = &mut tokens[idx] {
                     *is_minute = true;
                 }
-            }
         }
         if is_dt_tok(&tokens[idx]) {
             prev_date_tok = Some(idx);

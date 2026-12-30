@@ -23,14 +23,13 @@ impl StudioState {
                 let raw = self.extras.get(sheet).and_then(|e| e.raw_cells.get(&(r, c)));
                 if raw.map(|s| !s.is_empty()).unwrap_or(false) {
                     count += 1;
-                    if let Some(CellValue::Number(n)) = self.calc_cache.get(sheet).and_then(|m| m.get(&(r, c))) {
-                        if n.is_finite() {
+                    if let Some(CellValue::Number(n)) = self.calc_cache.get(sheet).and_then(|m| m.get(&(r, c)))
+                        && n.is_finite() {
                             num_count += 1;
                             sum += *n;
                             min = min.min(*n);
                             max = max.max(*n);
                         }
-                    }
                 }
             }
         }
@@ -256,11 +255,10 @@ impl StudioState {
             }
         };
         let get_val_cv = |addr: &str| -> CellValue {
-            if let Some((r, c)) = parse_a1(addr) {
-                if let Some(v) = self.calc_cache.get(&sheet_name).and_then(|m| m.get(&(r, c))) {
+            if let Some((r, c)) = parse_a1(addr)
+                && let Some(v) = self.calc_cache.get(&sheet_name).and_then(|m| m.get(&(r, c))) {
                     return v.clone();
                 }
-            }
             CellValue::Empty
         };
 
@@ -387,7 +385,7 @@ impl StudioState {
                 dependents: dep_cnt,
             });
         }
-        heatmap.sort_by(|a, b| b.eval_us.cmp(&a.eval_us));
+        heatmap.sort_by_key(|a| std::cmp::Reverse(a.eval_us));
         heatmap.truncate(12);
 
         let circular_ok = !self.detect_cycle_from(&sheet_name, (self.active_row, self.active_col));
@@ -415,21 +413,20 @@ impl StudioState {
         let cache = self.calc_cache.get(&sheet_name);
 
         // Precompute min/max for conditional formatting bars/icon sets
-        let mut cond_stats: Vec<(u32, (u32, u32, u32, u32), &str, f64, f64)> = Vec::new();
+        type CondStat<'a> = (u32, (u32, u32, u32, u32), &'a str, f64, f64);
+        let mut cond_stats: Vec<CondStat<'_>> = Vec::new();
         for rule in &ex.cond_rules {
             if let Some(b) = parse_range(&rule.range) {
                 let mut mn = f64::INFINITY;
                 let mut mx = f64::NEG_INFINITY;
                 if let Some(cm) = cache {
                     for (&(r, c), val) in cm {
-                        if r >= b.0 && r <= b.2 && c >= b.1 && c <= b.3 {
-                            if let CellValue::Number(n) = val {
-                                if n.is_finite() {
+                        if r >= b.0 && r <= b.2 && c >= b.1 && c <= b.3
+                            && let CellValue::Number(n) = val
+                                && n.is_finite() {
                                     mn = mn.min(*n);
                                     mx = mx.max(*n);
                                 }
-                            }
-                        }
                     }
                 }
                 if !mn.is_finite() {
@@ -481,8 +478,8 @@ impl StudioState {
             let mut cond_fg = None;
             let mut cond_bg = None;
             for (_, b, preset, mn, mx) in &cond_stats {
-                if rc.0 >= b.0 && rc.0 <= b.2 && rc.1 >= b.1 && rc.1 <= b.3 {
-                    if let Some(nv) = num_val {
+                if rc.0 >= b.0 && rc.0 <= b.2 && rc.1 >= b.1 && rc.1 <= b.3
+                    && let Some(nv) = num_val {
                         match *preset {
                             "data_bar_blue" => {
                                 data_bar_pct = Some(cond_bar_fraction(nv, 0.0_f64.min(*mn), (*mx).max(0.01)));
@@ -513,7 +510,6 @@ impl StudioState {
                             _ => {}
                         }
                     }
-                }
             }
 
             let sparkline = m.sparkline_range.as_deref().and_then(|rng| {
@@ -521,13 +517,11 @@ impl StudioState {
                 let mut pts = Vec::new();
                 if let Some(cm) = cache {
                     for (&(sr, sc), val) in cm {
-                        if sr >= sr0 && sr <= sr1 && sc >= sc0 && sc <= sc1 {
-                            if let CellValue::Number(n) = val {
-                                if n.is_finite() {
+                        if sr >= sr0 && sr <= sr1 && sc >= sc0 && sc <= sc1
+                            && let CellValue::Number(n) = val
+                                && n.is_finite() {
                                     pts.push(*n);
                                 }
-                            }
-                        }
                     }
                 }
                 if pts.is_empty() { None } else { Some(pts) }

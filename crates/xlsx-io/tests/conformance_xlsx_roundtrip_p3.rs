@@ -328,18 +328,10 @@ fn direct_writer_uses_builtin_numfmt_ids_and_multi_series_anchors() {
     sh.set_cell(c2, CellValue::number(0.125), None);
     sh.set_cell(c3, CellValue::number(1_234.5), None);
     sh.set_cell(c4, CellValue::number(7.0), None);
-    let mut st = xlsx_io::CellStyleSpec::default();
-    st.num_fmt = "mm-dd-yy".into();
-    sh.cell_styles.insert(c1, st);
-    let mut st = xlsx_io::CellStyleSpec::default();
-    st.num_fmt = "0.00%".into();
-    sh.cell_styles.insert(c2, st);
-    let mut st = xlsx_io::CellStyleSpec::default();
-    st.num_fmt = "#,##0.00".into();
-    sh.cell_styles.insert(c3, st);
-    let mut st = xlsx_io::CellStyleSpec::default();
-    st.num_fmt = "0.000".into();
-    sh.cell_styles.insert(c4, st);
+    sh.cell_styles.insert(c1, xlsx_io::CellStyleSpec { num_fmt: "mm-dd-yy".into(), ..Default::default() });
+    sh.cell_styles.insert(c2, xlsx_io::CellStyleSpec { num_fmt: "0.00%".into(), ..Default::default() });
+    sh.cell_styles.insert(c3, xlsx_io::CellStyleSpec { num_fmt: "#,##0.00".into(), ..Default::default() });
+    sh.cell_styles.insert(c4, xlsx_io::CellStyleSpec { num_fmt: "0.000".into(), ..Default::default() });
 
     sh.charts.push(SheetChartSpec {
         title: "Multi".into(),

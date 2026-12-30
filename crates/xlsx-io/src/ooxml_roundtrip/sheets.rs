@@ -296,11 +296,9 @@ pub(super) fn parse_chart_series(xml: &str) -> Vec<ChartSeriesSpec> {
         let mut range = None;
         if let Some(nr) = extract_element(body, "c:numRef")
             .or_else(|| extract_element(body, "c:numLit"))
-        {
-            if let Some(f) = extract_element(&nr, "c:f") {
+            && let Some(f) = extract_element(&nr, "c:f") {
                 range = parse_range_ref(&xml_unescape(&f));
             }
-        }
         if let Some(range) = range {
             out.push(ChartSeriesSpec { title, range });
         }
@@ -353,13 +351,11 @@ pub(super) fn parse_chart_xml(
             Row1::new(4).unwrap_or(Row1::MAX),
             Col1::new(2).unwrap_or(Col1::MAX),
         );
-        if let Some(nr) = extract_element(xml, "c:numRef") {
-            if let Some(f_str) = extract_element(&nr, "c:f") {
-                if let Some(parsed) = parse_range_ref(&xml_unescape(&f_str)) {
+        if let Some(nr) = extract_element(xml, "c:numRef")
+            && let Some(f_str) = extract_element(&nr, "c:f")
+                && let Some(parsed) = parse_range_ref(&xml_unescape(&f_str)) {
                     range = parsed;
                 }
-            }
-        }
         series.push(ChartSeriesSpec {
             title: title.clone(),
             range,
@@ -694,8 +690,8 @@ pub(super) fn parse_sheet_xml(
 ) -> Result<(), PackageError> {
     let xml = strip_xml_comments(xml);
     let xml = xml.as_ref();
-    if let Some(p_pos) = xml.find("<pane ") {
-        if let Some(end) = xml[p_pos..].find("/>") {
+    if let Some(p_pos) = xml.find("<pane ")
+        && let Some(end) = xml[p_pos..].find("/>") {
             let tag = &xml[p_pos..p_pos + end + 2];
             if extract_attr(tag, "state").as_deref() == Some("frozen") {
                 sheet.freeze_cols = extract_attr(tag, "xSplit")
@@ -708,7 +704,6 @@ pub(super) fn parse_sheet_xml(
                     .unwrap_or(0);
             }
         }
-    }
 
     const MAX_TOTAL_COL_RANGE_EXPAND: usize = 65_536;
     let mut col_ops_total = 0usize;
@@ -754,12 +749,11 @@ pub(super) fn parse_sheet_xml(
     }
     sheet.hidden_cols = hidden_col_set.into_iter().collect();
 
-    if let Some(af_pos) = xml.find("<autoFilter ") {
-        if let Some(end) = xml[af_pos..].find('>') {
+    if let Some(af_pos) = xml.find("<autoFilter ")
+        && let Some(end) = xml[af_pos..].find('>') {
             let tag = &xml[af_pos..af_pos + end + 1];
             sheet.auto_filter = extract_attr(tag, "ref").map(|s| xml_unescape(&s));
         }
-    }
 
     let mut cf_rest = xml;
     while let Some(pos) = cf_rest.find("<conditionalFormatting ") {
@@ -775,8 +769,8 @@ pub(super) fn parse_sheet_xml(
             break;
         };
         let cf_body = &after[..close_pos];
-        if let Some(rp) = cf_body.find("<cfRule ") {
-            if let Some(r_end) = cf_body[rp..].find('>') {
+        if let Some(rp) = cf_body.find("<cfRule ")
+            && let Some(r_end) = cf_body[rp..].find('>') {
                 let r_tag = &cf_body[rp..rp + r_end + 1];
                 let r_type = extract_attr(r_tag, "type").unwrap_or_default();
                 let operator = if r_type == "containsText" {
@@ -804,7 +798,6 @@ pub(super) fn parse_sheet_xml(
                     preset,
                 });
             }
-        }
         cf_rest = &after[close_pos + "</conditionalFormatting>".len()..];
     }
 
@@ -889,13 +882,11 @@ pub(super) fn parse_sheet_xml(
             if extract_attr(r_tag, "hidden").as_deref() == Some("1") {
                 sheet.hidden_rows.push(cur_row);
             }
-            if let Some(ht_s) = extract_attr(r_tag, "ht") {
-                if let Ok(ht) = ht_s.parse::<f64>() {
-                    if ht > 0.0 {
+            if let Some(ht_s) = extract_attr(r_tag, "ht")
+                && let Ok(ht) = ht_s.parse::<f64>()
+                    && ht > 0.0 {
                         sheet.row_heights.insert(cur_row, ht);
                     }
-                }
-            }
 
             if r_tag.trim_end().ends_with("/>") {
                 row_rest = &row_rest[r_open_end + 1..];
@@ -929,29 +920,24 @@ pub(super) fn parse_sheet_xml(
                         CellCoord::new(cur_row, c).ok()
                     }
                 };
-                if let Some(coord) = coord_opt {
-                    if !seen_in_row.insert(coord) {
+                if let Some(coord) = coord_opt
+                    && !seen_in_row.insert(coord) {
                         return Err(PackageError::CorruptXml(format!(
                             "duplicate cell ref {} in row {}",
                             coord.format_a1(),
                             cur_row
                         )));
                     }
-                }
 
                 if tag.trim_end().ends_with("/>") {
                     if let Some(coord) = coord_opt {
                         if let Some(s_attr) =
                             extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok())
-                        {
-                            if s_attr > 0 {
-                                if let Some(spec) = cell_xfs.get(s_attr) {
-                                    if !spec.is_default() {
+                            && s_attr > 0
+                                && let Some(spec) = cell_xfs.get(s_attr)
+                                    && !spec.is_default() {
                                         sheet.cell_styles.insert(coord, spec.clone());
                                     }
-                                }
-                            }
-                        }
                         if let Some(cm) = extract_attr(tag, "cm") {
                             sheet.cell_cm.insert(coord, cm);
                         }
@@ -968,15 +954,11 @@ pub(super) fn parse_sheet_xml(
                 if let Some(coord) = coord_opt {
                     if let Some(s_attr) =
                         extract_attr(tag, "s").and_then(|s| s.parse::<usize>().ok())
-                    {
-                        if s_attr > 0 {
-                            if let Some(spec) = cell_xfs.get(s_attr) {
-                                if !spec.is_default() {
+                        && s_attr > 0
+                            && let Some(spec) = cell_xfs.get(s_attr)
+                                && !spec.is_default() {
                                     sheet.cell_styles.insert(coord, spec.clone());
                                 }
-                            }
-                        }
-                    }
                     if let Some(cm) = extract_attr(tag, "cm") {
                         sheet.cell_cm.insert(coord, cm);
                     }

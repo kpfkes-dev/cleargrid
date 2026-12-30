@@ -462,7 +462,7 @@ impl StudioState {
             t("Done", "Готово"),
         ];
         for (c, h) in headers.iter().enumerate() {
-            let align = if c == 1 { "left" } else if c == 2 || c == 3 { "left" } else { "center" };
+            let align = if c == 1 || c == 2 || c == 3 { "left" } else { "center" };
             put_cell(
                 &mut ex,
                 6,
@@ -473,6 +473,7 @@ impl StudioState {
         }
 
         // (id, task_en, task_ru, area_en, area_ru, owner_en, owner_ru, prio_idx, status_idx, y, m, d, done)
+        #[allow(clippy::type_complexity)]
         let tasks: &[(&str, &str, &str, &str, &str, &str, &str, u8, u8, i64, u32, u32, bool)] = &[
             ("T-01", "Finalize Q1 KPI definitions", "Утвердить KPI на Q1", "Product", "Продукт", "Anna K.", "Анна К.", 2, 4, 2026, 1, 10, true),
             ("T-02", "Audit OOXML style round-trip", "Аудит round-trip стилей OOXML", "Backend", "Бэкенд", "Dmitry V.", "Дмитрий В.", 2, 4, 2026, 1, 12, true),

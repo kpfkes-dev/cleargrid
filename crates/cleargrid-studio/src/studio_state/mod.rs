@@ -263,6 +263,7 @@ pub struct StudioState {
     pub active_sheet: String,
     pub extras: BTreeMap<String, SheetExtra>,
     pub calc_cache: BTreeMap<String, BTreeMap<(u32, u32), CellValue>>,
+    #[allow(clippy::type_complexity)]
     pub spill_origins: BTreeMap<String, BTreeMap<(u32, u32), (u32, u32)>>,
     pub named_ranges: Vec<NamedRangeDto>,
     pub sql_queries: Vec<SavedSqlQuery>,

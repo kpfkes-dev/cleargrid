@@ -291,14 +291,13 @@ pub fn wildcard_prefix_match(pattern: &[char], text: &[char]) -> bool {
                 continue;
             }
         }
-        if let Some(sp) = star_pi {
-            if star_ti < text.len() {
+        if let Some(sp) = star_pi
+            && star_ti < text.len() {
                 star_ti += 1;
                 ti = star_ti;
                 pi = sp + 1;
                 continue;
             }
-        }
         return false;
     }
 }
@@ -327,8 +326,8 @@ pub fn matches_criteria(val: &CellValue, criteria: &CellValue) -> bool {
         ("eq_wild", crit_str.as_str())
     };
 
-    if let Ok(rhs_num) = rhs.trim().parse::<f64>() {
-        if let CellValue::Number(vn) = val {
+    if let Ok(rhs_num) = rhs.trim().parse::<f64>()
+        && let CellValue::Number(vn) = val {
             return match op {
                 ">=" => *vn >= rhs_num,
                 "<=" => *vn <= rhs_num,
@@ -339,7 +338,6 @@ pub fn matches_criteria(val: &CellValue, criteria: &CellValue) -> bool {
                 _ => false,
             };
         }
-    }
 
     let val_str = as_text(val).unwrap_or_default();
     match op {

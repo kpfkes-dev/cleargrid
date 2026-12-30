@@ -54,7 +54,8 @@ impl StudioState {
                 let area = u64::from(bounds.2.saturating_sub(bounds.0).saturating_add(1))
                     .saturating_mul(u64::from(bounds.3.saturating_sub(bounds.1).saturating_add(1)));
                 if area <= 100_000 {
-                    let mut rows_data: Vec<(String, f64, Vec<(String, CellMeta)>)> = Vec::new();
+                    type DenseSortRow = (String, f64, Vec<(String, CellMeta)>);
+                    let mut rows_data: Vec<DenseSortRow> = Vec::new();
                     for r in (bounds.0 + 1)..=bounds.2 {
                         let (disp, _, _, _) = self.format_display(&sheet, (r, sort_col));
                         let num = match self.calc_cache.get(&sheet).and_then(|m| m.get(&(r, sort_col))) {
@@ -113,7 +114,8 @@ impl StudioState {
                         .collect::<BTreeSet<_>>()
                         .into_iter()
                         .collect();
-                    let mut rows_data: Vec<(String, f64, Vec<(u32, String, Option<CellMeta>)>)> = Vec::new();
+                    type SparseSortRow = (String, f64, Vec<(u32, String, Option<CellMeta>)>);
+                    let mut rows_data: Vec<SparseSortRow> = Vec::new();
                     for &r in &row_indices {
                         let (disp, _, _, _) = self.format_display(&sheet, (r, sort_col));
                         let num = match self.calc_cache.get(&sheet).and_then(|m| m.get(&(r, sort_col))) {
@@ -472,7 +474,7 @@ impl StudioState {
                 self.push_undo();
                 let orig = self.active_extra().raw_cells.get(&c_rc).cloned().unwrap_or_else(|| "0".to_owned());
                 let x0 = orig.parse::<f64>().unwrap_or(0.0);
-                let mut eval_at = |x: f64| -> f64 {
+                let eval_at = |x: f64| -> f64 {
                     self.active_extra_mut().raw_cells.insert(c_rc, format!("{}", x));
                     self.recalc_all();
                     match self.calc_cache.get(&self.active_sheet).and_then(|m| m.get(&t_rc)) {
@@ -480,7 +482,7 @@ impl StudioState {
                         _ => f64::NAN,
                     }
                 };
-                let sol = analytics_solver::goal_seek(|x| eval_at(x), target_val, x0, 1e-6, 100);
+                let sol = analytics_solver::goal_seek(eval_at, target_val, x0, 1e-6, 100);
                 match sol {
                     Ok(res) if res.is_finite() => {
                         let rounded = (res * 10000.0).round() / 10000.0;
@@ -621,9 +623,11 @@ impl StudioState {
                 ex.meta.clear();
                 for (c, col_name) in res.columns.iter().enumerate() {
                     ex.raw_cells.insert((0, c as u32), col_name.clone());
-                    let mut m = CellMeta::default();
-                    m.bold = true;
-                    m.border = "bottom".to_owned();
+                    let m = CellMeta {
+                        bold: true,
+                        border: "bottom".to_owned(),
+                        ..Default::default()
+                    };
                     ex.meta.insert((0, c as u32), m);
                 }
                 for (r_idx, row) in res.rows.iter().enumerate() {

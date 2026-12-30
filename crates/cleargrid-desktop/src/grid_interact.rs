@@ -60,9 +60,9 @@ pub fn handle_grid_interaction(
             )
         });
         let mut consumed_by_scrollbar = false;
-        if ptr_pressed {
-            if let Some(pos) = ptr_pos {
-                if v_track.contains(pos) {
+        if ptr_pressed
+            && let Some(pos) = ptr_pos
+                && v_track.contains(pos) {
                     consumed_by_scrollbar = true;
                     if v_thumb.expand(2.0).contains(pos) {
                         app.scrolling_v = Some((pos.y, app.scroll_y));
@@ -71,18 +71,14 @@ pub fn handle_grid_interaction(
                         app.scroll_y = f * max_sy;
                     }
                 }
-            }
-        }
-        if ptr_down {
-            if let Some(pos) = ptr_pos {
-                if let Some((start_y, orig_sy)) = app.scrolling_v {
+        if ptr_down
+            && let Some(pos) = ptr_pos
+                && let Some((start_y, orig_sy)) = app.scrolling_v {
                     consumed_by_scrollbar = true;
                     let dy = pos.y - start_y;
                     let travel = (v_track.height() - v_th).max(1.0);
                     app.scroll_y = (orig_sy + (dy / travel) * max_sy).clamp(0.0, max_sy);
                 }
-            }
-        }
         if ptr_released {
             app.scrolling_v = None;
         }
@@ -94,8 +90,8 @@ pub fn handle_grid_interaction(
         }
 
         // Fill-handle & header resize drag handling
-        if ptr_pressed && !consumed_by_scrollbar {
-            if let Some(pos) = ptr_pos {
+        if ptr_pressed && !consumed_by_scrollbar
+            && let Some(pos) = ptr_pos {
                 if fill_handle.expand(4.0).contains(pos) {
                     app.fill_dragging = true;
                     app.fill_target = None;
@@ -128,9 +124,8 @@ pub fn handle_grid_interaction(
                     }
                 }
             }
-        }
-        if ptr_down {
-            if let Some(pos) = ptr_pos {
+        if ptr_down
+            && let Some(pos) = ptr_pos {
                 if let Some((col, start_x, orig_w)) = app.resizing_col {
                     let nw = (orig_w as f32 + (pos.x - start_x) / z).round().clamp(36.0, 480.0) as u32;
                     app.cols.set_size(col, nw);
@@ -140,11 +135,10 @@ pub fn handle_grid_interaction(
                 } else if app.selecting_drag && pos.x > grid_origin.x && pos.y > grid_origin.y {
                     let gx = (app.scroll_x + (pos.x - grid_origin.x) / z) as u64;
                     let gy = (app.scroll_y + (pos.y - grid_origin.y) / z) as u64;
-                    if let (Some(ar), Some(ac)) = (app.select_anchor, app.select_anchor.map(|x| x.1)) {
-                        if let (Some(row), Some(col)) = (app.rows.hit_test(gy), app.cols.hit_test(gx)) {
+                    if let (Some(ar), Some(ac)) = (app.select_anchor, app.select_anchor.map(|x| x.1))
+                        && let (Some(row), Some(col)) = (app.rows.hit_test(gy), app.cols.hit_test(gx)) {
                             app.selection = Selection::range(ar.0, ac, row, col);
                         }
-                    }
                 } else if app.fill_dragging && pos.x > grid_origin.x && pos.y > grid_origin.y {
                     let gx = (app.scroll_x + (pos.x - grid_origin.x) / z) as u64;
                     let gy = (app.scroll_y + (pos.y - grid_origin.y) / z) as u64;
@@ -165,7 +159,6 @@ pub fn handle_grid_interaction(
                     }
                 }
             }
-        }
         if ptr_released {
             app.resizing_col = None;
             app.resizing_row = None;
@@ -199,8 +192,8 @@ pub fn handle_grid_interaction(
         }
 
         // Right-click opens context menu (commits any active edit first)
-        if resp.secondary_clicked() {
-            if let Some(pos) = resp.interact_pointer_pos() {
+        if resp.secondary_clicked()
+            && let Some(pos) = resp.interact_pointer_pos() {
                 crate::grid_editor::commit_edit(app, Some(ui.ctx()), 0, 0);
                 if pos.x > grid_origin.x && pos.y > grid_origin.y {
                     let gx = (app.scroll_x + (pos.x - grid_origin.x) / z) as u64;
@@ -211,12 +204,11 @@ pub fn handle_grid_interaction(
                 }
                 app.context_menu_pos = Some(pos);
             }
-        }
 
         // Click / double-click / draw-mode handling
-        if app.draw_mode == 1 && ptr_down {
-            if let Some(pos) = ptr_pos {
-                if pos.x > grid_origin.x && pos.y > grid_origin.y && rect.contains(pos) {
+        if app.draw_mode == 1 && ptr_down
+            && let Some(pos) = ptr_pos
+                && pos.x > grid_origin.x && pos.y > grid_origin.y && rect.contains(pos) {
                     let rel = (pos.x - grid_origin.x, pos.y - grid_origin.y);
                     if ptr_pressed || app.model.ink_strokes.is_empty() {
                         app.model.ink_strokes.push(vec![rel]);
@@ -224,10 +216,8 @@ pub fn handle_grid_interaction(
                         last.push(rel);
                     }
                 }
-            }
-        }
-        if resp.double_clicked() {
-            if let Some(pos) = resp.interact_pointer_pos() {
+        if resp.double_clicked()
+            && let Some(pos) = resp.interact_pointer_pos() {
                 if app.show_headers && pos.y >= rect.top() && pos.y <= grid_origin.y && pos.x > grid_origin.x {
                     for col in c_first..=c_last {
                         let edge = grid_origin.x + (app.cols.offset_of(col) + u64::from(app.cols.size_of(col))) as f32 * z - app.scroll_x * z;
@@ -244,18 +234,16 @@ pub fn handle_grid_interaction(
                         if app.last_click_cell == Some((row, col)) {
                             crate::grid_editor::begin_edit(app, Some(ui.ctx()), (row, col), None, false, false);
                         } else {
-                            if let Some(ed_cell) = app.editor.as_ref().map(|e| e.cell) {
-                                if ed_cell != (row, col) {
+                            if let Some(ed_cell) = app.editor.as_ref().map(|e| e.cell)
+                                && ed_cell != (row, col) {
                                     crate::grid_editor::commit_edit(app, Some(ui.ctx()), 0, 0);
                                 }
-                            }
                             app.selection = Selection::range(row, col, row, col);
                             app.last_click_cell = Some((row, col));
                         }
                     }
                 }
             }
-        }
         if resp.clicked() && app.draw_mode == 0 {
             app.context_menu_pos = None;
             if let Some(pos) = resp.interact_pointer_pos() {
@@ -263,11 +251,10 @@ pub fn handle_grid_interaction(
                     let gx = (app.scroll_x + (pos.x - grid_origin.x) / z) as u64;
                     let gy = (app.scroll_y + (pos.y - grid_origin.y) / z) as u64;
                     if let (Some(row), Some(col)) = (app.rows.hit_test(gy), app.cols.hit_test(gx)) {
-                        if let Some(ed_cell) = app.editor.as_ref().map(|e| e.cell) {
-                            if ed_cell != (row, col) {
+                        if let Some(ed_cell) = app.editor.as_ref().map(|e| e.cell)
+                            && ed_cell != (row, col) {
                                 crate::grid_editor::commit_edit(app, Some(ui.ctx()), 0, 0);
                             }
-                        }
                         if let Some(cur) = app.model.checkboxes.get_mut(&(row, col)) {
                             *cur = !*cur;
                             app.model.status_msg = format!("Checkbox={}", *cur);

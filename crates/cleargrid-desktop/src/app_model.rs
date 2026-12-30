@@ -703,22 +703,18 @@ impl DesktopModel {
                 if n.fract() != 0.0 {
                     return Err("Must be a whole number".to_owned());
                 }
-                if let Ok(lo) = rule.min.trim().parse::<f64>() {
-                    if n < lo { return Err(format!("Must be >= {lo}")); }
-                }
-                if let Ok(hi) = rule.max.trim().parse::<f64>() {
-                    if n > hi { return Err(format!("Must be <= {hi}")); }
-                }
+                if let Ok(lo) = rule.min.trim().parse::<f64>()
+                    && n < lo { return Err(format!("Must be >= {lo}")); }
+                if let Ok(hi) = rule.max.trim().parse::<f64>()
+                    && n > hi { return Err(format!("Must be <= {hi}")); }
                 Ok(())
             }
             ValidationKind::Decimal => {
                 let n = disp.parse::<f64>().map_err(|_| "Must be a number".to_owned())?;
-                if let Ok(lo) = rule.min.trim().parse::<f64>() {
-                    if n < lo { return Err(format!("Must be >= {lo}")); }
-                }
-                if let Ok(hi) = rule.max.trim().parse::<f64>() {
-                    if n > hi { return Err(format!("Must be <= {hi}")); }
-                }
+                if let Ok(lo) = rule.min.trim().parse::<f64>()
+                    && n < lo { return Err(format!("Must be >= {lo}")); }
+                if let Ok(hi) = rule.max.trim().parse::<f64>()
+                    && n > hi { return Err(format!("Must be <= {hi}")); }
                 Ok(())
             }
             ValidationKind::List => {
@@ -731,12 +727,10 @@ impl DesktopModel {
             }
             ValidationKind::TextLength => {
                 let len = disp.chars().count() as f64;
-                if let Ok(lo) = rule.min.trim().parse::<f64>() {
-                    if len < lo { return Err(format!("Length >= {lo}")); }
-                }
-                if let Ok(hi) = rule.max.trim().parse::<f64>() {
-                    if len > hi { return Err(format!("Length <= {hi}")); }
-                }
+                if let Ok(lo) = rule.min.trim().parse::<f64>()
+                    && len < lo { return Err(format!("Length >= {lo}")); }
+                if let Ok(hi) = rule.max.trim().parse::<f64>()
+                    && len > hi { return Err(format!("Length <= {hi}")); }
                 Ok(())
             }
         }
@@ -866,18 +860,16 @@ impl DesktopModel {
         let mut sum = 0.0f64;
         for r in r0..=r1 {
             for c in c0..=c1 {
-                if let Some(raw) = self.raw_cells.get(&(r, c)) {
-                    if !raw.is_empty() {
+                if let Some(raw) = self.raw_cells.get(&(r, c))
+                    && !raw.is_empty() {
                         count += 1;
                         let disp = self.display_of(r, c);
-                        if let Ok(n) = disp.parse::<f64>() {
-                            if n.is_finite() {
+                        if let Ok(n) = disp.parse::<f64>()
+                            && n.is_finite() {
                                 sum += n;
                                 num_count += 1;
                             }
-                        }
                     }
-                }
             }
         }
         (count, num_count, sum)
@@ -1719,7 +1711,7 @@ impl DesktopModel {
         }
         if values.is_empty() {
             // Fallback to demo numeric cells on sheet so charts always preview live data
-            for (&(r, c), _) in &self.raw_cells {
+            for &(r, c) in self.raw_cells.keys() {
                 if let Ok(v) = self.display_of(r, c).trim().parse::<f64>() {
                     let lbl = col_index_to_label(c).unwrap_or_default();
                     labels.push(format!("{lbl}{r}"));
@@ -1873,14 +1865,13 @@ impl DesktopModel {
                     if (rr, cc) == changing_rc {
                         continue;
                     }
-                    if let Ok(v) = raw.trim().parse::<f64>() {
-                        if let Ok(lbl) = col_index_to_label(cc) {
+                    if let Ok(v) = raw.trim().parse::<f64>()
+                        && let Ok(lbl) = col_index_to_label(cc) {
                             let ref_s = format!("{lbl}{rr}");
                             if expr.contains(&ref_s) {
                                 expr = expr.replace(&ref_s, &format!("{v}"));
                             }
                         }
-                    }
                 }
                 match eval_with_core_functions(&expr) {
                     CellValue::Number(n) => n,
@@ -1933,11 +1924,10 @@ pub fn extract_cell_refs(formula: &str) -> Vec<(u32, u32)> {
             if i < bytes.len() && bytes[i] == b'(' {
                 continue;
             }
-            if let Some(rc) = parse_a1_ref(tok) {
-                if !refs.contains(&rc) {
+            if let Some(rc) = parse_a1_ref(tok)
+                && !refs.contains(&rc) {
                     refs.push(rc);
                 }
-            }
         } else {
             i += 1;
         }
@@ -1963,7 +1953,7 @@ fn add_thousands_sep(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 4);
     let chars: Vec<char> = int_part.chars().collect();
     for (i, ch) in chars.iter().enumerate() {
-        if i > 0 && (chars.len() - i) % 3 == 0 {
+        if i > 0 && (chars.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(*ch);
@@ -2102,8 +2092,8 @@ pub fn shift_formula_refs(formula: &str, drow: i64, dcol: i64) -> String {
                 if let (Ok(col_u), Ok(row_u)) = (
                     engine_core::col_label_to_index(col_str),
                     row_str.parse::<u32>(),
-                ) {
-                    if col_u >= 1 && col_u <= 16_384 && row_u >= 1 && row_u <= 1_048_576 {
+                )
+                    && (1..=16_384).contains(&col_u) && (1..=1_048_576).contains(&row_u) {
                         let new_col = if abs_col {
                             col_u as i64
                         } else {
@@ -2114,7 +2104,7 @@ pub fn shift_formula_refs(formula: &str, drow: i64, dcol: i64) -> String {
                         } else {
                             row_u as i64 + drow
                         };
-                        if new_col < 1 || new_col > 16_384 || new_row < 1 || new_row > 1_048_576 {
+                        if !(1..=16_384).contains(&new_col) || !(1..=1_048_576).contains(&new_row) {
                             out.push_str("#REF!");
                         } else if let Ok(new_col_lbl) =
                             engine_core::col_index_to_label(new_col as u32)
@@ -2133,7 +2123,6 @@ pub fn shift_formula_refs(formula: &str, drow: i64, dcol: i64) -> String {
                         i = j;
                         continue;
                     }
-                }
             }
         }
 

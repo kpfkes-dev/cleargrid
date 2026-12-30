@@ -78,8 +78,8 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
         }
 
         // Keep SettingsDialogState synced while viewing Backstage -> Options
-        if app.backstage_section == 7 {
-            if !app.settings_dialog.open {
+        if app.backstage_section == 7
+            && !app.settings_dialog.open {
                 app.settings_dialog.app = app.model.app_settings.clone();
                 app.settings_dialog.wb = app.model.wb_settings.clone();
                 app.settings_dialog.allow_plugins = app.model.allow_plugins;
@@ -88,7 +88,6 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                 app.settings_dialog.a11y_hints = app.model.a11y_hints;
                 app.settings_dialog.open = true;
             }
-        }
 
         egui::SidePanel::left("backstage_rail")
             .exact_width(214.0)
@@ -219,12 +218,11 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                             ui.label(egui::RichText::new(tr("start_no_recent")).color(t.text_secondary));
                         } else {
                             for e in matches {
-                                if ui.button(format!("{} — {}", e.name, e.subtitle)).clicked() {
-                                    if app.model.open_file(&e.path).is_ok() {
+                                if ui.button(format!("{} — {}", e.name, e.subtitle)).clicked()
+                                    && app.model.open_file(&e.path).is_ok() {
                                         app.screen = Screen::Grid;
                                         app.sync_formula_bar();
                                     }
-                                }
                             }
                         }
                     }
@@ -334,12 +332,11 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                                     open_path = Some(e.path.clone());
                                 }
                             }
-                            if let Some(p) = open_path {
-                                if app.model.open_file(&p).is_ok() {
+                            if let Some(p) = open_path
+                                && app.model.open_file(&p).is_ok() {
                                     app.screen = Screen::Grid;
                                     app.sync_formula_bar();
                                 }
-                            }
                         }
                     }
                     // 4 = Save As
@@ -358,28 +355,26 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                         ui.add_space(12.0);
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 8.0;
-                            if ui.add_sized(Vec2::new(280.0, 32.0), egui::Button::new("Export Excel Workbook (.xlsx)")).clicked() {
-                                if let Some(path) = rfd::FileDialog::new().add_filter("Excel Workbook", &["xlsx"]).set_file_name("export.xlsx").save_file() {
+                            if ui.add_sized(Vec2::new(280.0, 32.0), egui::Button::new("Export Excel Workbook (.xlsx)")).clicked()
+                                && let Some(path) = rfd::FileDialog::new().add_filter("Excel Workbook", &["xlsx"]).set_file_name("export.xlsx").save_file() {
                                     match app.model.save_file(&path) {
                                         Ok(()) => app.model.status_msg = format!("Exported XLSX to {}", path.display()),
                                         Err(e) => app.model.status_msg = format!("XLSX export error: {e}"),
                                     }
                                 }
-                            }
-                            if ui.add_sized(Vec2::new(280.0, 32.0), egui::Button::new("Export ClearGrid Snapshot (.cgrid)")).clicked() {
-                                if let Some(path) = rfd::FileDialog::new().add_filter("ClearGrid", &["cgrid"]).set_file_name("export.cgrid").save_file() {
+                            if ui.add_sized(Vec2::new(280.0, 32.0), egui::Button::new("Export ClearGrid Snapshot (.cgrid)")).clicked()
+                                && let Some(path) = rfd::FileDialog::new().add_filter("ClearGrid", &["cgrid"]).set_file_name("export.cgrid").save_file() {
                                     match app.model.save_file(&path) {
                                         Ok(()) => app.model.status_msg = format!("Exported CGRID to {}", path.display()),
                                         Err(e) => app.model.status_msg = format!("CGRID export error: {e}"),
                                     }
                                 }
-                            }
                             for (lbl, ext, sep) in [
                                 ("Export CSV (.csv)", "csv", ","),
                                 ("Export TSV (.tsv)", "tsv", "\t"),
                             ] {
-                                if ui.add_sized(Vec2::new(280.0, 32.0), egui::Button::new(lbl)).clicked() {
-                                    if let Some(path) = rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(format!("export.{ext}")).save_file() {
+                                if ui.add_sized(Vec2::new(280.0, 32.0), egui::Button::new(lbl)).clicked()
+                                    && let Some(path) = rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(format!("export.{ext}")).save_file() {
                                         let max_r = app.model.raw_cells.keys().map(|&(r, _)| r).max().unwrap_or(1);
                                         let max_c = app.model.raw_cells.keys().map(|&(_, c)| c).max().unwrap_or(1);
                                         let mut lines = Vec::with_capacity(max_r as usize);
@@ -392,7 +387,6 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                                             Err(e) => app.model.status_msg = format!("{ext} export error: {e}"),
                                         }
                                     }
-                                }
                             }
                         });
                     }

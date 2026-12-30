@@ -40,7 +40,15 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
             if x == 0.0 { 0.0 } else { let a = (x.abs() / 2.0).ceil() * 2.0; if x < 0.0 { -a } else { a } }
         }),
         "ODD" => unary_num(args, |x| {
-            if x == 0.0 { 1.0 } else { let mut a = x.abs().ceil(); if a % 2.0 == 0.0 { a += 1.0; } if x < 0.0 { -a } else { a } }
+            if x == 0.0 {
+                1.0
+            } else {
+                let mut a = x.abs().ceil();
+                if a % 2.0 == 0.0 {
+                    a += 1.0;
+                }
+                if x < 0.0 { -a } else { a }
+            }
         }),
         "GCD" => fn_gcd(args),
         "LCM" => fn_lcm(args),
@@ -201,7 +209,7 @@ fn fn_log(args: &[CellValue]) -> Result<CellValue, CellError> {
 
 fn fn_fact(args: &[CellValue]) -> Result<CellValue, CellError> {
     let n = as_number(args.first().ok_or(CellError::Value)?)?.trunc();
-    if n < 0.0 || n > 170.0 { return Err(CellError::Num); }
+    if !(0.0..=170.0).contains(&n) { return Err(CellError::Num); }
     let mut acc = 1.0_f64;
     for i in 2..=(n as u64) {
         acc *= i as f64;
@@ -307,11 +315,10 @@ fn fn_count(args: &[CellValue]) -> Result<CellValue, CellError> {
                 count += 1;
             }
             CellValue::Bool(_) => count += 1,
-            CellValue::Text(s) => {
-                if s.trim().parse::<f64>().is_ok() {
+            CellValue::Text(s)
+                if s.trim().parse::<f64>().is_ok() => {
                     count += 1;
                 }
-            }
             CellValue::Array { values, .. } => {
                 for item in values {
                     if let CellValue::Number(n) = item {
@@ -343,11 +350,10 @@ fn fn_sumif(args: &[CellValue]) -> Result<CellValue, CellError> {
     };
     let mut sum = 0.0;
     for (i, v) in range.iter().enumerate() {
-        if matches_criteria(v, &args[1]) {
-            if let Some(CellValue::Number(n)) = sum_range.get(i) {
+        if matches_criteria(v, &args[1])
+            && let Some(CellValue::Number(n)) = sum_range.get(i) {
                 sum += *n;
             }
-        }
     }
     Ok(CellValue::number(sum))
 }
@@ -363,12 +369,11 @@ fn fn_averageif(args: &[CellValue]) -> Result<CellValue, CellError> {
     let mut sum = 0.0;
     let mut cnt = 0usize;
     for (i, v) in range.iter().enumerate() {
-        if matches_criteria(v, &args[1]) {
-            if let Some(CellValue::Number(n)) = avg_range.get(i) {
+        if matches_criteria(v, &args[1])
+            && let Some(CellValue::Number(n)) = avg_range.get(i) {
                 sum += *n;
                 cnt += 1;
             }
-        }
     }
     if cnt == 0 { return Err(CellError::Div0); }
     Ok(CellValue::number(sum / cnt as f64))
@@ -442,7 +447,7 @@ fn fn_large_small(args: &[CellValue], is_large: bool) -> Result<CellValue, CellE
 fn fn_subtotal(args: &[CellValue]) -> Result<CellValue, CellError> {
     if args.len() < 2 { return Err(CellError::Value); }
     let code = as_number(&args[0])?.trunc() as i32;
-    let base = if code >= 101 && code <= 111 { code - 100 } else { code };
+    let base = if (101..=111).contains(&code) { code - 100 } else { code };
     let rest = &args[1..];
     match base {
         1 => fn_average(rest),

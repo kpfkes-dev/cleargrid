@@ -1,6 +1,5 @@
 use engine_core::{CellError, CellValue};
 use functions_core::{eval_with_core_functions, CoreFunctions};
-use calc_graph::FunctionHandler;
 
 #[test]
 fn randarray_and_makearray_reject_dos_sizes_without_oom() {

@@ -220,7 +220,7 @@ impl ColumnarTable {
         let row_count = raw_rows.len();
 
         let mut cols = Vec::with_capacity(ncols);
-        for ci in 0..ncols {
+        for (ci, col_name) in col_names.iter().enumerate().take(ncols) {
             let non_empty: Vec<&str> = raw_rows
                 .iter()
                 .filter_map(|r| r.get(ci).map(String::as_str))
@@ -278,7 +278,7 @@ impl ColumnarTable {
                 }
                 ColumnData::Utf8 { values, valid }
             };
-            cols.push((col_names[ci].clone(), data));
+            cols.push((col_name.clone(), data));
         }
 
         Self::new(name, cols)

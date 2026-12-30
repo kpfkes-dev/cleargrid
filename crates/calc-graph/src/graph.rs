@@ -922,14 +922,13 @@ impl CalcEngine {
     }
 
     fn clear_spill_for_anchor(&mut self, anchor: CellKey) {
-        if let Some(owned) = self.spill_owned.remove(&anchor) {
-            if let Some(sheet) = self.workbook.sheet_mut(anchor.sheet) {
+        if let Some(owned) = self.spill_owned.remove(&anchor)
+            && let Some(sheet) = self.workbook.sheet_mut(anchor.sheet) {
                 for k in owned {
                     self.spill_owner.remove(&k);
                     sheet.set(k.coord, CellValue::Empty);
                 }
             }
-        }
     }
 
     fn clear_formula_edges(&mut self, key: CellKey) {
@@ -1102,16 +1101,15 @@ fn collect_whole_col_ranges(
     while let Some(node) = stack.pop() {
         match node {
             Expr::Binary { op, left, right } => {
-                if matches!(op, BinaryOp::Range) {
-                    if let (
+                if matches!(op, BinaryOp::Range)
+                    && let (
                         Expr::Name {
                             sheet: ls,
                             name: ln,
                         },
                         Expr::Name { name: rn, .. },
                     ) = (left.as_ref(), right.as_ref())
-                    {
-                        if let (Some(lc), Some(rc)) =
+                        && let (Some(lc), Some(rc)) =
                             (parse_whole_col_ref(ln), parse_whole_col_ref(rn))
                         {
                             let target = match ls {
@@ -1124,8 +1122,6 @@ fn collect_whole_col_ranges(
                             }
                             continue;
                         }
-                    }
-                }
                 stack.push(left);
                 stack.push(right);
             }
@@ -1186,9 +1182,9 @@ fn collect_precedents_inner(
                     Some(SheetPrefix::Range3D { .. }) => None,
                 };
                 let key = name.trim().to_ascii_lowercase();
-                if let Some(s) = target_sheet {
-                    if visited_names.insert(key) {
-                        if let Some(def) = wb.resolve_name(name, s) {
+                if let Some(s) = target_sheet
+                    && visited_names.insert(key)
+                        && let Some(def) = wb.resolve_name(name, s) {
                             let body = def.refers_to.trim().trim_start_matches('=');
                             if let Ok(ast) = parse_formula(body) {
                                 collect_precedents_inner(
@@ -1201,8 +1197,6 @@ fn collect_precedents_inner(
                                 );
                             }
                         }
-                    }
-                }
             }
             Expr::StructuredRef { table, specifier } => {
                 if let Some((sh, range)) =
@@ -1222,16 +1216,15 @@ fn collect_precedents_inner(
             }
             Expr::Unary { expr, .. } => stack.push(expr),
             Expr::Binary { op, left, right } => {
-                if matches!(op, BinaryOp::Range) {
-                    if let (
+                if matches!(op, BinaryOp::Range)
+                    && let (
                         Expr::Name {
                             sheet: ls,
                             name: ln,
                         },
                         Expr::Name { name: rn, .. },
                     ) = (left.as_ref(), right.as_ref())
-                    {
-                        if let (Some(lc), Some(rc)) =
+                        && let (Some(lc), Some(rc)) =
                             (parse_whole_col_ref(ln), parse_whole_col_ref(rn))
                         {
                             let target = match ls {
@@ -1249,8 +1242,6 @@ fn collect_precedents_inner(
                             }
                             continue;
                         }
-                    }
-                }
                 stack.push(left);
                 stack.push(right);
             }

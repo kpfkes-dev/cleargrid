@@ -322,10 +322,9 @@ pub fn infer_csv_value(raw: &str) -> CellValue {
     if has_leading_zero_number(trimmed) {
         return CellValue::Text(raw.to_owned());
     }
-    if let Ok(n) = trimmed.parse::<f64>() {
-        if n.is_finite() {
+    if let Ok(n) = trimmed.parse::<f64>()
+        && n.is_finite() {
             return CellValue::number(n);
         }
-    }
     CellValue::Text(raw.to_owned())
 }

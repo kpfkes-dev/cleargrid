@@ -1179,11 +1179,10 @@ pub fn format_number_locale(raw: f64, decimals: usize, locale: &str) -> String {
         out.push('-');
     }
     out.push_str(&grouped_int);
-    if let Some(frac) = frac_part {
-        if !frac.is_empty() {
+    if let Some(frac) = frac_part
+        && !frac.is_empty() {
             out.push(spec.separators.decimal);
             out.push_str(frac);
         }
-    }
     out
 }

@@ -35,15 +35,11 @@ fn check_symlink_not_unc(path: &Path) -> Result<(), String> {
     if std::fs::symlink_metadata(path)
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false)
-    {
-        if let Ok(target) = std::fs::read_link(path) {
-            if let Some(s) = target.to_str() {
-                if is_unc_or_network_path(s) {
+        && let Ok(target) = std::fs::read_link(path)
+            && let Some(s) = target.to_str()
+                && is_unc_or_network_path(s) {
                     return Err("blocked symlink pointing to UNC/network path".to_owned());
                 }
-            }
-        }
-    }
     Ok(())
 }
 
@@ -85,11 +81,10 @@ impl McpState {
                 std::path::Component::ParentDir => {
                     return Err(format!("path traversal ('..') is not allowed: '{trimmed}'"));
                 }
-                std::path::Component::Normal(seg) => {
-                    if seg.to_string_lossy().contains(':') {
+                std::path::Component::Normal(seg)
+                    if seg.to_string_lossy().contains(':') => {
                         return Err(format!("invalid path component: '{trimmed}'"));
                     }
-                }
                 _ => {}
             }
         }
@@ -191,11 +186,10 @@ impl McpState {
             }
             let computed = eval_missing_values(&pkg);
             for ((si, coord), val) in computed {
-                if let Some(sh) = pkg.sheets.get_mut(si) {
-                    if let Some(entry) = sh.cells.get_mut(&coord) {
+                if let Some(sh) = pkg.sheets.get_mut(si)
+                    && let Some(entry) = sh.cells.get_mut(&coord) {
                         entry.value = val;
                     }
-                }
             }
         } else {
             return Ok(());
@@ -357,12 +351,11 @@ pub fn run_mcp(args: &[String]) -> i32 {
             continue;
         }
 
-        if let Some(resp) = handle_mcp_line(&mut state, trimmed) {
-            if let Err(e) = writeln!(out, "{resp}").and_then(|()| out.flush()) {
+        if let Some(resp) = handle_mcp_line(&mut state, trimmed)
+            && let Err(e) = writeln!(out, "{resp}").and_then(|()| out.flush()) {
                 eprintln!("cleargrid-cli mcp: stdout write error: {e}");
                 return EXIT_ERR;
             }
-        }
     }
 
     EXIT_OK
@@ -429,11 +422,10 @@ fn split_optional_sheet(raw: &str) -> (Option<String>, String) {
             }
             i += 1;
         }
-    } else if let Some((sh, cell)) = trimmed.split_once('!') {
-        if !sh.is_empty() && !sh.starts_with('#') && !cell.is_empty() {
+    } else if let Some((sh, cell)) = trimmed.split_once('!')
+        && !sh.is_empty() && !sh.starts_with('#') && !cell.is_empty() {
             return (Some(sh.to_owned()), cell.to_owned());
         }
-    }
     (None, trimmed.to_owned())
 }
 
@@ -611,12 +603,10 @@ fn handle_mcp_line(state: &mut McpState, trimmed: &str) -> Option<String> {
                 && raw_resp.contains("\"applied\":true")
                 && !raw_resp.contains("\"chg\":[]")
                 && extract_raw_json_value(&raw_resp, "error").is_none()
-            {
-                if let Err(e) = state.persist_after_patch() {
+                && let Err(e) = state.persist_after_patch() {
                     let _ = state.session.undo();
                     return Some(rpc_error(&id, -32005, &format!("SAVE_FAILED: {e}")));
                 }
-            }
             replace_json_id(&raw_resp, &id)
         }
     };
@@ -678,8 +668,7 @@ fn handle_tools_call(state: &mut McpState, id: &str, request_json: &str) -> Stri
             && state.mode == PermissionMode::ReadWrite
             && res_val.contains("\"applied\":true")
             && !res_val.contains("\"chg\":[]")
-        {
-            if let Err(e) = state.persist_after_patch() {
+            && let Err(e) = state.persist_after_patch() {
                 let _ = state.session.undo();
                 let msg = format!(
                     "{{\"error\":\"SAVE_FAILED\",\"message\":\"{}\"}}",
@@ -687,7 +676,6 @@ fn handle_tools_call(state: &mut McpState, id: &str, request_json: &str) -> Stri
                 );
                 return tool_result_text(id, &msg, true);
             }
-        }
         tool_result_text(id, &res_val, false)
     } else {
         tool_result_text(id, &inner_resp, true)
@@ -863,7 +851,7 @@ fn json_value_span(s: &str) -> Option<usize> {
         }
         _ => {
             let end = s
-                .find(|c: char| matches!(c, ',' | '}' | ']' | ' ' | '\t' | '\r' | '\n'))
+                .find([',', '}', ']', ' ', '\t', '\r', '\n'])
                 .unwrap_or(s.len());
             if end == 0 {
                 None

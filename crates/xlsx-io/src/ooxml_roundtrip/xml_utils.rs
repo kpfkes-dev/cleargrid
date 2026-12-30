@@ -398,11 +398,10 @@ pub(super) fn top_level_elements(xml: &str) -> Vec<(String, String)> {
                 break;
             }
             depth -= 1;
-            if depth == 0 {
-                if let Some(st) = cur_start.take() {
+            if depth == 0
+                && let Some(st) = cur_start.take() {
                     out.push((cur_name.clone(), xml[st..=tag_end].to_owned()));
                 }
-            }
         } else if depth == 0 {
             let name = tag_local_of_element(tag_text);
             if self_close {

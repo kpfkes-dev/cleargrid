@@ -85,8 +85,10 @@ fn python_udf_fail_closed_and_isolated_execution() {
     ));
 
     // Explicit opt-in + allowlist runs Python with `-I` isolated mode via stdin.
-    let mut policy = SandboxPolicy::default();
-    policy.allow_local_python = true;
+    let mut policy = SandboxPolicy {
+        allow_local_python: true,
+        ..Default::default()
+    };
     policy.allowed_python_fns.insert("my_add".to_owned());
     let reg = UdfRegistry::new(policy);
 

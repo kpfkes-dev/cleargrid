@@ -265,15 +265,14 @@ fn shift_sheet_metadata_structural(ex: &mut SheetExtra, is_row: bool, at: u32, d
 
     // Shift chart ranges
     for ch in &mut ex.charts {
-        if let Some(b) = parse_range(&ch.range) {
-            if let Some(nb) = shift_bounds_structural(b, is_row, at, delta) {
+        if let Some(b) = parse_range(&ch.range)
+            && let Some(nb) = shift_bounds_structural(b, is_row, at, delta) {
                 let new_rng = range_a1(nb.0, nb.1, nb.2, nb.3);
                 if ch.subtitle.contains(&ch.range) {
                     ch.subtitle = ch.subtitle.replace(&ch.range, &new_rng);
                 }
                 ch.range = new_rng;
             }
-        }
     }
 
     // Shift OOXML table definitions
@@ -312,11 +311,10 @@ impl StudioState {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
-                if let Some(sh) = payload.get("sheet").and_then(Value::as_str) {
-                    if self.sheets_order.iter().any(|s| s == sh) {
+                if let Some(sh) = payload.get("sheet").and_then(Value::as_str)
+                    && self.sheets_order.iter().any(|s| s == sh) {
                         self.active_sheet = sh.to_owned();
                     }
-                }
                 let r2 = match parse_bounded_coord(payload.get("rowEnd"), r, MAX_EXCEL_ROWS, "rowEnd") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),

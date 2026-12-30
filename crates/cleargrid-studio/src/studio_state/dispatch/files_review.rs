@@ -83,7 +83,7 @@ impl StudioState {
                         Err(e) => return Some(Err(e)),
                     },
                     None => rfd::FileDialog::new()
-                        .set_file_name(&format!("{}.{}", stem, ext))
+                        .set_file_name(format!("{}.{}", stem, ext))
                         .add_filter(ext.to_uppercase(), &[ext])
                         .save_file()
                         .map(|p| p.to_string_lossy().to_string()),
@@ -280,15 +280,14 @@ impl StudioState {
                         ex.pkg_sheet_protection_xml = Some(
                             "<sheetProtection sheet=\"1\" objects=\"1\" scenarios=\"1\"/>".to_owned(),
                         );
-                    } else if let Some(xml) = ex.pkg_sheet_protection_xml.as_mut() {
-                        if !xml.contains("sheet=\"1\"") {
+                    } else if let Some(xml) = ex.pkg_sheet_protection_xml.as_mut()
+                        && !xml.contains("sheet=\"1\"") {
                             if xml.contains("sheet=\"0\"") {
                                 *xml = xml.replace("sheet=\"0\"", "sheet=\"1\"");
                             } else {
                                 *xml = xml.replace("<sheetProtection", "<sheetProtection sheet=\"1\"");
                             }
                         }
-                    }
                 } else {
                     ex.pkg_sheet_protection_xml = None;
                 }
@@ -301,8 +300,8 @@ impl StudioState {
                 msg = format!("Risk Audit complete: {} findings ({})", findings.len(), label);
             }
             "review.pr_accept_all" => {
-                if let Some(br) = self.pr_branch.as_ref() {
-                    if let Some(prot_diff) = br
+                if let Some(br) = self.pr_branch.as_ref()
+                    && let Some(prot_diff) = br
                         .diffs
                         .iter()
                         .filter(|d| d.accepted.is_none())
@@ -313,7 +312,6 @@ impl StudioState {
                             prot_diff.sheet
                         )));
                     }
-                }
                 let pending = self
                     .pr_branch
                     .as_ref()
@@ -393,12 +391,11 @@ impl StudioState {
                 }
                 self.push_undo();
                 let mut applied = None;
-                if let Some(br) = self.pr_branch.as_mut() {
-                    if let Some(d) = br.diffs.iter_mut().find(|d| d.addr == addr && d.sheet == sheet) {
+                if let Some(br) = self.pr_branch.as_mut()
+                    && let Some(d) = br.diffs.iter_mut().find(|d| d.addr == addr && d.sheet == sheet) {
                         d.accepted = Some(true);
                         applied = Some((d.sheet.clone(), d.addr.clone(), d.after.clone()));
                     }
-                }
                 if let Some((sh, a, after)) = applied {
                     if let Some((r, c)) = parse_a1(&a) {
                         self.extras.entry(sh.clone()).or_default().raw_cells.insert((r, c), after);
@@ -422,11 +419,10 @@ impl StudioState {
                         return Some(Err(format!("PR diff not found for {}!{}", sheet, addr)));
                     }
                     self.push_undo();
-                    if let Some(br) = self.pr_branch.as_mut() {
-                        if let Some(d) = br.diffs.iter_mut().find(|d| d.addr == addr && d.sheet == sheet) {
+                    if let Some(br) = self.pr_branch.as_mut()
+                        && let Some(d) = br.diffs.iter_mut().find(|d| d.addr == addr && d.sheet == sheet) {
                             d.accepted = Some(false);
                         }
-                    }
                     msg = format!("Rejected {}!{}", sheet, addr);
                 } else {
                     return Some(Err("No active agent PR branch".to_owned()));

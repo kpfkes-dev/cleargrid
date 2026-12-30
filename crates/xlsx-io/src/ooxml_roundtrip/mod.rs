@@ -248,13 +248,11 @@ pub fn read_package(
                 let cp = format!("{wb_dir}/comments{}.xml", sheet_idx);
                 parts.contains_key(&cp).then_some(cp)
             });
-        if let Some(cp) = comments_path {
-            if let Some(c_bytes) = parts.remove(&cp) {
-                if let Ok(c_xml) = read_sml_xml(&c_bytes) {
+        if let Some(cp) = comments_path
+            && let Some(c_bytes) = parts.remove(&cp)
+                && let Ok(c_xml) = read_sml_xml(&c_bytes) {
                     parse_comments_xml(&c_xml, &mut sheet);
                 }
-            }
-        }
         for rel in &sheet_rels {
             if rel.rel_type.ends_with("/vmlDrawing") {
                 let vp = resolve_target(&sheet_dir, &rel.target);
@@ -279,8 +277,8 @@ pub fn read_package(
             let d_rels_path = part_rels_path(&drawing_path);
             let mut parsed_charts = Vec::new();
             let mut consumed_chart_paths = Vec::new();
-            if let Some(d_bytes) = parts.get(&drawing_path) {
-                if let Ok(d_xml) = utf8_xml(d_bytes) {
+            if let Some(d_bytes) = parts.get(&drawing_path)
+                && let Ok(d_xml) = utf8_xml(d_bytes) {
                     let _ = validate_xml_safety(d_xml);
                     let d_rels = parts
                         .get(&d_rels_path)
@@ -310,7 +308,6 @@ pub fn read_package(
                         }
                     }
                 }
-            }
             if !parsed_charts.is_empty() {
                 parts.remove(&drawing_path);
                 parts.remove(&d_rels_path);
@@ -348,16 +345,14 @@ pub fn read_package(
         for rel in &sheet_rels {
             if rel.rel_type.ends_with("/table") {
                 let table_path = resolve_target(&sheet_dir, &rel.target);
-                if let Some(t_bytes) = parts.get(&table_path) {
-                    if let Ok(t_xml) = read_sml_xml(t_bytes) {
-                        if let Some((tdef, af_range)) = parse_table_xml(&t_xml, pkg.sheets.len()) {
+                if let Some(t_bytes) = parts.get(&table_path)
+                    && let Ok(t_xml) = read_sml_xml(t_bytes)
+                        && let Some((tdef, af_range)) = parse_table_xml(&t_xml, pkg.sheets.len()) {
                             sheet.tables.push(tdef);
                             if let Some(r) = af_range {
                                 active_filter_ranges.push(r);
                             }
                         }
-                    }
-                }
             }
         }
 
@@ -589,12 +584,11 @@ pub fn write_package(pkg: &WorkbookPackage) -> Result<Vec<u8>, PackageError> {
     }
     for raw in &pkg.extra_content_types {
         if extra_content_type_kept(raw, &kept_parts_lower, &emitted_overrides_lower) {
-            if tag_local_of_element(raw) == "Override" {
-                if let Some(pn) = extract_attr(raw, "PartName") {
+            if tag_local_of_element(raw) == "Override"
+                && let Some(pn) = extract_attr(raw, "PartName") {
                     emitted_overrides_lower
                         .insert(pn.to_ascii_lowercase().trim_start_matches('/').to_owned());
                 }
-            }
             ct_xml.push_str(raw);
         }
     }

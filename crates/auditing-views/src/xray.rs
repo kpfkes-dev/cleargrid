@@ -335,8 +335,8 @@ fn find_innermost_call(expr: &str) -> Option<(usize, usize, &'static str, String
             }
             continue;
         }
-        if !in_str && bytes[i] == b')' {
-            if let Some((start, _open, kind)) = stack.pop() {
+        if !in_str && bytes[i] == b')'
+            && let Some((start, _open, kind)) = stack.pop() {
                 let mut end = i + 1;
                 // Include trailing `(...)` for immediately applied `LAMBDA(...)(...)`.
                 if kind == "lambda" && bytes.get(end) == Some(&b'(') {
@@ -362,7 +362,6 @@ fn find_innermost_call(expr: &str) -> Option<(usize, usize, &'static str, String
                 }
                 return Some((start, end, kind, expr[start..end].to_owned()));
             }
-        }
         i += 1;
     }
     None

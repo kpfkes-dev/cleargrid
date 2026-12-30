@@ -107,11 +107,7 @@ pub fn show(app: &mut ClearGridApp, ctx: &Context) {
                 if exp_resp.hovered() {
                     ui.painter().rect_filled(exp_r, 2.0, t.bg_hover);
                 }
-                let exp_icon = if app.formula_bar_expanded {
-                    Icon::ChevronDown
-                } else {
-                    Icon::ChevronDown
-                };
+                let exp_icon = Icon::ChevronDown;
                 icons::draw(ui.painter(), exp_icon, exp_r.shrink(3.0), t.icon_primary);
                 if exp_resp
                     .on_hover_text("Expand / Collapse formula bar")
@@ -229,11 +225,10 @@ fn draw_formula_input(app: &mut ClearGridApp, ctx: &Context, ui: &mut egui::Ui, 
         if resp.gained_focus() || resp.changed() {
             let rc = (app.selection.active_row, app.selection.active_col);
             let seed = if resp.changed() { Some(view_buf) } else { None };
-            if begin_edit(app, Some(ctx), rc, seed, true, false) {
-                if let Some(ed) = app.editor.as_mut() {
+            if begin_edit(app, Some(ctx), rc, seed, true, false)
+                && let Some(ed) = app.editor.as_mut() {
                     ed.request_focus = false;
                 }
-            }
         }
     }
 }

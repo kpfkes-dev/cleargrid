@@ -132,17 +132,15 @@ pub(super) fn parse_cell_xfs(styles_xml: &str) -> Result<Vec<CellStyleSpec>, Pac
         let tag = &nf_rest[pos..pos + end + 2];
         if let (Some(id_s), Some(code)) =
             (extract_attr(tag, "numFmtId"), extract_attr(tag, "formatCode"))
-        {
-            if let Ok(id) = id_s.parse::<u32>() {
+            && let Ok(id) = id_s.parse::<u32>() {
                 num_fmts.insert(id, xml_unescape(&code));
             }
-        }
         nf_rest = &nf_rest[pos + end + 2..];
     }
 
     let mut fonts: Vec<(String, u16, bool, bool, bool, bool, String)> = Vec::new();
-    if let Some(fs) = styles_xml.find("<fonts") {
-        if let Some(fe) = styles_xml[fs..].find("</fonts>") {
+    if let Some(fs) = styles_xml.find("<fonts")
+        && let Some(fe) = styles_xml[fs..].find("</fonts>") {
             let mut f_rest = &styles_xml[fs..fs + fe];
             while let Some(p) = f_rest.find("<font>") {
                 let Some(e) = f_rest[p..].find("</font>") else {
@@ -174,11 +172,10 @@ pub(super) fn parse_cell_xfs(styles_xml: &str) -> Result<Vec<CellStyleSpec>, Pac
                 f_rest = &f_rest[p + e + 7..];
             }
         }
-    }
 
     let mut borders_parsed: Vec<String> = Vec::new();
-    if let Some(bs) = styles_xml.find("<borders") {
-        if let Some(be) = styles_xml[bs..].find("</borders>") {
+    if let Some(bs) = styles_xml.find("<borders")
+        && let Some(be) = styles_xml[bs..].find("</borders>") {
             let section = &styles_xml[bs..bs + be];
             let mut b_rest = section.find('>').map(|gt| &section[gt + 1..]).unwrap_or("");
             while let Some(p) = b_rest.find("<border") {
@@ -191,11 +188,10 @@ pub(super) fn parse_cell_xfs(styles_xml: &str) -> Result<Vec<CellStyleSpec>, Pac
                 b_rest = &b_rest[p + e + 9..];
             }
         }
-    }
 
     let mut fills: Vec<String> = Vec::new();
-    if let Some(fls) = styles_xml.find("<fills") {
-        if let Some(fle) = styles_xml[fls..].find("</fills>") {
+    if let Some(fls) = styles_xml.find("<fills")
+        && let Some(fle) = styles_xml[fls..].find("</fills>") {
             let mut fl_rest = &styles_xml[fls..fls + fle];
             while let Some(p) = fl_rest.find("<fill>") {
                 let Some(e) = fl_rest[p..].find("</fill>") else {
@@ -211,7 +207,6 @@ pub(super) fn parse_cell_xfs(styles_xml: &str) -> Result<Vec<CellStyleSpec>, Pac
                 fl_rest = &fl_rest[p + e + 7..];
             }
         }
-    }
 
     let mut out = Vec::new();
     let Some(xs) = styles_xml.find("<cellXfs") else {
@@ -219,15 +214,13 @@ pub(super) fn parse_cell_xfs(styles_xml: &str) -> Result<Vec<CellStyleSpec>, Pac
     };
     if let Some(open_end) = find_tag_end(styles_xml, xs) {
         let open_tag = &styles_xml[xs..=open_end];
-        if let Some(count_s) = extract_attr(open_tag, "count") {
-            if let Ok(declared) = count_s.parse::<usize>() {
-                if declared > MAX_CELL_XFS {
+        if let Some(count_s) = extract_attr(open_tag, "count")
+            && let Ok(declared) = count_s.parse::<usize>()
+                && declared > MAX_CELL_XFS {
                     return Err(PackageError::CorruptXml(format!(
                         "cellXfs count {declared} exceeds limit {MAX_CELL_XFS}"
                     )));
                 }
-            }
-        }
     }
     let Some(xe) = styles_xml[xs..].find("</cellXfs>") else {
         return Ok(out);
@@ -275,14 +268,13 @@ pub(super) fn parse_cell_xfs(styles_xml: &str) -> Result<Vec<CellStyleSpec>, Pac
         let fill_color = fills.get(fill_id).cloned().unwrap_or_default();
         let border = borders_parsed.get(border_id).cloned().unwrap_or_default();
         let (mut h_align, mut v_align, mut wrap) = (String::new(), String::new(), false);
-        if let Some(ap) = body.find("<alignment ") {
-            if let Some(ae) = body[ap..].find("/>") {
+        if let Some(ap) = body.find("<alignment ")
+            && let Some(ae) = body[ap..].find("/>") {
                 let atag = &body[ap..ap + ae + 2];
                 h_align = extract_attr(atag, "horizontal").unwrap_or_default();
                 v_align = extract_attr(atag, "vertical").unwrap_or_default();
                 wrap = extract_attr(atag, "wrapText").as_deref() == Some("1");
             }
-        }
         out.push(CellStyleSpec {
             num_fmt,
             font_name,

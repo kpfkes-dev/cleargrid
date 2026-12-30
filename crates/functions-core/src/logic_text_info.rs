@@ -525,7 +525,7 @@ fn fn_textsplit(args: &[CellValue]) -> Result<CellValue, CellError> {
     }
     if rows
         .checked_mul(max_cols)
-        .map_or(true, |n| n > calc_graph::MAX_ARRAY_CELLS)
+        .is_none_or(|n| n > calc_graph::MAX_ARRAY_CELLS)
     {
         return Err(CellError::Num);
     }

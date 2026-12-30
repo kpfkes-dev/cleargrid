@@ -92,7 +92,9 @@ fn extract_xml_attr(attrs: &str, name: &str) -> Option<String> {
     Some(val_rest[..val_end].to_owned())
 }
 
-fn extract_data_integrity(encryption_info_xml: &str) -> Result<Option<(Vec<u8>, Vec<u8>)>, PackageError> {
+type DataIntegrityHashes = (Vec<u8>, Vec<u8>);
+
+fn extract_data_integrity(encryption_info_xml: &str) -> Result<Option<DataIntegrityHashes>, PackageError> {
     let Some(pos) = encryption_info_xml.find("<dataIntegrity") else {
         return Ok(None);
     };
@@ -175,7 +177,7 @@ pub fn segment_iv(key_data_salt: &[u8], seg_idx: u32, block_size: usize) -> Vec<
 }
 
 fn aes256_cbc_decrypt(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, PackageError> {
-    if key.len() != 32 || iv.len() != 16 || ciphertext.len() % 16 != 0 {
+    if key.len() != 32 || iv.len() != 16 || !ciphertext.len().is_multiple_of(16) {
         return Err(PackageError::CorruptZip(
             "invalid AES-256-CBC key/iv/block alignment".to_owned(),
         ));

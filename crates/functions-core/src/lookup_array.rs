@@ -193,11 +193,10 @@ fn fn_match(args: &[CellValue]) -> Result<CellValue, CellError> {
     if match_type > 0 {
         let mut found: Option<usize> = None;
         for (i, item) in items.iter().enumerate() {
-            if let Some(ord) = approx_cmp(item, lookup) {
-                if ord != Ordering::Greater {
+            if let Some(ord) = approx_cmp(item, lookup)
+                && ord != Ordering::Greater {
                     found = Some(i);
                 }
-            }
         }
         return found
             .map(|i| CellValue::number((i + 1) as f64))
@@ -253,11 +252,10 @@ fn fn_xmatch(args: &[CellValue]) -> Result<CellValue, CellError> {
     }
     // Explicit reverse exact search historically requested nearest smaller when
     // no exact key exists; keep that deterministic fallback.
-    if match_mode == 0 && search_mode < 0 {
-        if let Some(pos) = xmatch_index(lookup, &items, -1, search_mode) {
+    if match_mode == 0 && search_mode < 0
+        && let Some(pos) = xmatch_index(lookup, &items, -1, search_mode) {
             return Ok(CellValue::number((pos + 1) as f64));
         }
-    }
     Err(CellError::Na)
 }
 
@@ -354,11 +352,10 @@ fn fn_vlookup(args: &[CellValue]) -> Result<CellValue, CellError> {
     } else {
         let mut best: Option<usize> = None;
         for r in 0..rows {
-            if let Some(ord) = approx_cmp(&values[r * cols], key) {
-                if ord != Ordering::Greater {
+            if let Some(ord) = approx_cmp(&values[r * cols], key)
+                && ord != Ordering::Greater {
                     best = Some(r);
                 }
-            }
         }
         best
     };
@@ -405,12 +402,11 @@ fn fn_hlookup(args: &[CellValue]) -> Result<CellValue, CellError> {
         return Err(CellError::Na);
     }
     let mut best: Option<usize> = None;
-    for c in 0..cols {
-        if let Some(ord) = approx_cmp(&values[c], key) {
-            if ord != Ordering::Greater {
+    for (c, v) in values.iter().enumerate().take(cols) {
+        if let Some(ord) = approx_cmp(v, key)
+            && ord != Ordering::Greater {
                 best = Some(c);
             }
-        }
     }
     match best {
         Some(c) => Ok(values[(row_idx - 1) * cols + c].clone()),
@@ -448,7 +444,7 @@ fn fn_xlookup(args: &[CellValue]) -> Result<CellValue, CellError> {
 
 fn fn_sequence(args: &[CellValue]) -> Result<CellValue, CellError> {
     let rows_f = args.first().map_or(Ok(1.0), as_number)?;
-    let cols_f = args.get(1).map_or(Ok(1.0), |v| as_number(v))?;
+    let cols_f = args.get(1).map_or(Ok(1.0), as_number)?;
     let start = args.get(2).map_or(Ok(1.0), as_number)?;
     let step = args.get(3).map_or(Ok(1.0), as_number)?;
     let rows = if rows_f <= 0.0 {
@@ -548,6 +544,7 @@ fn fn_unique(args: &[CellValue]) -> Result<CellValue, CellError> {
             return Err(CellError::Calc);
         }
         let mut out = Vec::with_capacity(rows * kept_cols.len());
+        #[allow(clippy::needless_range_loop)]
         for r in 0..rows {
             for &ki in &kept_cols {
                 out.push(keys[ki][r].clone());
