@@ -94,7 +94,7 @@ pub fn show(app: &mut ClearGridApp, ctx: &Context) {
                 ui.painter().rect_stroke(
                     field_rect,
                     4.0,
-                    Stroke::new(1.0, if is_editing { t.accent } else { t.border }),
+                    Stroke::new(1.0_f32, if is_editing { t.accent } else { t.border }),
                     egui::StrokeKind::Inside,
                 );
                 let mut child = ui.new_child(
@@ -162,7 +162,7 @@ fn draw_name_box(app: &ClearGridApp, ui: &mut egui::Ui) {
     );
     Frame::new()
         .fill(t.bg_input)
-        .stroke(Stroke::new(1.0, t.border))
+        .stroke(Stroke::new(1.0_f32, t.border))
         .corner_radius(4.0)
         .inner_margin(Margin::symmetric(6, 1))
         .show(ui, |ui| {

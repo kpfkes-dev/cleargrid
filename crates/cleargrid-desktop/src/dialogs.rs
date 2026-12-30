@@ -141,9 +141,9 @@ pub fn show_format_dialog(
                         egui::RichText::new(name).size(11.0).color(tokens.text_primary),
                     )
                     .stroke(if selected {
-                        Stroke::new(2.0, tokens.accent)
+                        Stroke::new(2.0_f32, tokens.accent)
                     } else {
-                        Stroke::new(1.0, swatch)
+                        Stroke::new(1.0_f32, swatch)
                     });
                     if ui.add(btn).clicked() {
                         state.draft.fg_rgb = col;
@@ -168,9 +168,9 @@ pub fn show_format_dialog(
                     )
                     .fill(fill)
                     .stroke(if selected {
-                        Stroke::new(2.0, tokens.accent)
+                        Stroke::new(2.0_f32, tokens.accent)
                     } else {
-                        Stroke::new(1.0, tokens.border)
+                        Stroke::new(1.0_f32, tokens.border)
                     });
                     if ui.add(btn).clicked() {
                         state.draft.bg_rgb = col;
@@ -669,7 +669,7 @@ pub fn draw_settings_pane(
         // Left category rail
         egui::Frame::new()
             .fill(tokens.bg_card)
-            .stroke(Stroke::new(1.0, tokens.border))
+            .stroke(Stroke::new(1.0_f32, tokens.border))
             .corner_radius(6.0)
             .inner_margin(egui::Margin::same(6))
             .show(ui, |ui| {
@@ -690,7 +690,7 @@ pub fn draw_settings_pane(
                                     egui::Pos2::new(rect.left() + 2.0, rect.top() + 5.0),
                                     egui::Pos2::new(rect.left() + 2.0, rect.bottom() - 5.0),
                                 ],
-                                Stroke::new(2.0, tokens.accent),
+                                Stroke::new(2.0_f32, tokens.accent),
                             );
                         } else if resp.hovered() {
                             ui.painter().rect_filled(rect, 3.0, tokens.bg_hover);
@@ -1339,7 +1339,7 @@ pub fn show_chart_builder_dialog(
             let (canvas, _) = ui.allocate_exact_size(Vec2::new(cw, 240.0), egui::Sense::hover());
             let p = ui.painter_at(canvas);
             p.rect_filled(canvas, 4.0, tokens.bg_grid);
-            p.rect_stroke(canvas, 4.0, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+            p.rect_stroke(canvas, 4.0, Stroke::new(1.0_f32, tokens.border), egui::StrokeKind::Inside);
             p.text(
                 egui::Pos2::new(canvas.center().x, canvas.top() + 16.0),
                 egui::Align2::CENTER_CENTER,
@@ -1363,8 +1363,8 @@ pub fn show_chart_builder_dialog(
                 let max_v = values.iter().copied().map(f64::abs).fold(1.0_f64, f64::max);
                 match state.chart_type {
                     0 => {
-                        p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0, Color32::from_rgb(0x9A, 0xA4, 0xB2)));
-                        p.line_segment([plot.left_top(), plot.left_bottom()], Stroke::new(1.0, Color32::from_rgb(0x9A, 0xA4, 0xB2)));
+                        p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0_f32, Color32::from_rgb(0x9A, 0xA4, 0xB2)));
+                        p.line_segment([plot.left_top(), plot.left_bottom()], Stroke::new(1.0_f32, Color32::from_rgb(0x9A, 0xA4, 0xB2)));
                         let slot = plot.width() / values.len() as f32;
                         let bw = (slot * 0.62).max(10.0);
                         for (i, &v) in values.iter().enumerate() {
@@ -1387,7 +1387,7 @@ pub fn show_chart_builder_dialog(
                         }
                     }
                     1 => {
-                        p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0, Color32::from_rgb(0x9A, 0xA4, 0xB2)));
+                        p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0_f32, Color32::from_rgb(0x9A, 0xA4, 0xB2)));
                         let step = if values.len() > 1 {
                             plot.width() / (values.len() - 1) as f32
                         } else {
@@ -1403,7 +1403,7 @@ pub fn show_chart_builder_dialog(
                             })
                             .collect();
                         if pts.len() >= 2 {
-                            p.line(pts.clone(), Stroke::new(2.2, tokens.accent));
+                            p.line(pts.clone(), Stroke::new(2.2_f32, tokens.accent));
                         }
                         for (i, &pt) in pts.iter().enumerate() {
                             p.circle_filled(pt, 3.8, tokens.accent);
@@ -1431,7 +1431,7 @@ pub fn show_chart_builder_dialog(
                                 let a = ang + sweep * (s as f32 / segs as f32);
                                 poly.push(egui::Pos2::new(center.x + a.cos() * radius, center.y + a.sin() * radius));
                             }
-                            p.add(egui::Shape::convex_polygon(poly, palette[i % palette.len()], Stroke::new(1.0, Color32::WHITE)));
+                            p.add(egui::Shape::convex_polygon(poly, palette[i % palette.len()], Stroke::new(1.0_f32, Color32::WHITE)));
                             // Legend item
                             let ly = plot.top() + 16.0 + (i as f32) * 18.0;
                             let lx = center.x + radius + 32.0;
@@ -1660,14 +1660,14 @@ pub fn show_print_preview_dialog(
                 let p = ui.painter_at(paper);
                 p.rect_filled(page.translate(Vec2::new(2.0, 3.0)), 2.0, Color32::from_rgba_premultiplied(0, 0, 0, 30));
                 p.rect_filled(page, 2.0, Color32::WHITE);
-                p.rect_stroke(page, 2.0, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+                p.rect_stroke(page, 2.0, Stroke::new(1.0_f32, tokens.border), egui::StrokeKind::Inside);
                 let m = match model.page_margins {
                     1 => 10.0,
                     2 => 28.0,
                     _ => 18.0,
                 };
                 let inner = page.shrink(m);
-                p.rect_stroke(inner, 0.0, Stroke::new(0.5, Color32::from_rgb(0xC5, 0xCC, 0xD6)), egui::StrokeKind::Inside);
+                p.rect_stroke(inner, 0.0, Stroke::new(0.5_f32, Color32::from_rgb(0xC5, 0xCC, 0xD6)), egui::StrokeKind::Inside);
                 if !model.header_text.is_empty() {
                     p.text(egui::Pos2::new(inner.center().x, page.top() + 8.0), egui::Align2::CENTER_CENTER, &model.header_text, egui::FontId::proportional(9.0), Color32::DARK_GRAY);
                 }
@@ -1685,7 +1685,7 @@ pub fn show_print_preview_dialog(
                             Vec2::new(cw, ch),
                         );
                         if *print_grid {
-                            p.rect_stroke(cr, 0.0, Stroke::new(0.5, Color32::from_rgb(0xD0, 0xD7, 0xE2)), egui::StrokeKind::Inside);
+                            p.rect_stroke(cr, 0.0, Stroke::new(0.5_f32, Color32::from_rgb(0xD0, 0xD7, 0xE2)), egui::StrokeKind::Inside);
                         }
                         let txt = model.display_of(r, c);
                         if !txt.is_empty() {
@@ -1982,7 +1982,7 @@ pub fn show_symbol_dialog(
                         ui.painter().rect_stroke(
                             r,
                             2.0,
-                            Stroke::new(1.0, tokens.border),
+                            Stroke::new(1.0_f32, tokens.border),
                             egui::StrokeKind::Inside,
                         );
                         ui.painter().text(

@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+#[cfg(any(windows, test))]
 const WINDOWS_LONG_PATH_THRESHOLD: usize = 240;
 
+#[cfg(any(windows, test))]
 fn apply_windows_extended_prefix(path_str: &str) -> String {
     if path_str.len() <= WINDOWS_LONG_PATH_THRESHOLD || path_str.starts_with(r"\\?\") {
         return path_str.to_owned();

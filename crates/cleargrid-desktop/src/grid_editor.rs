@@ -216,7 +216,7 @@ pub fn draw_inline_editor(
                 ui.set_clip_rect(clip);
                 Frame::new()
                     .fill(Color32::WHITE)
-                    .stroke(Stroke::new(2.0, t.accent))
+                    .stroke(Stroke::new(2.0_f32, t.accent))
                     .inner_margin(Margin::symmetric(3, 1))
                     .show(ui, |ui| {
                         ui.set_min_size(Vec2::new(

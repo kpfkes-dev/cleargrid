@@ -1452,7 +1452,7 @@ impl ClearGridApp {
                         if active {
                             ui.painter().line_segment(
                                 [Pos2::new(r.left() + 6.0, r.bottom() - 1.0), Pos2::new(r.right() - 6.0, r.bottom() - 1.0)],
-                                Stroke::new(2.0, t.accent),
+                                Stroke::new(2.0_f32, t.accent),
                             );
                         }
                         ui.painter().text(
@@ -1478,7 +1478,7 @@ impl ClearGridApp {
 
                 Frame::new()
                     .fill(t.bg_card)
-                    .stroke(Stroke::new(1.0, t.border))
+                    .stroke(Stroke::new(1.0_f32, t.border))
                     .corner_radius(6.0)
                     .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
@@ -1605,7 +1605,7 @@ impl ClearGridApp {
         ui.painter().rect_filled(rect, 8.0, bg);
         if !primary {
             ui.painter()
-                .rect_stroke(rect, 8.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                .rect_stroke(rect, 8.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
         }
         let icon_rect = Rect::from_min_size(Pos2::new(rect.left() + 14.0, rect.top() + 14.0), Vec2::splat(24.0));
         icons::draw_accented(ui.painter(), icon, icon_rect, fg, if primary { fg } else { t.accent });
@@ -1657,7 +1657,7 @@ impl ClearGridApp {
             .show(ctx, |ui| {
                 ui.painter().line_segment(
                     [ui.max_rect().left_top(), ui.max_rect().right_top()],
-                    Stroke::new(1.0, t.border),
+                    Stroke::new(1.0_f32, t.border),
                 );
                 ui.horizontal_centered(|ui| {
                     ui.label(
@@ -1686,10 +1686,10 @@ impl ClearGridApp {
                         let cy = zrect.center().y;
                         let tx0 = zrect.left() + 5.0;
                         let tx1 = zrect.right() - 5.0;
-                        ui.painter().line_segment([Pos2::new(tx0, cy), Pos2::new(tx1, cy)], Stroke::new(2.0, t.border));
+                        ui.painter().line_segment([Pos2::new(tx0, cy), Pos2::new(tx1, cy)], Stroke::new(2.0_f32, t.border));
                         let frac = ((self.zoom - 0.5) / 1.5).clamp(0.0, 1.0);
                         let thumb_x = tx0 + (tx1 - tx0) * frac;
-                        ui.painter().line_segment([Pos2::new(tx0, cy), Pos2::new(thumb_x, cy)], Stroke::new(2.0, t.accent));
+                        ui.painter().line_segment([Pos2::new(tx0, cy), Pos2::new(thumb_x, cy)], Stroke::new(2.0_f32, t.accent));
                         ui.painter().circle_filled(Pos2::new(thumb_x, cy), 5.0, if zresp.hovered() || zresp.dragged() { t.accent } else { t.icon_primary });
                         if widgets::mini_btn(ui, &t, "-", 18.0, false).clicked() {
                             let _ = self.run_command(ctx, "view.zoom_out", "");
@@ -1752,7 +1752,7 @@ impl ClearGridApp {
                 let row_rect = ui.max_rect();
                 ui.painter().line_segment(
                     [row_rect.left_top(), row_rect.right_top()],
-                    Stroke::new(1.0, t.border),
+                    Stroke::new(1.0_f32, t.border),
                 );
                 let total_w = ui.available_width().max(200.0);
                 let left_share = (total_w * self.tab_strip_ratio.clamp(0.20, 0.72)).max(150.0);
@@ -1806,7 +1806,7 @@ impl ClearGridApp {
                     for dy in [-3.5f32, 0.0, 3.5] {
                         ui.painter().line_segment(
                             [Pos2::new(mr.center().x - 5.0, mr.center().y + dy), Pos2::new(mr.center().x + 5.0, mr.center().y + dy)],
-                            Stroke::new(1.3, t.icon_primary),
+                            Stroke::new(1.3_f32, t.icon_primary),
                         );
                     }
                     if mresp.on_hover_text("All sheets").clicked() {
@@ -1844,18 +1844,18 @@ impl ClearGridApp {
                                 if active {
                                     ui.painter().line_segment(
                                         [rect.left_top(), rect.left_bottom()],
-                                        Stroke::new(1.0, t.border),
+                                        Stroke::new(1.0_f32, t.border),
                                     );
                                     ui.painter().line_segment(
                                         [rect.right_top(), rect.right_bottom()],
-                                        Stroke::new(1.0, t.border),
+                                        Stroke::new(1.0_f32, t.border),
                                     );
                                     ui.painter().line_segment(
                                         [
                                             Pos2::new(rect.left() + 6.0, rect.bottom() - 2.0),
                                             Pos2::new(rect.right() - 6.0, rect.bottom() - 2.0),
                                         ],
-                                        Stroke::new(2.5, t.accent),
+                                        Stroke::new(2.5_f32, t.accent),
                                     );
                                 } else if resp.hovered() {
                                     ui.painter().rect_filled(rect, 0.0, t.bg_hover);
@@ -1945,7 +1945,7 @@ impl ClearGridApp {
                         .show(ctx, |ui| {
                             Frame::new()
                                 .fill(t.bg_card)
-                                .stroke(Stroke::new(1.0, t.border))
+                                .stroke(Stroke::new(1.0_f32, t.border))
                                 .corner_radius(6.0)
                                 .inner_margin(Margin::same(6))
                                 .show(ui, |ui| {
@@ -1982,7 +1982,7 @@ impl ClearGridApp {
                     let top_r = ui.max_rect();
                     ui.painter().line_segment(
                         [Pos2::new(top_r.left() - 10.0, top_r.top() - 10.0), Pos2::new(top_r.right() + 10.0, top_r.top() - 10.0)],
-                        Stroke::new(2.0, accent_line),
+                        Stroke::new(2.0_f32, accent_line),
                     );
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(title).size(12.5).strong().color(t.text_primary));
@@ -2111,7 +2111,7 @@ impl ClearGridApp {
                 .show(ctx, |ui| {
                     Frame::new()
                         .fill(t.bg_card)
-                        .stroke(Stroke::new(1.0, t.border))
+                        .stroke(Stroke::new(1.0_f32, t.border))
                         .corner_radius(3.0)
                         .inner_margin(Margin::same(8))
                         .show(ui, |ui| {

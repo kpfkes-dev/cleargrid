@@ -138,7 +138,7 @@ impl Tokens {
             ThemeMode::Dark => egui::Visuals::dark(),
         };
         visuals.window_fill = self.bg_card;
-        visuals.window_stroke = egui::Stroke::new(1.0, self.border);
+        visuals.window_stroke = egui::Stroke::new(1.0_f32, self.border);
         visuals.window_corner_radius = 8.0.into();
         visuals.window_shadow = egui::Shadow {
             offset: [0, 3],
@@ -156,22 +156,22 @@ impl Tokens {
         visuals.faint_bg_color = self.bg_ribbon;
         visuals.extreme_bg_color = self.bg_input;
         visuals.selection.bg_fill = self.accent;
-        visuals.selection.stroke = egui::Stroke::new(1.0, self.text_on_accent);
+        visuals.selection.stroke = egui::Stroke::new(1.0_f32, self.text_on_accent);
         visuals.widgets.noninteractive.bg_fill = self.bg_window;
-        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
-        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, self.border);
+        visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, self.text_primary);
+        visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, self.border);
         visuals.widgets.noninteractive.corner_radius = 4.0.into();
         visuals.widgets.inactive.bg_fill = self.bg_ribbon;
-        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, self.border);
+        visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, self.text_primary);
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, self.border);
         visuals.widgets.inactive.corner_radius = 4.0.into();
         visuals.widgets.inactive.expansion = 0.0;
         visuals.widgets.hovered.bg_fill = self.bg_hover;
-        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
+        visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, self.text_primary);
         visuals.widgets.hovered.corner_radius = 4.0.into();
         visuals.widgets.hovered.expansion = 0.0;
         visuals.widgets.active.bg_fill = self.bg_active;
-        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, self.text_primary);
+        visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, self.text_primary);
         visuals.widgets.active.corner_radius = 4.0.into();
         visuals.widgets.active.expansion = 0.0;
         visuals.widgets.open.corner_radius = 4.0.into();

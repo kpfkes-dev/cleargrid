@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/kpfkes-dev/cleargrid/actions/workflows/ci.yml"><img src="https://github.com/kpfkes-dev/cleargrid/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/kpfkes-dev/cleargrid/actions/workflows/release.yml"><img src="https://img.shields.io/badge/release-v0.4.0--alpha-orange.svg" alt="v0.4.0-alpha"></a>
+  <a href="https://github.com/kpfkes-dev/cleargrid/actions/workflows/release.yml"><img src="https://img.shields.io/badge/release-v0.4.1--alpha-orange.svg" alt="v0.4.1-alpha"></a>
   <img src="https://img.shields.io/badge/rust-1.85%2B-informational.svg" alt="Rust 1.85+">
   <a href="LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green.svg" alt="License MIT OR Apache-2.0"></a>
   <img src="https://img.shields.io/badge/unsafe-forbid-blue.svg" alt="Forbid Unsafe">
@@ -81,10 +81,10 @@ Exit codes: `0` clean, `1` error, `2` new unacked Risk X-Ray finding, `3` unacke
 <a id="download"></a>
 ## Download
 
-**Current pre-release:** [`v0.4.0-alpha`](https://github.com/kpfkes-dev/cleargrid/releases/tag/v0.4.0-alpha) (alpha builds are published as pre-releases and may not appear as "Latest" in the GitHub sidebar).
+**Current pre-release:** [`v0.4.1-alpha`](https://github.com/kpfkes-dev/cleargrid/releases/tag/v0.4.1-alpha) (alpha builds are published as pre-releases and may not appear as "Latest" in the GitHub sidebar).
 
 - **Windows:** `cleargrid-studio.exe` built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
-- **Linux:** `ClearGrid.Studio_0.4.0-alpha_amd64.AppImage` (+ `.zsync` and `.sha256`) built by [`.github/workflows/linux-appimage.yml`](.github/workflows/linux-appimage.yml)
+- **Linux:** `ClearGrid.Studio_0.4.1-alpha_amd64.AppImage` (+ `.zsync` and `.sha256`) built by [`.github/workflows/linux-appimage.yml`](.github/workflows/linux-appimage.yml)
 - **macOS:** `aarch64` and `x86_64` binaries built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
 - **Headless CLI:** `cleargrid-cli` (`2.97 MiB` on `v0.4.0-alpha` release / `6.57 MiB` with `--features parquet`) built alongside Studio and the experimental `egui` client `cleargrid-desktop`
 

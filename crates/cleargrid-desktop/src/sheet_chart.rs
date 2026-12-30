@@ -68,7 +68,7 @@ pub fn draw_sheet_charts(
             .show(ctx, |ui| {
                 ui.set_clip_rect(grid_rect);
                 let border_col = if is_selected { tokens.accent } else { tokens.border };
-                let border_w = if is_selected { 2.0 } else { 1.0 };
+                let border_w = if is_selected { 2.0_f32 } else { 1.0_f32 };
                 Frame::new()
                     .fill(Color32::WHITE)
                     .stroke(Stroke::new(border_w, border_col))
@@ -148,11 +148,11 @@ pub fn draw_sheet_charts(
                         }
                         ui.painter().line_segment(
                             [Pos2::new(grip.left() + 3.0, grip.bottom() - 2.0), Pos2::new(grip.right() - 2.0, grip.top() + 3.0)],
-                            Stroke::new(1.2, tokens.border),
+                            Stroke::new(1.2_f32, tokens.border),
                         );
                         ui.painter().line_segment(
                             [Pos2::new(grip.left() + 7.0, grip.bottom() - 2.0), Pos2::new(grip.right() - 2.0, grip.top() + 7.0)],
-                            Stroke::new(1.2, tokens.border),
+                            Stroke::new(1.2_f32, tokens.border),
                         );
                     });
             });
@@ -212,8 +212,8 @@ fn paint_bars(
     axis_col: Color32,
     text_col: Color32,
 ) {
-    p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0, axis_col));
-    p.line_segment([plot.left_top(), plot.left_bottom()], Stroke::new(1.0, axis_col));
+    p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0_f32, axis_col));
+    p.line_segment([plot.left_top(), plot.left_bottom()], Stroke::new(1.0_f32, axis_col));
     let slot = plot.width() / values.len() as f32;
     let bw = (slot * 0.62).max(8.0);
     for (i, &v) in values.iter().enumerate() {
@@ -247,7 +247,7 @@ fn paint_line(
     axis_col: Color32,
     text_col: Color32,
 ) {
-    p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0, axis_col));
+    p.line_segment([plot.left_bottom(), plot.right_bottom()], Stroke::new(1.0_f32, axis_col));
     let step = if values.len() > 1 {
         plot.width() / (values.len() - 1) as f32
     } else {
@@ -264,7 +264,7 @@ fn paint_line(
         })
         .collect();
     if pts.len() >= 2 {
-        p.line(pts.clone(), Stroke::new(2.0, line_col));
+        p.line(pts.clone(), Stroke::new(2.0_f32, line_col));
     }
     for (i, &pt) in pts.iter().enumerate() {
         p.circle_filled(pt, 3.2, line_col);
@@ -301,7 +301,7 @@ fn paint_pie(
             let a = ang + sweep * (s as f32 / steps as f32);
             pts.push(Pos2::new(center.x + a.cos() * radius, center.y + a.sin() * radius));
         }
-        p.add(egui::Shape::convex_polygon(pts, palette[i % palette.len()], Stroke::new(0.8, Color32::WHITE)));
+        p.add(egui::Shape::convex_polygon(pts, palette[i % palette.len()], Stroke::new(0.8_f32, Color32::WHITE)));
         ang += sweep;
     }
     let lx = center.x + radius + 14.0;
