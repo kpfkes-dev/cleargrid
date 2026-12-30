@@ -154,14 +154,16 @@ impl StudioState {
             "home.merge" => {
                 let bounds = self.selection_bounds();
                 let mode = payload.get("mode").and_then(Value::as_str).unwrap_or("toggle");
-                self.push_undo();
+                let overlaps = |&(a, b, c, d): &(u32, u32, u32, u32)| {
+                    a <= bounds.2 && c >= bounds.0 && b <= bounds.3 && d >= bounds.1
+                };
                 match mode {
                     "unmerge" => {
-                        let before = self.active_extra().merged.len();
-                        self.active_extra_mut().merged.retain(|&(a, b, c, d)| {
-                            !(a <= bounds.2 && c >= bounds.0 && b <= bounds.3 && d >= bounds.1)
-                        });
-                        if self.active_extra().merged.len() < before {
+                        let has_hit = self.active_extra().merged.iter().any(overlaps);
+                        if has_hit {
+                            self.push_undo();
+                            self.active_extra_mut().merged.retain(|m| !overlaps(m));
+                            self.dirty = true;
                             msg = "Unmerged cells".to_owned();
                         } else {
                             msg = "No merged cells in selection".to_owned();
@@ -169,12 +171,12 @@ impl StudioState {
                     }
                     "merge_across" => {
                         if bounds.1 < bounds.3 {
-                            self.active_extra_mut().merged.retain(|&(a, b, c, d)| {
-                                !(a <= bounds.2 && c >= bounds.0 && b <= bounds.3 && d >= bounds.1)
-                            });
+                            self.push_undo();
+                            self.active_extra_mut().merged.retain(|m| !overlaps(m));
                             for r in bounds.0..=bounds.2 {
                                 self.active_extra_mut().merged.push((r, bounds.1, r, bounds.3));
                             }
+                            self.dirty = true;
                             msg = format!("Merged across {}", range_a1(bounds.0, bounds.1, bounds.2, bounds.3));
                         } else {
                             msg = "Select multiple columns to merge across".to_owned();
@@ -182,10 +184,10 @@ impl StudioState {
                     }
                     "merge_cells" => {
                         if bounds.0 != bounds.2 || bounds.1 != bounds.3 {
-                            self.active_extra_mut().merged.retain(|&(a, b, c, d)| {
-                                !(a <= bounds.2 && c >= bounds.0 && b <= bounds.3 && d >= bounds.1)
-                            });
+                            self.push_undo();
+                            self.active_extra_mut().merged.retain(|m| !overlaps(m));
                             self.active_extra_mut().merged.push(bounds);
+                            self.dirty = true;
                             msg = format!("Merged {}", range_a1(bounds.0, bounds.1, bounds.2, bounds.3));
                         } else {
                             msg = "Select multiple cells to merge".to_owned();
@@ -193,11 +195,11 @@ impl StudioState {
                     }
                     "merge_center" => {
                         if bounds.0 != bounds.2 || bounds.1 != bounds.3 {
-                            self.active_extra_mut().merged.retain(|&(a, b, c, d)| {
-                                !(a <= bounds.2 && c >= bounds.0 && b <= bounds.3 && d >= bounds.1)
-                            });
+                            self.push_undo();
+                            self.active_extra_mut().merged.retain(|m| !overlaps(m));
                             self.active_extra_mut().merged.push(bounds);
                             self.apply_to_selection(|m| m.h_align = "center".to_owned());
+                            self.dirty = true;
                             msg = format!("Merged {}", range_a1(bounds.0, bounds.1, bounds.2, bounds.3));
                         } else {
                             msg = "Select multiple cells to merge".to_owned();
@@ -208,18 +210,21 @@ impl StudioState {
                             (a, b, c, d) == bounds
                                 || (bounds.0 >= a && bounds.2 <= c && bounds.1 >= b && bounds.3 <= d)
                         }) {
+                            self.push_undo();
                             self.active_extra_mut().merged.remove(pos);
+                            self.dirty = true;
                             msg = "Unmerged cells".to_owned();
                         } else if bounds.0 != bounds.2 || bounds.1 != bounds.3 {
+                            self.push_undo();
                             self.active_extra_mut().merged.push(bounds);
                             self.apply_to_selection(|m| m.h_align = "center".to_owned());
+                            self.dirty = true;
                             msg = format!("Merged {}", range_a1(bounds.0, bounds.1, bounds.2, bounds.3));
                         } else {
                             msg = "Select multiple cells to merge".to_owned();
                         }
                     }
                 }
-                self.dirty = true;
             }
             "home.num_fmt" => {
                 let fmt = payload.get("value").and_then(Value::as_str).unwrap_or("general").to_owned();
@@ -295,9 +300,11 @@ impl StudioState {
                 msg = format!("Added {} on {}", preset, range);
             }
             "home.cond_fmt_clear" => {
-                self.push_undo();
-                self.active_extra_mut().cond_rules.clear();
-                self.dirty = true;
+                if !self.active_extra().cond_rules.is_empty() {
+                    self.push_undo();
+                    self.active_extra_mut().cond_rules.clear();
+                    self.dirty = true;
+                }
                 msg = "Cleared conditional formatting".to_owned();
             }
             "home.format_table" | "insert.table" => {

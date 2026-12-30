@@ -26,6 +26,7 @@ impl StudioState {
 
 fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, is_row: bool, at: u32, delta: i64) -> String {
     let bytes = formula.as_bytes();
+    let target_lo = target_sheet.to_lowercase();
     let mut out = String::with_capacity(formula.len() + 8);
     let mut i = 0usize;
     let mut in_str = false;
@@ -39,8 +40,9 @@ fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, 
             continue;
         }
         if in_str {
-            out.push(b as char);
-            i += 1;
+            let ch = formula[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
             continue;
         }
 
@@ -50,11 +52,12 @@ fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, 
         let mut prefix_len = 0usize;
         if let Some(excl) = formula[i..].find('!') {
             let cand = &formula[i..i + excl];
-            let valid_unquoted = !cand.is_empty() && cand.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.');
+            let valid_unquoted = !cand.is_empty()
+                && cand.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
             let valid_quoted = cand.len() >= 2 && cand.starts_with('\'') && cand.ends_with('\'');
             if valid_unquoted || valid_quoted {
-                let clean = cand.trim_matches('\'');
-                apply_here = clean.eq_ignore_ascii_case(target_sheet);
+                let clean = cand.trim_matches('\'').replace("''", "'");
+                apply_here = clean.to_lowercase() == target_lo;
                 prefix_len = excl + 1;
                 ref_start = i + prefix_len;
             }
@@ -63,20 +66,23 @@ fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, 
         // Try parsing a cell reference or range at ref_start
         if let Some((r1, c1, ar1, ac1, len1)) = parse_single_ref(&formula[ref_start..]) {
             // Make sure it's not part of a longer identifier before it (unless preceded by !)
-            let prev_ok = if prefix_len > 0 {
-                true
-            } else if i == 0 {
+            let prev_ok = if prefix_len > 0 || i == 0 {
                 true
             } else {
-                let pb = bytes[i - 1];
-                !pb.is_ascii_alphanumeric() && pb != b'_'
+                formula[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_')
             };
             if prev_ok && apply_here {
                 let after1 = ref_start + len1;
                 if bytes.get(after1) == Some(&b':') {
                     if let Some((r2, c2, ar2, ac2, len2)) = parse_single_ref(&formula[after1 + 1..]) {
                         let end_pos = after1 + 1 + len2;
-                        let next_ok = bytes.get(end_pos).map_or(true, |c| !c.is_ascii_alphanumeric() && *c != b'_');
+                        let next_ok = formula[end_pos..]
+                            .chars()
+                            .next()
+                            .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
                         if next_ok {
                             if prefix_len > 0 {
                                 out.push_str(&formula[i..ref_start]);
@@ -90,7 +96,10 @@ fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, 
                         }
                     }
                 } else {
-                    let next_ok = bytes.get(after1).map_or(true, |c| !c.is_ascii_alphanumeric() && *c != b'_' && *c != b'(');
+                    let next_ok = formula[after1..]
+                        .chars()
+                        .next()
+                        .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_' && ch != '(');
                     if next_ok {
                         if prefix_len > 0 {
                             out.push_str(&formula[i..ref_start]);
@@ -107,8 +116,9 @@ fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, 
             }
         }
 
-        out.push(b as char);
-        i += 1;
+        let ch = formula[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
@@ -132,7 +142,8 @@ fn parse_single_ref(s: &str) -> Option<(u32, u32, bool, bool, usize)> {
     if i == row_start {
         return None;
     }
-    let col_str = &s[col_start..col_start + (i - col_start).min(if abs_row { row_start - 1 - col_start } else { row_start - col_start })];
+    let col_end = if abs_row { row_start - 1 } else { row_start };
+    let col_str = &s[col_start..col_end];
     let mut col_idx: u32 = 0;
     for ch in col_str.bytes() {
         col_idx = col_idx * 26 + u32::from(ch.to_ascii_uppercase() - b'A' + 1);

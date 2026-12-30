@@ -563,7 +563,7 @@ impl StudioState {
                 } else {
                     let cur = self.active_extra().meta.get(&(self.active_row, self.active_col)).cloned().unwrap_or_default();
                     self.format_painter = Some(cur);
-                    msg = "Format Painter active вЂ” select target cell and click again".to_owned();
+                    msg = "Format Painter active — select target cell and click again".to_owned();
                 }
             }
             "home.insert_row" => {
@@ -679,25 +679,40 @@ impl StudioState {
                 msg = format!("Deleted column {}", col_to_letters(at));
             }
             "home.clear_all" | "home.clear_contents" | "home.clear_formats" => {
+                if self.active_extra().protected {
+                    return Some(Err("Sheet is protected. Unprotect before editing.".to_owned()));
+                }
                 let (r0, c0, r1, c1) = self.selection_bounds();
-                self.push_undo();
-                let ex = self.active_extra_mut();
-                for r in r0..=r1 {
-                    for c in c0..=c1 {
-                        if cmd != "home.clear_formats" {
-                            ex.raw_cells.remove(&(r, c));
-                        }
-                        if cmd != "home.clear_contents" {
-                            ex.meta.remove(&(r, c));
-                        }
+                let clear_contents = cmd != "home.clear_formats";
+                let clear_formats = cmd != "home.clear_contents";
+                let in_sel = |&(r, c): &(u32, u32)| r >= r0 && r <= r1 && c >= c0 && c <= c1;
+                let has_raw = clear_contents && self.active_extra().raw_cells.keys().any(in_sel);
+                let has_meta = clear_formats && self.active_extra().meta.keys().any(in_sel);
+                let next_dv = if cmd == "home.clear_all" && !self.active_extra().data_validations.is_empty() {
+                    let mut preview = self.active_extra().data_validations.clone();
+                    clear_dv_for_bounds(&mut preview, r0, c0, r1, c1);
+                    (preview != self.active_extra().data_validations).then_some(preview)
+                } else {
+                    None
+                };
+                if has_raw || has_meta || next_dv.is_some() {
+                    self.push_undo();
+                    let ex = self.active_extra_mut();
+                    if has_raw {
+                        ex.raw_cells.retain(|k, _| !in_sel(k));
+                    }
+                    if has_meta {
+                        ex.meta.retain(|k, _| !in_sel(k));
+                    }
+                    if let Some(dv) = next_dv {
+                        ex.data_validations = dv;
+                        ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
+                    }
+                    self.dirty = true;
+                    if has_raw {
+                        self.recalc_all();
                     }
                 }
-                if cmd == "home.clear_all" {
-                    clear_dv_for_bounds(&mut ex.data_validations, r0, c0, r1, c1);
-                    ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
-                }
-                self.dirty = true;
-                self.recalc_all();
                 msg = format!("Cleared {}", range_a1(r0, c0, r1, c1));
             }
             "home.fill_series" => {
@@ -864,9 +879,11 @@ impl StudioState {
                     Err(e) => return Some(Err(e)),
                 };
                 let w = payload.get("width").and_then(Value::as_u64).unwrap_or(DEFAULT_COL_W as u64).clamp(40, 480) as u32;
-                self.push_undo();
-                self.active_extra_mut().col_widths.insert(col, w);
-                self.dirty = true;
+                if self.active_extra().col_widths.get(&col).copied() != Some(w) {
+                    self.push_undo();
+                    self.active_extra_mut().col_widths.insert(col, w);
+                    self.dirty = true;
+                }
                 msg = format!("Column {} width {}px", col_to_letters(col), w);
             }
             "home.set_row_height" => {
@@ -875,9 +892,11 @@ impl StudioState {
                     Err(e) => return Some(Err(e)),
                 };
                 let h = payload.get("height").and_then(Value::as_u64).unwrap_or(DEFAULT_ROW_H as u64).clamp(16, 160) as u32;
-                self.push_undo();
-                self.active_extra_mut().row_heights.insert(row, h);
-                self.dirty = true;
+                if self.active_extra().row_heights.get(&row).copied() != Some(h) {
+                    self.push_undo();
+                    self.active_extra_mut().row_heights.insert(row, h);
+                    self.dirty = true;
+                }
                 msg = format!("Row {} height {}px", row + 1, h);
             }
             "home.hide_row" => {
@@ -885,10 +904,12 @@ impl StudioState {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
-                self.push_undo();
-                self.active_extra_mut().hidden_rows.insert(row);
-                self.dirty = true;
-                self.recalc_all();
+                if !self.active_extra().hidden_rows.contains(&row) {
+                    self.push_undo();
+                    self.active_extra_mut().hidden_rows.insert(row);
+                    self.dirty = true;
+                    self.recalc_all();
+                }
                 msg = format!("Row {} hidden", row + 1);
             }
             "home.hide_col" => {
@@ -896,9 +917,11 @@ impl StudioState {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
-                self.push_undo();
-                self.active_extra_mut().hidden_cols.insert(col);
-                self.dirty = true;
+                if !self.active_extra().hidden_cols.contains(&col) {
+                    self.push_undo();
+                    self.active_extra_mut().hidden_cols.insert(col);
+                    self.dirty = true;
+                }
                 msg = format!("Column {} hidden", col_to_letters(col));
             }
             _ => return None,

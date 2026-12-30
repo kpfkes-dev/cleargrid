@@ -48,38 +48,55 @@ impl StudioState {
             }
             "insert.chart_delete" => {
                 let id = payload.get("id").and_then(Value::as_u64).unwrap_or(0) as u32;
-                self.push_undo();
-                self.active_extra_mut().charts.retain(|c| c.id != id);
-                self.dirty = true;
+                if self.active_extra().charts.iter().any(|c| c.id == id) {
+                    self.push_undo();
+                    self.active_extra_mut().charts.retain(|c| c.id != id);
+                    self.dirty = true;
+                }
                 msg = format!("Deleted chart #{}", id);
             }
             "insert.chart_move" => {
                 let id = payload.get("id").and_then(Value::as_u64).unwrap_or(0) as u32;
                 let sheet_name = self.active_sheet.clone();
-                let mut updated = false;
-                if let Some(ch) = self.active_extra_mut().charts.iter_mut().find(|c| c.id == id) {
-                    if let Some(x) = payload.get("x").and_then(Value::as_f64) { ch.x = x as f32; updated = true; }
-                    if let Some(y) = payload.get("y").and_then(Value::as_f64) { ch.y = y as f32; updated = true; }
-                    if let Some(w) = payload.get("w").and_then(Value::as_f64) { ch.w = (w as f32).max(240.0); updated = true; }
-                    if let Some(h) = payload.get("h").and_then(Value::as_f64) { ch.h = (h as f32).max(150.0); updated = true; }
-                    if let Some(title) = payload.get("title").and_then(Value::as_str) {
-                        let t = title.trim();
-                        if !t.is_empty() { ch.title = t.to_owned(); updated = true; }
-                    }
-                    if let Some(ct) = payload.get("chartType").and_then(Value::as_str) {
-                        ch.chart_type = ct.to_owned();
-                        updated = true;
-                    }
-                    if let Some(rng) = payload.get("range").and_then(Value::as_str) {
-                        let r = rng.trim();
-                        if !r.is_empty() {
-                            ch.range = r.to_owned();
-                            ch.subtitle = format!("{}!{}", sheet_name, r);
-                            updated = true;
+                let will_update = self.active_extra().charts.iter().find(|c| c.id == id).is_some_and(|ch| {
+                    payload.get("x").and_then(Value::as_f64).is_some_and(|x| (x as f32) != ch.x)
+                        || payload.get("y").and_then(Value::as_f64).is_some_and(|y| (y as f32) != ch.y)
+                        || payload.get("w").and_then(Value::as_f64).is_some_and(|w| (w as f32).max(240.0) != ch.w)
+                        || payload.get("h").and_then(Value::as_f64).is_some_and(|h| (h as f32).max(150.0) != ch.h)
+                        || payload.get("title").and_then(Value::as_str).is_some_and(|t| {
+                            let t = t.trim();
+                            !t.is_empty() && t != ch.title
+                        })
+                        || payload.get("chartType").and_then(Value::as_str).is_some_and(|ct| ct != ch.chart_type)
+                        || payload.get("range").and_then(Value::as_str).is_some_and(|r| {
+                            let r = r.trim();
+                            !r.is_empty() && r != ch.range
+                        })
+                });
+                if will_update {
+                    self.push_undo();
+                    if let Some(ch) = self.active_extra_mut().charts.iter_mut().find(|c| c.id == id) {
+                        if let Some(x) = payload.get("x").and_then(Value::as_f64) { ch.x = x as f32; }
+                        if let Some(y) = payload.get("y").and_then(Value::as_f64) { ch.y = y as f32; }
+                        if let Some(w) = payload.get("w").and_then(Value::as_f64) { ch.w = (w as f32).max(240.0); }
+                        if let Some(h) = payload.get("h").and_then(Value::as_f64) { ch.h = (h as f32).max(150.0); }
+                        if let Some(title) = payload.get("title").and_then(Value::as_str) {
+                            let t = title.trim();
+                            if !t.is_empty() { ch.title = t.to_owned(); }
+                        }
+                        if let Some(ct) = payload.get("chartType").and_then(Value::as_str) {
+                            ch.chart_type = ct.to_owned();
+                        }
+                        if let Some(rng) = payload.get("range").and_then(Value::as_str) {
+                            let r = rng.trim();
+                            if !r.is_empty() {
+                                ch.range = r.to_owned();
+                                ch.subtitle = format!("{}!{}", sheet_name, r);
+                            }
                         }
                     }
+                    self.dirty = true;
                 }
-                if updated { self.dirty = true; }
                 msg = format!("Updated chart #{}", id);
             }
             "insert.sparkline" => {
@@ -120,7 +137,7 @@ impl StudioState {
                 msg = format!("Inserted link {}", url);
             }
             "insert.symbol" => {
-                let sym = payload.get("symbol").and_then(Value::as_str).unwrap_or("В±");
+                let sym = payload.get("symbol").and_then(Value::as_str).unwrap_or("±");
                 let (r, c) = (self.active_row, self.active_col);
                 self.push_undo();
                 let cur = self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default();
@@ -193,9 +210,11 @@ impl StudioState {
                 msg = "Added ink stroke".to_owned();
             }
             "draw.clear" => {
-                self.push_undo();
-                self.active_extra_mut().strokes.clear();
-                self.dirty = true;
+                if !self.active_extra().strokes.is_empty() {
+                    self.push_undo();
+                    self.active_extra_mut().strokes.clear();
+                    self.dirty = true;
+                }
                 msg = "Cleared all ink strokes".to_owned();
             }
             "page.orientation" => {
@@ -253,29 +272,41 @@ impl StudioState {
                 msg = format!("Ruler {}", if self.settings.show_ruler { "ON" } else { "OFF" });
             }
             "view.freeze_top_row" => {
-                self.push_undo();
-                self.active_extra_mut().freeze_rows = 1;
-                self.active_extra_mut().freeze_cols = 0;
+                if (self.active_extra().freeze_rows, self.active_extra().freeze_cols) != (1, 0) {
+                    self.push_undo();
+                    self.active_extra_mut().freeze_rows = 1;
+                    self.active_extra_mut().freeze_cols = 0;
+                    self.dirty = true;
+                }
                 msg = "Froze top row".to_owned();
             }
             "view.freeze_first_col" => {
-                self.push_undo();
-                self.active_extra_mut().freeze_rows = 0;
-                self.active_extra_mut().freeze_cols = 1;
+                if (self.active_extra().freeze_rows, self.active_extra().freeze_cols) != (0, 1) {
+                    self.push_undo();
+                    self.active_extra_mut().freeze_rows = 0;
+                    self.active_extra_mut().freeze_cols = 1;
+                    self.dirty = true;
+                }
                 msg = "Froze first column".to_owned();
             }
             "view.freeze_panes" => {
                 let r = self.active_row;
                 let c = self.active_col;
-                self.push_undo();
-                self.active_extra_mut().freeze_rows = r;
-                self.active_extra_mut().freeze_cols = c;
+                if (self.active_extra().freeze_rows, self.active_extra().freeze_cols) != (r, c) {
+                    self.push_undo();
+                    self.active_extra_mut().freeze_rows = r;
+                    self.active_extra_mut().freeze_cols = c;
+                    self.dirty = true;
+                }
                 msg = format!("Froze panes at {}", addr_a1(r, c));
             }
             "view.unfreeze" => {
-                self.push_undo();
-                self.active_extra_mut().freeze_rows = 0;
-                self.active_extra_mut().freeze_cols = 0;
+                if (self.active_extra().freeze_rows, self.active_extra().freeze_cols) != (0, 0) {
+                    self.push_undo();
+                    self.active_extra_mut().freeze_rows = 0;
+                    self.active_extra_mut().freeze_cols = 0;
+                    self.dirty = true;
+                }
                 msg = "Unfroze panes".to_owned();
             }
             "view.zoom" => {

@@ -142,8 +142,9 @@ pub fn shift_formula_refs(formula: &str, drow: i64, dcol: i64) -> String {
             continue;
         }
         if in_str {
-            out.push(b as char);
-            i += 1;
+            let ch = formula[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
             continue;
         }
         if b == b'$' || b.is_ascii_alphabetic() {
@@ -192,8 +193,9 @@ pub fn shift_formula_refs(formula: &str, drow: i64, dcol: i64) -> String {
             }
             continue;
         }
-        out.push(b as char);
-        i += 1;
+        let ch = formula[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }

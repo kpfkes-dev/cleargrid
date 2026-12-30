@@ -14,12 +14,16 @@ impl StudioState {
                 msg = format!("Created {}", self.file_name);
             }
             "file.open" => {
-                let path = payload.get("path").and_then(Value::as_str).map(str::to_owned).or_else(|| {
-                    rfd::FileDialog::new()
+                let path = match payload.get("path").and_then(Value::as_str) {
+                    Some(raw) => match Self::validate_file_path(raw, &["xlsx", "xltx", "cgrid", "csv", "tsv"]) {
+                        Ok(p) => Some(p),
+                        Err(e) => return Some(Err(e)),
+                    },
+                    None => rfd::FileDialog::new()
                         .add_filter("Spreadsheets", &["xlsx", "cgrid", "csv", "tsv"])
                         .pick_file()
-                        .map(|p| p.to_string_lossy().to_string())
-                });
+                        .map(|p| p.to_string_lossy().to_string()),
+                };
                 let Some(path) = path else {
                     return Some(Ok(CommandResultDto {
                         ok: true,
@@ -34,19 +38,20 @@ impl StudioState {
                 msg = format!("Opened {}", self.file_name);
             }
             "file.save" => {
-                let path = payload
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .or_else(|| self.file_path.clone())
-                    .or_else(|| {
+                let path = match payload.get("path").and_then(Value::as_str) {
+                    Some(raw) => match Self::validate_file_path(raw, &["xlsx", "cgrid", "csv", "tsv"]) {
+                        Ok(p) => Some(p),
+                        Err(e) => return Some(Err(e)),
+                    },
+                    None => self.file_path.clone().or_else(|| {
                         rfd::FileDialog::new()
                             .set_file_name(&self.file_name)
                             .add_filter("Excel Workbook", &["xlsx"])
                             .add_filter("ClearGrid Native", &["cgrid"])
                             .save_file()
                             .map(|p| p.to_string_lossy().to_string())
-                    });
+                    }),
+                };
                 let Some(path) = path else {
                     return Some(Ok(CommandResultDto {
                         ok: true,
@@ -72,13 +77,17 @@ impl StudioState {
                     .and_then(|s| s.to_str())
                     .filter(|s| !s.is_empty())
                     .unwrap_or("ClearGrid_Workbook");
-                let path = payload.get("path").and_then(Value::as_str).map(str::to_owned).or_else(|| {
-                    rfd::FileDialog::new()
+                let path = match payload.get("path").and_then(Value::as_str) {
+                    Some(raw) => match Self::validate_file_path(raw, &[ext]) {
+                        Ok(p) => Some(p),
+                        Err(e) => return Some(Err(e)),
+                    },
+                    None => rfd::FileDialog::new()
                         .set_file_name(&format!("{}.{}", stem, ext))
                         .add_filter(ext.to_uppercase(), &[ext])
                         .save_file()
-                        .map(|p| p.to_string_lossy().to_string())
-                });
+                        .map(|p| p.to_string_lossy().to_string()),
+                };
                 let Some(path) = path else {
                     return Some(Ok(CommandResultDto {
                         ok: true,
@@ -151,10 +160,14 @@ impl StudioState {
             }
             "formulas.delete_name" => {
                 let name = payload.get("name").and_then(Value::as_str).unwrap_or("");
-                self.push_undo();
-                self.named_ranges.retain(|n| !n.name.eq_ignore_ascii_case(name));
-                self.dirty = true;
-                msg = format!("Deleted name {}", name);
+                if self.named_ranges.iter().any(|n| n.name.eq_ignore_ascii_case(name)) {
+                    self.push_undo();
+                    self.named_ranges.retain(|n| !n.name.eq_ignore_ascii_case(name));
+                    self.dirty = true;
+                    msg = format!("Deleted name {}", name);
+                } else {
+                    msg = format!("Name not found: {}", name);
+                }
             }
             "formulas.trace_precedents" => {
                 let raw = self.active_extra().raw_cells.get(&(self.active_row, self.active_col)).cloned().unwrap_or_default();
@@ -210,20 +223,27 @@ impl StudioState {
             "review.comment_add" => {
                 let text = payload.get("text").and_then(Value::as_str).unwrap_or("").trim().to_owned();
                 let (r, c) = (self.active_row, self.active_col);
-                self.push_undo();
-                let m = self.active_extra_mut().meta.entry((r, c)).or_default();
-                m.comment = if text.is_empty() { None } else { Some(text.clone()) };
-                self.dirty = true;
+                let next = if text.is_empty() { None } else { Some(text.clone()) };
+                let prev = self.active_extra().meta.get(&(r, c)).and_then(|m| m.comment.clone());
+                if prev != next {
+                    self.push_undo();
+                    let m = self.active_extra_mut().meta.entry((r, c)).or_default();
+                    m.comment = next;
+                    self.dirty = true;
+                }
                 msg = format!("{} comment on {}", if text.is_empty() { "Removed" } else { "Saved" }, addr_a1(r, c));
             }
             "review.comment_delete" => {
                 let addr = payload.get("addr").and_then(Value::as_str);
                 let rc = addr.and_then(parse_a1).unwrap_or((self.active_row, self.active_col));
-                self.push_undo();
-                if let Some(m) = self.active_extra_mut().meta.get_mut(&rc) {
-                    m.comment = None;
+                let has_comment = self.active_extra().meta.get(&rc).and_then(|m| m.comment.as_ref()).is_some();
+                if has_comment {
+                    self.push_undo();
+                    if let Some(m) = self.active_extra_mut().meta.get_mut(&rc) {
+                        m.comment = None;
+                    }
+                    self.dirty = true;
                 }
-                self.dirty = true;
                 msg = format!("Deleted comment on {}", addr_a1(rc.0, rc.1));
             }
             "review.comments_toggle" => {
@@ -243,28 +263,46 @@ impl StudioState {
                 msg = format!("Risk Audit complete: {} findings ({})", findings.len(), label);
             }
             "review.pr_accept_all" => {
-                self.push_undo();
-                if let Some(br) = self.pr_branch.as_mut() {
-                    let changes: Vec<_> = br.diffs.iter().filter(|d| d.accepted.is_none()).cloned().collect();
-                    for d in &changes {
-                        if let Some((r, c)) = parse_a1(&d.addr) {
-                            self.extras.entry(d.sheet.clone()).or_default().raw_cells.insert((r, c), d.after.clone());
+                let pending = self
+                    .pr_branch
+                    .as_ref()
+                    .map(|br| br.diffs.iter().filter(|d| d.accepted.is_none()).count())
+                    .unwrap_or(0);
+                if pending > 0 {
+                    self.push_undo();
+                    if let Some(br) = self.pr_branch.as_mut() {
+                        let changes: Vec<_> = br.diffs.iter().filter(|d| d.accepted.is_none()).cloned().collect();
+                        for d in &changes {
+                            if let Some((r, c)) = parse_a1(&d.addr) {
+                                self.extras.entry(d.sheet.clone()).or_default().raw_cells.insert((r, c), d.after.clone());
+                            }
                         }
-                    }
-                    for d in &mut br.diffs {
-                        if d.accepted.is_none() {
-                            d.accepted = Some(true);
+                        for d in &mut br.diffs {
+                            if d.accepted.is_none() {
+                                d.accepted = Some(true);
+                            }
                         }
+                        self.dirty = true;
+                        self.recalc_all();
+                        msg = format!("Accepted {} agent change(s)", changes.len());
+                    } else {
+                        msg = "No active agent PR branch".to_owned();
                     }
-                    self.dirty = true;
-                    self.recalc_all();
-                    msg = format!("Accepted {} agent change(s)", changes.len());
                 } else {
-                    msg = "No active agent PR branch".to_owned();
+                    msg = if self.pr_branch.is_some() {
+                        "No pending agent changes".to_owned()
+                    } else {
+                        "No active agent PR branch".to_owned()
+                    };
                 }
             }
             "review.pr_reject_all" => {
-                if self.pr_branch.is_some() {
+                let pending = self
+                    .pr_branch
+                    .as_ref()
+                    .map(|br| br.diffs.iter().filter(|d| d.accepted.is_none()).count())
+                    .unwrap_or(0);
+                if pending > 0 {
                     self.push_undo();
                     if let Some(br) = self.pr_branch.as_mut() {
                         for d in &mut br.diffs {
@@ -275,7 +313,11 @@ impl StudioState {
                     }
                     msg = "Rejected all pending agent changes".to_owned();
                 } else {
-                    msg = "No active agent PR branch".to_owned();
+                    msg = if self.pr_branch.is_some() {
+                        "No pending agent changes".to_owned()
+                    } else {
+                        "No active agent PR branch".to_owned()
+                    };
                 }
             }
             "review.pr_accept_cell" => {

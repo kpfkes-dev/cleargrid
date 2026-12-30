@@ -1077,15 +1077,16 @@ impl StudioState {
         let skip_hidden = fn_num >= 100 || ex.filter_range.is_some();
         let base_fn = if fn_num >= 100 { fn_num - 100 } else { fn_num };
         let mut vals = Vec::new();
-        for r in r0..=r1 {
+        for (&(r, c), v) in cache {
+            if r < r0 || r > r1 || c < c0 || c > c1 {
+                continue;
+            }
             if skip_hidden && ex.hidden_rows.contains(&r) {
                 continue;
             }
-            for c in c0..=c1 {
-                if let Some(CellValue::Number(n)) = cache.get(&(r, c)) {
-                    if n.is_finite() {
-                        vals.push(*n);
-                    }
+            if let CellValue::Number(n) = v {
+                if n.is_finite() {
+                    vals.push(*n);
                 }
             }
         }

@@ -2,10 +2,8 @@ use super::*;
 
 impl StudioState {
     pub(super) fn create_from_template(&mut self, cmd: &str) {
-        self.undo_stack.clear();
-        self.redo_stack.clear();
+        self.reset_undo_history();
         self.file_path = None;
-        self.dirty = false;
         self.pr_branch = None;
         self.named_ranges.clear();
         self.sql_queries.clear();
@@ -13,8 +11,16 @@ impl StudioState {
         self.trace_precedents.clear();
         self.trace_dependents.clear();
         self.trace_mode = "none".to_owned();
+        self.format_painter = None;
+        self.active_row = 0;
+        self.active_col = 0;
+        self.sel_r0 = 0;
+        self.sel_c0 = 0;
+        self.sel_r1 = 0;
+        self.sel_c1 = 0;
         self.extras.clear();
         self.calc_cache.clear();
+        self.spill_origins.clear();
         self.pkg_kind = PackageKind::Xlsx;
         self.pkg_date_system = DateSystem::Date1900;
         self.pkg_defined_names.clear();
@@ -44,6 +50,7 @@ impl StudioState {
                 self.calc_cache.insert("Sheet1".to_owned(), BTreeMap::new());
             }
         }
+        self.mark_clean();
         self.sync_pivot_to_active_sheet();
     }
 
@@ -58,22 +65,52 @@ impl StudioState {
         if lower.ends_with(".csv") || lower.ends_with(".tsv") {
             let sep = if lower.ends_with(".tsv") { '\t' } else { ',' };
             let ex = self.active_extra();
-            let mut max_r = 0u32;
-            let mut max_c = 0u32;
-            for &(r, c) in ex.raw_cells.keys() {
-                max_r = max_r.max(r);
-                max_c = max_c.max(c);
-            }
-            let mut lines = Vec::new();
-            for r in 0..=max_r {
-                let mut row_s = Vec::new();
-                for c in 0..=max_c {
-                    let (disp, _, _, _) = self.format_display(&self.active_sheet, (r, c));
-                    row_s.push(csv_escape(&disp, sep));
+            let content = if ex.raw_cells.is_empty() {
+                String::new()
+            } else {
+                let mut max_r = 0u32;
+                let mut max_c = 0u32;
+                let mut rows_map: BTreeMap<u32, BTreeMap<u32, ()>> = BTreeMap::new();
+                let mut col_set: BTreeSet<u32> = BTreeSet::new();
+                for &(r, c) in ex.raw_cells.keys() {
+                    max_r = max_r.max(r);
+                    max_c = max_c.max(c);
+                    rows_map.entry(r).or_default().insert(c, ());
+                    col_set.insert(c);
                 }
-                lines.push(row_s.join(&sep.to_string()));
-            }
-            xlsx_io::write_file_atomic(Path::new(path), lines.join("\n").as_bytes())
+                let dense_cells = u64::from(max_r)
+                    .saturating_add(1)
+                    .saturating_mul(u64::from(max_c).saturating_add(1));
+                let sep_str = sep.to_string();
+                let mut lines = Vec::new();
+                if dense_cells <= 250_000 {
+                    for r in 0..=max_r {
+                        let mut row_s = Vec::with_capacity((max_c + 1) as usize);
+                        for c in 0..=max_c {
+                            let (disp, _, _, _) = self.format_display(&self.active_sheet, (r, c));
+                            row_s.push(csv_escape(&disp, sep));
+                        }
+                        lines.push(row_s.join(&sep_str));
+                    }
+                } else {
+                    // Sparse sheet: emit only populated rows and columns to avoid OOM.
+                    let cols: Vec<u32> = col_set.into_iter().collect();
+                    for (r, row_cols) in rows_map {
+                        let mut row_s = Vec::with_capacity(cols.len());
+                        for &c in &cols {
+                            if row_cols.contains_key(&c) {
+                                let (disp, _, _, _) = self.format_display(&self.active_sheet, (r, c));
+                                row_s.push(csv_escape(&disp, sep));
+                            } else {
+                                row_s.push(String::new());
+                            }
+                        }
+                        lines.push(row_s.join(&sep_str));
+                    }
+                }
+                lines.join("\n")
+            };
+            xlsx_io::write_file_atomic(Path::new(path), content.as_bytes())
                 .map_err(|e| e.to_string())?;
         } else if lower.ends_with(".cgrid") {
             let pkg = self.to_workbook_package();
@@ -88,7 +125,7 @@ impl StudioState {
 
         self.file_path = Some(path.to_owned());
         self.file_name = file_name.clone();
-        self.dirty = false;
+        self.mark_clean();
         self.push_recent(&file_name, path);
         Ok(())
     }
@@ -102,8 +139,18 @@ impl StudioState {
             .to_owned();
 
         if lower.ends_with(".csv") || lower.ends_with(".tsv") {
+            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+            let sep = if lower.ends_with(".tsv") { '\t' } else { ',' };
+            let rows = parse_delimited(&text, sep);
             self.create_from_template("file.new_blank");
-            self.import_csv_into_sheet(path)?;
+            let ex = self.active_extra_mut();
+            for (r, row) in rows.into_iter().enumerate() {
+                for (c, val) in row.into_iter().enumerate() {
+                    if !val.is_empty() {
+                        ex.raw_cells.insert((r as u32, c as u32), val);
+                    }
+                }
+            }
         } else if lower.ends_with(".cgrid") {
             let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
             let pkg = import_cgrid(&text).map_err(|e| format!("{:?}", e))?;
@@ -116,7 +163,7 @@ impl StudioState {
 
         self.file_path = Some(path.to_owned());
         self.file_name = file_name.clone();
-        self.dirty = false;
+        self.reset_undo_history();
         self.recalc_all();
         self.push_recent(&file_name, path);
         Ok(())
@@ -325,8 +372,26 @@ impl StudioState {
     }
 
     pub fn from_workbook_package(&mut self, pkg: &WorkbookPackage) {
+        self.reset_undo_history();
         self.sheets_order.clear();
         self.extras.clear();
+        self.calc_cache.clear();
+        self.spill_origins.clear();
+        self.named_ranges.clear();
+        self.pr_branch = None;
+        self.pivot.open = false;
+        self.trace_precedents.clear();
+        self.trace_dependents.clear();
+        self.trace_mode = "none".to_owned();
+        self.format_painter = None;
+        self.cycle_nodes.clear();
+        self.active_row = 0;
+        self.active_col = 0;
+        self.sel_r0 = 0;
+        self.sel_c0 = 0;
+        self.sel_r1 = 0;
+        self.sel_c1 = 0;
+        let mut max_id = 1u32;
         self.pkg_kind = pkg.kind;
         self.pkg_date_system = pkg.date_system;
         self.pkg_defined_names = pkg.defined_names.clone();
@@ -462,8 +527,10 @@ impl StudioState {
                 }
             }
             for (i, cr) in sh.cond_rules.iter().enumerate() {
+                let id = (i + 1) as u32;
+                max_id = max_id.max(id);
                 ex.cond_rules.push(CondRuleDto {
-                    id: (i + 1) as u32,
+                    id,
                     range: cr.sqref.clone(),
                     preset: cr.preset.clone(),
                     threshold: cr.value.clone(),
@@ -482,8 +549,10 @@ impl StudioState {
                 };
                 let (sr0, er0) = ch.range.row_bounds_0_inclusive();
                 let (sc0, ec0) = ch.range.col_bounds_0_inclusive();
+                let id = (i + 1) as u32;
+                max_id = max_id.max(id);
                 ex.charts.push(ChartSpecInternal {
-                    id: (i + 1) as u32,
+                    id,
                     title: ch.title.clone(),
                     subtitle: sh.name.clone(),
                     chart_type: ctype.to_owned(),
@@ -539,6 +608,8 @@ impl StudioState {
             self.extras.insert("Sheet1".to_owned(), SheetExtra::default());
         }
         self.active_sheet = self.sheets_order[0].clone();
+        self.next_id = self.next_id.max(max_id.saturating_add(1));
+        self.mark_clean();
         self.sync_pivot_to_active_sheet();
     }
 
@@ -642,10 +713,48 @@ impl StudioState {
     }
 
     pub(super) fn is_unc_or_network_path(path: &str) -> bool {
-        let p = path.trim();
-        p.starts_with("\\\\")
-            && (!p.starts_with("\\\\?\\") || p.starts_with("\\\\?\\UNC\\") || p.starts_with("\\\\?\\unc\\"))
-            || p.starts_with("//")
+        legacy_formats::is_unc_or_network_path(path)
+    }
+
+    pub(super) fn validate_file_path(path: &str, allowed_exts: &[&str]) -> Result<String, String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err("File path cannot be empty.".to_owned());
+        }
+        if trimmed.contains('\0') {
+            return Err("Invalid file path: contains NUL byte.".to_owned());
+        }
+        if Self::is_unc_or_network_path(trimmed) {
+            return Err(format!("Blocked UNC/network path: {trimmed}"));
+        }
+        let p = Path::new(trimmed);
+        for comp in p.components() {
+            match comp {
+                std::path::Component::ParentDir => {
+                    return Err(format!("Path traversal ('..') is not allowed: {trimmed}"));
+                }
+                std::path::Component::Normal(seg) => {
+                    if seg.to_string_lossy().contains(':') {
+                        return Err(format!("Invalid path component: {trimmed}"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !allowed_exts.is_empty() {
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !allowed_exts.iter().any(|a| a.eq_ignore_ascii_case(&ext)) {
+                return Err(format!(
+                    "Unsupported file extension '.{ext}' (allowed: {})",
+                    allowed_exts.join(", ")
+                ));
+            }
+        }
+        Ok(trimmed.to_owned())
     }
 
     #[cfg(not(test))]
