@@ -32,11 +32,10 @@ fn prepare_path_for_os(path: &Path) -> PathBuf {
                 .map(|cwd| cwd.join(path))
                 .unwrap_or_else(|_| path.to_path_buf())
         };
-        if let Some(s) = abs.to_str() {
-            if s.len() > WINDOWS_LONG_PATH_THRESHOLD {
+        if let Some(s) = abs.to_str()
+            && s.len() > WINDOWS_LONG_PATH_THRESHOLD {
                 return PathBuf::from(apply_windows_extended_prefix(s));
             }
-        }
         abs
     }
     #[cfg(not(windows))]
@@ -55,16 +54,14 @@ fn is_unc_raw(s: &str) -> bool {
 }
 
 fn check_symlink_not_unc(path: &Path) -> io::Result<()> {
-    if let Ok(target) = fs::read_link(path) {
-        if let Some(s) = target.to_str() {
-            if is_unc_raw(s) {
+    if let Ok(target) = fs::read_link(path)
+        && let Some(s) = target.to_str()
+            && is_unc_raw(s) {
                 return Err(io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "refusing to follow symlink to UNC/network path",
                 ));
             }
-        }
-    }
     Ok(())
 }
 
@@ -99,14 +96,13 @@ pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Atomically writes `bytes` to `path`, guaranteeing that both `path` and any symlink target
 /// stay strictly within `allowed_root`.
 pub fn write_file_atomic_in_root(path: &Path, bytes: &[u8], allowed_root: &Path) -> io::Result<()> {
-    if let Some(s) = path.to_str() {
-        if is_unc_raw(s) {
+    if let Some(s) = path.to_str()
+        && is_unc_raw(s) {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "refusing to write to UNC/network path",
             ));
         }
-    }
     let canon_root = fs::canonicalize(allowed_root)?;
     let input_path = prepare_path_for_os(path);
     let is_sym = fs::symlink_metadata(&input_path)

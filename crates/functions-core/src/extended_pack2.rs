@@ -187,7 +187,7 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
                 _ => return Some(CellValue::Error(CellError::Value)),
             };
             let month = args.get(4).and_then(|v| as_number(v).ok()).unwrap_or(12.0).floor();
-            if cost <= 0.0 || salvage < 0.0 || life <= 0.0 || period <= 0.0 || month < 1.0 || month > 12.0 {
+            if cost <= 0.0 || salvage < 0.0 || life <= 0.0 || period <= 0.0 || !(1.0..=12.0).contains(&month) {
                 return Some(CellValue::Error(CellError::Num));
             }
             let rate = ((1.0 - (salvage / cost).powf(1.0 / life)) * 1000.0).round() / 1000.0;

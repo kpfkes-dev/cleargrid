@@ -588,11 +588,10 @@ impl ClearGridApp {
             let inline_id = egui::Id::new("inline_cell_editor_input");
             let bar_id = egui::Id::new("formula_bar_editor");
             ctx.memory_mut(|m| {
-                if let Some(focused) = m.focused() {
-                    if focused == inline_id || focused == bar_id {
+                if let Some(focused) = m.focused()
+                    && (focused == inline_id || focused == bar_id) {
                         m.surrender_focus(focused);
                     }
-                }
             });
         }
     }
@@ -623,8 +622,8 @@ impl ClearGridApp {
         let seeded_this_frame = initial_text.is_some() && enter_mode;
         let text = initial_text.unwrap_or_else(|| original.clone());
         self.selection = Selection::range(cell.0, cell.1, cell.0, cell.1);
-        if !seeded_this_frame {
-            if let Some(ctx) = ctx {
+        if !seeded_this_frame
+            && let Some(ctx) = ctx {
                 let target_id = if from_formula_bar {
                     egui::Id::new("formula_bar_editor")
                 } else {
@@ -638,7 +637,6 @@ impl ClearGridApp {
                 state.store(ctx, target_id);
                 ctx.memory_mut(|m| m.request_focus(target_id));
             }
-        }
         self.editor = Some(EditState {
             cell,
             text,
@@ -913,13 +911,11 @@ impl ClearGridApp {
             && self.editor.is_none()
             && !self.has_blocking_overlay()
             && ctx.input(|i| i.key_pressed(Key::Delete))
-        {
-            if let Some(cid) = self.selected_chart.take() {
+            && let Some(cid) = self.selected_chart.take() {
                 self.model.sheet_charts.retain(|c| c.id != cid);
                 self.model.status_msg = "Deleted chart".to_owned();
                 return;
             }
-        }
 
         // While actively editing (in-cell or formula bar), handle Enter/Tab/Shift+Tab centrally once.
         if self.editor.is_some() && self.screen == Screen::Grid && !self.has_blocking_overlay() {
@@ -1579,12 +1575,11 @@ impl ClearGridApp {
                             if let Some(i) = toggle_pin {
                                 self.model.recent_files[i].pinned = !self.model.recent_files[i].pinned;
                             }
-                            if let Some(p) = open_path {
-                                if self.model.open_file(&p).is_ok() {
+                            if let Some(p) = open_path
+                                && self.model.open_file(&p).is_ok() {
                                     self.screen = Screen::Grid;
                                     self.sync_formula_bar();
                                 }
-                            }
                         }
                     });
             });
@@ -1633,7 +1628,7 @@ impl ClearGridApp {
 
     pub fn autofit_col(&mut self, col: u32) -> u32 {
         let mut max_chars = 3usize;
-        for (&(r, c), _) in &self.model.raw_cells {
+        for &(r, c) in self.model.raw_cells.keys() {
             if c == col {
                 let s = self.model.display_styled(r, c);
                 max_chars = max_chars.max(s.chars().count());
@@ -1682,13 +1677,12 @@ impl ClearGridApp {
                         );
                         // Flat compact 2px zoom track with 10px circular thumb
                         let (zrect, zresp) = ui.allocate_exact_size(Vec2::new(86.0, 16.0), Sense::click_and_drag());
-                        if zresp.clicked() || zresp.dragged() {
-                            if let Some(p) = zresp.interact_pointer_pos() {
+                        if (zresp.clicked() || zresp.dragged())
+                            && let Some(p) = zresp.interact_pointer_pos() {
                                 let frac = ((p.x - (zrect.left() + 5.0)) / (zrect.width() - 10.0)).clamp(0.0, 1.0);
                                 self.zoom = (0.5 + frac * 1.5 * 20.0).round() / 20.0;
                                 self.zoom = self.zoom.clamp(0.5, 2.0);
                             }
-                        }
                         let cy = zrect.center().y;
                         let tx0 = zrect.left() + 5.0;
                         let tx1 = zrect.right() - 5.0;
@@ -1920,8 +1914,8 @@ impl ClearGridApp {
                     let h_pos = (self.scroll_x / max_sx).clamp(0.0, 1.0);
                     let thumb_x = track_bar.left() + (track_bar.width() - thumb_w).max(0.0) * h_pos;
                     let thumb_r = Rect::from_min_size(Pos2::new(thumb_x, track_bar.top()), Vec2::new(thumb_w, track_bar.height()));
-                    if hresp.clicked() || hresp.dragged() {
-                        if let Some(p) = hresp.interact_pointer_pos() {
+                    if (hresp.clicked() || hresp.dragged())
+                        && let Some(p) = hresp.interact_pointer_pos() {
                             if hresp.drag_started() && thumb_r.expand(3.0).contains(p) {
                                 self.scrolling_h = Some((p.x, self.scroll_x));
                             } else if let Some((sx, orig)) = self.scrolling_h {
@@ -1932,7 +1926,6 @@ impl ClearGridApp {
                                 self.scroll_x = f * max_sx;
                             }
                         }
-                    }
                     if hresp.drag_stopped() {
                         self.scrolling_h = None;
                     }
@@ -3027,9 +3020,11 @@ mod tests {
         app.model.set_cell_raw(1, 2, "20");
         app.model.set_cell_raw(1, 3, "=A1+B1");
         assert_eq!(app.model.display_of(1, 3), "30");
-        let mut st = CellStyle::default();
-        st.bold = true;
-        st.bg_rgb = Some([0xD8, 0xF3, 0xE6]);
+        let st = CellStyle {
+            bold: true,
+            bg_rgb: Some([0xD8, 0xF3, 0xE6]),
+            ..Default::default()
+        };
         app.model.set_style(1, 3, st);
         app.model.copy_range(1, 3, 1, 3);
 

@@ -2,6 +2,7 @@ use super::*;
 use xlsx_io::{xml_escape, xml_unescape};
 
 impl StudioState {
+    #[allow(clippy::result_large_err)]
     pub(super) fn validate_cell_value(
         &self,
         sheet: &str,
@@ -83,8 +84,8 @@ impl StudioState {
         if trimmed.is_empty() {
             return Vec::new();
         }
-        if let Some((r0, c0, r1, c1)) = parse_range(trimmed) {
-            if let Some(ex) = self.extras.get(sheet) {
+        if let Some((r0, c0, r1, c1)) = parse_range(trimmed)
+            && let Some(ex) = self.extras.get(sheet) {
                 let mut out = Vec::new();
                 for (&(r, c), raw) in &ex.raw_cells {
                     if r < r0 || r > r1 || c < c0 || c > c1 {
@@ -101,7 +102,6 @@ impl StudioState {
                     return out;
                 }
             }
-        }
         trimmed
             .split(',')
             .map(|s| s.trim().to_owned())
@@ -121,20 +121,18 @@ pub(super) fn extract_xml_attr(raw: &str, attr: &str) -> Option<String> {
                 b' ' | b'\t' | b'\n' | b'\r' | b'<' | b'/'
             );
         let after = abs + attr.len();
-        if before_ok {
-            if let Some(rest) = raw[after..].strip_prefix('=') {
+        if before_ok
+            && let Some(rest) = raw[after..].strip_prefix('=') {
                 let rest = rest.trim_start();
                 let mut chars = rest.chars();
-                if let Some(quote) = chars.next() {
-                    if quote == '"' || quote == '\'' {
+                if let Some(quote) = chars.next()
+                    && (quote == '"' || quote == '\'') {
                         let val = &rest[1..];
                         if let Some(end) = val.find(quote) {
                             return Some(val[..end].to_owned());
                         }
                     }
-                }
             }
-        }
         search = abs + attr.len();
     }
     None
@@ -145,8 +143,7 @@ pub(super) fn parse_numeric_text(s: &str) -> Option<f64> {
         .trim()
         .trim_start_matches('$')
         .trim_end_matches('%')
-        .replace(',', "")
-        .replace(' ', "");
+        .replace([',', ' '], "");
     if clean.is_empty() {
         return None;
     }

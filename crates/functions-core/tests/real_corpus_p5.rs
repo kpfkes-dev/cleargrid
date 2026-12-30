@@ -309,10 +309,10 @@ fn matrix_functions_reject_empty_and_non_numeric_cells() {
     )
     .unwrap();
 
-    assert_eq!(call("MDETERM", &[with_empty.clone()]), CellValue::Error(CellError::Value));
-    assert_eq!(call("MDETERM", &[with_text.clone()]), CellValue::Error(CellError::Value));
-    assert_eq!(call("MINVERSE", &[with_empty.clone()]), CellValue::Error(CellError::Value));
-    assert_eq!(call("MINVERSE", &[with_text.clone()]), CellValue::Error(CellError::Value));
+    assert_eq!(call("MDETERM", std::slice::from_ref(&with_empty)), CellValue::Error(CellError::Value));
+    assert_eq!(call("MDETERM", std::slice::from_ref(&with_text)), CellValue::Error(CellError::Value));
+    assert_eq!(call("MINVERSE", std::slice::from_ref(&with_empty)), CellValue::Error(CellError::Value));
+    assert_eq!(call("MINVERSE", std::slice::from_ref(&with_text)), CellValue::Error(CellError::Value));
     assert_eq!(call("MMULT", &[with_empty, valid.clone()]), CellValue::Error(CellError::Value));
     assert_eq!(call("MMULT", &[valid, with_text]), CellValue::Error(CellError::Value));
 }

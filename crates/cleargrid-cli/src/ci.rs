@@ -209,13 +209,11 @@ fn run_sql(args: &[String]) -> i32 {
                 // Ensure formula cells have evaluated cached values before querying.
                 let computed = eval_missing_values(&pkg);
                 for ((si, coord), val) in computed {
-                    if let Some(sheet) = pkg.sheets.get_mut(si) {
-                        if let Some(entry) = sheet.cells.get_mut(&coord) {
-                            if entry.value.is_empty() {
+                    if let Some(sheet) = pkg.sheets.get_mut(si)
+                        && let Some(entry) = sheet.cells.get_mut(&coord)
+                            && entry.value.is_empty() {
                                 entry.value = val;
                             }
-                        }
-                    }
                 }
                 execute_sql_workbook(&pkg, query, path.parent())
             }
@@ -438,14 +436,12 @@ fn run_xray(args: &[String]) -> i32 {
     if let Some(out_path) = write_baseline_path {
         let baseline = RiskBaseline::from_report(&report);
         let p = Path::new(out_path);
-        if let Some(parent) = p.parent() {
-            if !parent.as_os_str().is_empty() {
-                if let Err(e) = fs::create_dir_all(parent) {
+        if let Some(parent) = p.parent()
+            && !parent.as_os_str().is_empty()
+                && let Err(e) = fs::create_dir_all(parent) {
                     eprintln!("error: failed to create directory '{}': {e}", parent.display());
                     return EXIT_ERR;
                 }
-            }
-        }
         if let Err(e) = xlsx_io::write_file_atomic(p, baseline.to_json().as_bytes()) {
             eprintln!("error: failed to write baseline '{out_path}': {e}");
             return EXIT_ERR;
@@ -590,9 +586,9 @@ pub(crate) fn eval_missing_values(pkg: &WorkbookPackage) -> BTreeMap<(usize, Cel
     out
 }
 
-fn analyze_package(
-    pkg: &WorkbookPackage,
-) -> (RiskReport, BTreeMap<String, BTreeMap<CellCoord, (Option<String>, CellValue)>>) {
+type SheetCellsMap = BTreeMap<String, BTreeMap<CellCoord, (Option<String>, CellValue)>>;
+
+fn analyze_package(pkg: &WorkbookPackage) -> (RiskReport, SheetCellsMap) {
     let computed = eval_missing_values(pkg);
     let mut sheets_map: BTreeMap<String, BTreeMap<CellCoord, (Option<String>, CellValue)>> =
         BTreeMap::new();
@@ -678,8 +674,8 @@ fn compute_diff(
             _ => {}
         }
 
-        if let (Some(bm), Some(am)) = (b_sheet, a_sheet) {
-            if let Some((rc, cc)) = try_diff_sheet_with_row_alignment(sheet_name, bm, am) {
+        if let (Some(bm), Some(am)) = (b_sheet, a_sheet)
+            && let Some((rc, cc)) = try_diff_sheet_with_row_alignment(sheet_name, bm, am) {
                 if !rc.is_empty() || !cc.is_empty() {
                     sheet_changed = true;
                 }
@@ -710,7 +706,6 @@ fn compute_diff(
                 }
                 continue;
             }
-        }
 
         let mut coords: BTreeSet<CellCoord> = BTreeSet::new();
         if let Some(m) = b_sheet {
@@ -1006,8 +1001,8 @@ fn try_diff_sheet_with_row_alignment(
         cols.extend(b_bucket.cells.keys().copied());
         cols.extend(a_bucket.cells.keys().copied());
         for col in cols {
-            if let Ok(coord) = CellCoord::new(a_bucket.row, col) {
-                if let Some(ch) = make_cell_change(
+            if let Ok(coord) = CellCoord::new(a_bucket.row, col)
+                && let Some(ch) = make_cell_change(
                     sheet_name,
                     coord,
                     b_bucket.cells.get(&col).copied(),
@@ -1015,7 +1010,6 @@ fn try_diff_sheet_with_row_alignment(
                 ) {
                     out.push(ch);
                 }
-            }
         }
     };
 

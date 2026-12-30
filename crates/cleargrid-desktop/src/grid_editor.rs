@@ -32,11 +32,10 @@ pub fn clear_editor_focus(ctx: Option<&Context>) {
         let inline_id = inline_input_id();
         let bar_id = formula_bar_input_id();
         ctx.memory_mut(|m| {
-            if let Some(focused) = m.focused() {
-                if focused == inline_id || focused == bar_id {
+            if let Some(focused) = m.focused()
+                && (focused == inline_id || focused == bar_id) {
                     m.surrender_focus(focused);
                 }
-            }
         });
     }
 }
@@ -80,8 +79,8 @@ pub fn begin_edit(
     let seeded_this_frame = initial_text.is_some() && enter_mode;
     let text = initial_text.unwrap_or_else(|| original.clone());
     app.selection = Selection::range(cell.0, cell.1, cell.0, cell.1);
-    if !seeded_this_frame {
-        if let Some(ctx) = ctx {
+    if !seeded_this_frame
+        && let Some(ctx) = ctx {
             let target_id = if from_formula_bar {
                 formula_bar_input_id()
             } else {
@@ -95,7 +94,6 @@ pub fn begin_edit(
             state.store(ctx, target_id);
             ctx.memory_mut(|m| m.request_focus(target_id));
         }
-    }
     app.editor = Some(EditState {
         cell,
         text,

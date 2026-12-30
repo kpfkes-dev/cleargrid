@@ -298,17 +298,18 @@ pub fn solve_lp_simplex(c: &[f64], a: &[Vec<f64>], b: &[f64]) -> Result<LpSoluti
         };
 
         let pivot = tab[pivot_row][enter];
-        for j in 0..cols {
-            tab[pivot_row][j] /= pivot;
+        for v in tab[pivot_row].iter_mut().take(cols) {
+            *v /= pivot;
         }
-        for i in 0..=m {
+        let prow = tab[pivot_row].clone();
+        for (i, row) in tab.iter_mut().enumerate().take(m + 1) {
             if i == pivot_row {
                 continue;
             }
-            let factor = tab[i][enter];
+            let factor = row[enter];
             if factor.abs() > 0.0 {
-                for j in 0..cols {
-                    tab[i][j] -= factor * tab[pivot_row][j];
+                for (val, &pv) in row.iter_mut().zip(prow.iter()).take(cols) {
+                    *val -= factor * pv;
                 }
             }
         }

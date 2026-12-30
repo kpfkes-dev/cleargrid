@@ -71,17 +71,13 @@ fn check_symlink_not_unc(path: &Path, label: &str) -> Result<(), SqlError> {
     if std::fs::symlink_metadata(path)
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false)
-    {
-        if let Ok(target) = std::fs::read_link(path) {
-            if let Some(s) = target.to_str() {
-                if is_unc_or_network_path(s) {
+        && let Ok(target) = std::fs::read_link(path)
+            && let Some(s) = target.to_str()
+                && is_unc_or_network_path(s) {
                     return Err(SqlError::Io(format!(
                         "blocked symlink pointing to UNC/network path in SQL query: '{label}'"
                     )));
                 }
-            }
-        }
-    }
     Ok(())
 }
 
@@ -375,13 +371,12 @@ impl SqlTable {
         let mut buf = String::new();
         while read_csv_record(&mut reader, &mut buf)? {
             let trimmed = buf.trim_end_matches(['\r', '\n']);
-            if !trimmed.trim().is_empty() {
-                if let Some(fields) = parse_csv_strict(trimmed, delim)
+            if !trimmed.trim().is_empty()
+                && let Some(fields) = parse_csv_strict(trimmed, delim)
                     .map_err(|e| SqlError::Syntax(e.to_string()))?
                     .into_iter()
                     .next()
-                {
-                    if fields.iter().any(|f| !f.trim().is_empty()) {
+                    && fields.iter().any(|f| !f.trim().is_empty()) {
                         let mut row = Vec::with_capacity(col_count);
                         for i in 0..col_count {
                             row.push(
@@ -397,8 +392,6 @@ impl SqlTable {
                         }
                         rows.push(row);
                     }
-                }
-            }
             buf.clear();
         }
         Ok(Self {
@@ -617,11 +610,10 @@ impl WorkingTable {
         if let Some(idx) = out_cols.iter().position(|c| eq_unicode_ci(c, &clean)) {
             return Ok(idx);
         }
-        if let Some((_, col)) = split_qualified(&clean) {
-            if let Some(idx) = out_cols.iter().position(|c| eq_unicode_ci(c, &col)) {
+        if let Some((_, col)) = split_qualified(&clean)
+            && let Some(idx) = out_cols.iter().position(|c| eq_unicode_ci(c, &col)) {
                 return Ok(idx);
             }
-        }
         Err(SqlError::UnknownColumn(clean))
     }
 
@@ -944,8 +936,8 @@ fn eval_from_and_joins(
         for lrow in &working.rows {
             let lval = lrow.get(left_key).unwrap_or(&CellValue::Empty);
             let mut matched = false;
-            if let Some(k) = typed_join_key(lval) {
-                if let Some(ridxs) = right_index.get(&k) {
+            if let Some(k) = typed_join_key(lval)
+                && let Some(ridxs) = right_index.get(&k) {
                     for &ri in ridxs {
                         if out_rows.len() >= MAX_SQL_JOIN_ROWS {
                             return Err(SqlError::Syntax(format!(
@@ -960,7 +952,6 @@ fn eval_from_and_joins(
                         out_rows.push(merged);
                     }
                 }
-            }
             if !matched && kind == JoinKind::Left {
                 if out_rows.len() >= MAX_SQL_JOIN_ROWS {
                     return Err(SqlError::Syntax(format!(

@@ -37,20 +37,14 @@ pub struct CommandPaletteState {
     pub query: String,
 }
 
+#[derive(Default)]
 pub struct FormatDialogState {
     pub open: bool,
     pub draft: CellStyle,
 }
 
-impl Default for FormatDialogState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            draft: CellStyle::default(),
-        }
-    }
-}
 
+#[derive(Default)]
 pub struct FindDialogState {
     pub open: bool,
     pub replace_mode: bool,
@@ -60,18 +54,6 @@ pub struct FindDialogState {
     pub cursor: usize,
 }
 
-impl Default for FindDialogState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            replace_mode: false,
-            query: String::new(),
-            replacement: String::new(),
-            match_case: false,
-            cursor: 0,
-        }
-    }
-}
 
 const FG_PRESETS: &[(&str, Option<[u8; 3]>)] = &[
     ("Auto", None),
@@ -212,9 +194,7 @@ pub fn show_format_dialog(
             });
         });
 
-    if apply.is_some() {
-        state.open = false;
-    } else if !open {
+    if apply.is_some() || !open {
         state.open = false;
     }
     apply

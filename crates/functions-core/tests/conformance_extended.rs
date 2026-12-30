@@ -58,5 +58,5 @@ fn extended_text_info_and_financial() {
     assert_num("=EFFECT(0.0525,4)", 0.053_542_67, 1e-6);
     assert_num("=NOMINAL(0.05354267,4)", 0.0525, 1e-5);
     assert_num("=SLN(30000,7500,10)", 2250.0, 1e-9);
-    assert_num("=SYD(30000,7500,10,1)", 4090.909_090_9, 1e-5);
+    assert_num("=SYD(30000,7500,10,1)", 4_090.909_090_9, 1e-5);
 }

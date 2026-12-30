@@ -36,7 +36,7 @@ fn date1904_and_case_insensitive_tokens_match_038() {
         assert_eq!(got, expected, "fmt={fmt:?}");
     }
 
-    let d2 = CellValue::number(36191.170208437499); // 2003-02-01 04:05:06.009 (1904 system)
+    let d2 = CellValue::number(36_191.170_208_437_5); // 2003-02-01 04:05:06.009 (1904 system)
     assert_eq!(format_value_with_date_system(&d2, "d-m-y", true).text, "1-2-03");
     assert_eq!(format_value_with_date_system(&d2, "h:m:s.00", true).text, "4:5:6.01");
     assert_eq!(

@@ -39,11 +39,10 @@ impl FunctionHandler for CoreFunctions {
         if upper == "AGGREGATE" {
             return extended_pack4::dispatch_with_date_system(&upper, args, date_1904);
         }
-        if is_scalar_lifted(&upper) && args.iter().any(|a| matches!(a, CellValue::Array { .. })) {
-            if let Some(v) = lift_scalar_call(&upper, args, *self, date_1904) {
+        if is_scalar_lifted(&upper) && args.iter().any(|a| matches!(a, CellValue::Array { .. }))
+            && let Some(v) = lift_scalar_call(&upper, args, *self, date_1904) {
                 return Some(v);
             }
-        }
         math_stats::dispatch(&upper, args)
             .or_else(|| logic_text_info::dispatch(&upper, args))
             .or_else(|| date_fin_eng::dispatch_with_date_system(&upper, args, date_1904))

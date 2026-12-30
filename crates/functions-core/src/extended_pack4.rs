@@ -21,11 +21,10 @@ pub fn dispatch_with_date_system(
     if name == "AGGREGATE" {
         return Some(eval_aggregate(args));
     }
-    if let Some(e) = first_error(args) {
-        if !matches!(name, "ISFORMULA" | "ISREF" | "ISOMITTED") {
+    if let Some(e) = first_error(args)
+        && !matches!(name, "ISFORMULA" | "ISREF" | "ISOMITTED") {
             return Some(CellValue::Error(e));
         }
-    }
     let res = match name {
         // --- Bessel Y & K ---
         "BESSELY" => two_num_res(args, |x, n| {
@@ -132,7 +131,7 @@ pub fn dispatch_with_date_system(
         // --- Matrix & Math ---
         "MUNIT" => {
             let n = match args.first().map(as_number) { Some(Ok(v)) => v.floor() as isize, _ => return Some(CellValue::Error(CellError::Value)) };
-            if n < 1 || n > 100 { return Some(CellValue::Error(CellError::Value)); }
+            if !(1..=100).contains(&n) { return Some(CellValue::Error(CellError::Value)); }
             let n = n as usize;
             let mut vals = vec![CellValue::Number(0.0); n * n];
             for i in 0..n { vals[i * n + i] = CellValue::Number(1.0); }
@@ -1319,7 +1318,10 @@ fn eval_mdeterm(args: &[CellValue]) -> CellValue {
         let d = a[i][i];
         for r in i + 1..n {
             let f = a[r][i] / d;
-            for c in i..n { a[r][c] -= f * a[i][c]; }
+            let (top, bot) = a.split_at_mut(r);
+            for (rc, &ic) in bot[0].iter_mut().zip(top[i].iter()).take(n).skip(i) {
+                *rc -= f * ic;
+            }
         }
     }
     CellValue::number(det)
@@ -1374,16 +1376,19 @@ fn eval_minverse(args: &[CellValue]) -> CellValue {
         if aug[piv][i].abs() < 1e-15 { return CellValue::Error(CellError::Num); }
         aug.swap(i, piv);
         let d = aug[i][i];
-        for c in 0..2 * n { aug[i][c] /= d; }
-        for r in 0..n {
+        for v in aug[i].iter_mut().take(2 * n) { *v /= d; }
+        let piv_row = aug[i].clone();
+        for (r, row) in aug.iter_mut().enumerate().take(n) {
             if r == i { continue; }
-            let f = aug[r][i];
-            for c in 0..2 * n { aug[r][c] -= f * aug[i][c]; }
+            let f = row[i];
+            for (v, &pv) in row.iter_mut().zip(piv_row.iter()).take(2 * n) {
+                *v -= f * pv;
+            }
         }
     }
     let mut out = Vec::with_capacity(n * n);
-    for r in 0..n {
-        for c in 0..n { out.push(CellValue::number(aug[r][n + c])); }
+    for row in aug.iter().take(n) {
+        for c in 0..n { out.push(CellValue::number(row[n + c])); }
     }
     CellValue::Array { rows: n, cols: n, values: out }
 }
@@ -1461,7 +1466,7 @@ fn next_rand_f64() -> f64 {
     use std::cell::Cell;
     use std::time::{SystemTime, UNIX_EPOCH};
     thread_local! {
-        static RNG_STATE: Cell<u64> = Cell::new(0);
+        static RNG_STATE: Cell<u64> = const { Cell::new(0) };
     }
     RNG_STATE.with(|cell| {
         let mut s = cell.get();
@@ -1553,6 +1558,7 @@ fn coup_metrics(s: i64, m: i64, freq: i32, basis: i32, date_1904: bool) -> Resul
     Ok((num, e, a, dsc, pcd, ncd))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bond_price_exact(n: f64, e: f64, a: f64, dsc: f64, rate: f64, yld: f64, red: f64, freq: f64) -> f64 {
     let c = 100.0 * rate / freq;
     let r = yld / freq;
@@ -1607,8 +1613,9 @@ fn odd_day_diff(d1: i64, d2: i64, basis: i32, date_1904: bool) -> Result<f64, Ce
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn oddf_price_exact(s: i64, m: i64, issue: i64, fc: i64, rate: f64, yld: f64, red: f64, freq: i32, basis: i32, date_1904: bool) -> Result<f64, CellError> {
-    if !(issue < s && s < fc && fc < m) || !matches!(freq, 1 | 2 | 4) || !(0..=4).contains(&basis) {
+    if !(issue < s && s < fc && fc < m && matches!(freq, 1 | 2 | 4) && (0..=4).contains(&basis)) {
         return Err(CellError::Num);
     }
     let ff = freq as f64;
@@ -1683,7 +1690,7 @@ fn eval_oddf_yield(args: &[CellValue], date_1904: bool) -> CellValue {
 }
 
 fn oddl_terms(s: i64, m: i64, last_int: i64, freq: i32, basis: i32, date_1904: bool) -> Result<(f64, f64, f64), CellError> {
-    if !(last_int < s && s < m) || !matches!(freq, 1 | 2 | 4) || !(0..=4).contains(&basis) {
+    if !(last_int < s && s < m && matches!(freq, 1 | 2 | 4) && (0..=4).contains(&basis)) {
         return Err(CellError::Num);
     }
     let step = 12 / freq;

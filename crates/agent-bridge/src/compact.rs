@@ -529,11 +529,10 @@ impl BridgeSession {
                 // Header preview: values on the first populated row (capped at 12 columns).
                 let mut hdr_map: BTreeMap<u32, &str> = BTreeMap::new();
                 for (a1, raw) in entries {
-                    if let Ok(parsed) = parse_a1_ref(a1) {
-                        if parsed.coord.row.get() == min_r {
+                    if let Ok(parsed) = parse_a1_ref(a1)
+                        && parsed.coord.row.get() == min_r {
                             hdr_map.insert(parsed.coord.col.get(), raw.as_str());
                         }
-                    }
                 }
                 let col_end = max_c.min(min_c.saturating_add(11));
                 let mut hdr = Vec::new();
@@ -682,12 +681,11 @@ impl BridgeSession {
             // Convert every formula cell inside the requested range to canonical R1C1.
             let mut pat_map: BTreeMap<(u32, u32), String> = BTreeMap::new();
             for (&(r, c), &val) in &grid {
-                if r >= r1 && r <= r2 && c >= c1 && c <= c2 && val.trim_start().starts_with('=') {
-                    if let Ok(coord) = CellCoord::new(r, c) {
+                if r >= r1 && r <= r2 && c >= c1 && c <= c2 && val.trim_start().starts_with('=')
+                    && let Ok(coord) = CellCoord::new(r, c) {
                         let r1c1 = formula_a1_to_r1c1(val, coord);
                         pat_map.insert((r, c), r1c1);
                     }
-                }
             }
 
             // Greedy 2D maximal rectangle tiling for identical R1C1 strings.
@@ -853,13 +851,12 @@ impl BridgeSession {
         );
         for edit in edits {
             Self::validate_ref(&edit.cell_ref)?;
-            if let Some(val) = edit.value.as_deref() {
-                if val.trim_start().starts_with('=') {
+            if let Some(val) = edit.value.as_deref()
+                && val.trim_start().starts_with('=') {
                     formula_probe
                         .set_formula(probe_key, val)
                         .map_err(|_| BridgeError::InvalidParams)?;
                 }
-            }
             let (opt_sh, a1_part) = split_optional_sheet(edit.cell_ref.trim());
             let parsed = parse_a1_ref(&a1_part).map_err(|_| BridgeError::InvalidParams)?;
             let upper_a1 = parsed.coord.format_a1();
@@ -1206,11 +1203,10 @@ fn split_optional_sheet(raw: &str) -> (Option<String>, String) {
             }
             i += 1;
         }
-    } else if let Some((sh, cell)) = trimmed.split_once('!') {
-        if !sh.is_empty() && !sh.starts_with('#') && !cell.is_empty() {
+    } else if let Some((sh, cell)) = trimmed.split_once('!')
+        && !sh.is_empty() && !sh.starts_with('#') && !cell.is_empty() {
             return (Some(sh.to_owned()), cell.to_owned());
         }
-    }
     (None, trimmed.to_owned())
 }
 
@@ -1355,8 +1351,8 @@ pub fn formula_a1_to_r1c1(formula: &str, origin: CellCoord) -> String {
                         || bytes[j] == b'_'
                         || bytes[j] == b'('
                         || bytes[j] == b'!');
-                if row_len > 0 && next_ok {
-                    if let Ok(a1) = parse_a1_ref(&formula[i..j]) {
+                if row_len > 0 && next_ok
+                    && let Ok(a1) = parse_a1_ref(&formula[i..j]) {
                         let r_part = if a1.abs_row {
                             format!("R{}", a1.coord.row.get())
                         } else {
@@ -1382,7 +1378,6 @@ pub fn formula_a1_to_r1c1(formula: &str, origin: CellCoord) -> String {
                         i = j;
                         continue;
                     }
-                }
             }
         }
 
@@ -1461,13 +1456,12 @@ pub fn formula_r1c1_to_a1(r1c1: &str, origin: CellCoord) -> String {
             || !(bytes[i - 1].is_ascii_alphanumeric()
                 || bytes[i - 1] == b'_'
                 || bytes[i - 1] == b'.');
-        if prev_ok && bytes[i].eq_ignore_ascii_case(&b'R') {
-            if let Some((a1_str, end)) = try_parse_r1c1_token(r1c1, i, origin) {
+        if prev_ok && bytes[i].eq_ignore_ascii_case(&b'R')
+            && let Some((a1_str, end)) = try_parse_r1c1_token(r1c1, i, origin) {
                 out.push_str(&a1_str);
                 i = end;
                 continue;
             }
-        }
 
         let ch = r1c1[i..].chars().next().unwrap_or(' ');
         out.push(ch);

@@ -14,11 +14,10 @@ pub fn save_color_image_png(image: &ColorImage, path: &Path) -> Result<(), Strin
     if w == 0 || h == 0 {
         return Err("empty image".to_owned());
     }
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
         }
-    }
     let file = File::create(path).map_err(|e| format!("create png: {e}"))?;
     let writer = BufWriter::new(file);
     let mut encoder = png::Encoder::new(writer, w as u32, h as u32);

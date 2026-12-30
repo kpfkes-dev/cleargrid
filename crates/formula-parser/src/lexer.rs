@@ -344,11 +344,10 @@ fn try_read_error_literal(s: &str) -> Option<(CellError, usize)> {
         "#N/A",
     ];
     for cand in CANDIDATES {
-        if s.len() >= cand.len() && s[..cand.len()].eq_ignore_ascii_case(cand) {
-            if let Some(err) = parse_error_code(cand) {
+        if s.len() >= cand.len() && s[..cand.len()].eq_ignore_ascii_case(cand)
+            && let Some(err) = parse_error_code(cand) {
                 return Some((err, cand.len()));
             }
-        }
     }
     None
 }

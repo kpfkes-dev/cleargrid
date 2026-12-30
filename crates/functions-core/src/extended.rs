@@ -10,11 +10,10 @@ use engine_core::{CellError, CellValue};
 use crate::helpers::{as_bool, as_number, as_text, collect_numbers, first_error};
 
 pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
-    if let Some(e) = first_error(args) {
-        if name != "ERROR.TYPE" {
+    if let Some(e) = first_error(args)
+        && name != "ERROR.TYPE" {
             return Some(CellValue::Error(e));
         }
-    }
     let res = match name {
         // --- Trig / Hyperbolic / Math ---
         "DEGREES" => one_num(args, |x| x * 180.0 / PI),
@@ -82,7 +81,7 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         }),
         "FACTDOUBLE" => one_num_res(args, |x| {
             let n = x.floor() as i64;
-            if n < -1 || n > 300 {
+            if !(-1..=300).contains(&n) {
                 return Err(CellError::Num);
             }
             let mut prod = 1.0_f64;
@@ -586,7 +585,7 @@ fn std_norm_inv(p: f64) -> Result<f64, CellError> {
     }
     const A: [f64; 6] = [
         -3.969_683_028_665_376e1, 2.209_460_984_245_205e2, -2.759_285_104_469_687e2,
-        1.383_577_518_672_690e2, -3.066_479_806_614_716e1, 2.506_628_277_459_239,
+        1.383_577_518_672_69e2, -3.066_479_806_614_716e1, 2.506_628_277_459_239,
     ];
     const B: [f64; 5] = [
         -5.447_609_879_822_406e1, 1.615_858_368_580_409e2, -1.556_989_798_598_866e2,

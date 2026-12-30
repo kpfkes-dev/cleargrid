@@ -11,6 +11,7 @@ impl StudioState {
         self.apply_border_to_bounds(r0, c0, r1, c1, mode, line_style, color);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_border_to_bounds(
         &mut self,
         r0: u32,
@@ -290,8 +291,8 @@ impl StudioState {
             "r" => Some((row, col + 1, "l")),
             _ => None,
         };
-        if let Some((nr, nc, nedge)) = neighbor {
-            if let Some(m) = ex.meta.get_mut(&(nr, nc)) {
+        if let Some((nr, nc, nedge)) = neighbor
+            && let Some(m) = ex.meta.get_mut(&(nr, nc)) {
                 let mut full = parse_border_full(&m.border);
                 match nedge {
                     "t" => full.t = None,
@@ -302,7 +303,6 @@ impl StudioState {
                 }
                 m.border = format_border_full(&full);
             }
-        }
     }
 }
 
@@ -410,15 +410,14 @@ pub(super) fn format_border_full(full: &BorderFull) -> String {
     }
     let mut parts = Vec::new();
     let push_e = |out: &mut Vec<String>, k: &str, e: &Option<BorderEdge>| {
-        if let Some(ed) = e {
-            if !ed.style.is_empty() && ed.style != "none" {
+        if let Some(ed) = e
+            && !ed.style.is_empty() && ed.style != "none" {
                 if ed.color.is_empty() {
                     out.push(format!("{k}={}", ed.style));
                 } else {
                     out.push(format!("{k}={}@{}", ed.style, ed.color));
                 }
             }
-        }
     };
     push_e(&mut parts, "t", &full.t);
     push_e(&mut parts, "r", &full.r);
@@ -444,7 +443,7 @@ pub(super) fn parse_border_key(key: &str) -> (u8, u8, u8, u8) {
         "top_bottom" => (1, 0, 3, 0),
         s if s.starts_with("e:") => {
             let (mut t, mut r, mut b, mut l) = (0u8, 0u8, 0u8, 0u8);
-            let bytes = s[2..].as_bytes();
+            let bytes = &s.as_bytes()[2..];
             let mut i = 0;
             while i < bytes.len() {
                 match bytes[i] {

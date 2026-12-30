@@ -92,11 +92,10 @@ pub(super) fn extra_content_type_kept(
 ) -> bool {
     let name = tag_local_of_element(raw);
     if name == "Override" {
-        if let Some(ct) = extract_attr(raw, "ContentType") {
-            if ct.to_ascii_lowercase().contains("calcchain+xml") {
+        if let Some(ct) = extract_attr(raw, "ContentType")
+            && ct.to_ascii_lowercase().contains("calcchain+xml") {
                 return false;
             }
-        }
         if let Some(pn) = extract_attr(raw, "PartName") {
             let pn_lower = pn.to_ascii_lowercase();
             let norm = pn_lower.trim_start_matches('/');
@@ -121,13 +120,11 @@ pub(super) fn extra_content_type_kept(
                 return kept_parts_lower.contains(norm);
             }
         }
-    } else if name == "Default" {
-        if let Some(ext) = extract_attr(raw, "Extension") {
-            if matches!(ext.to_ascii_lowercase().as_str(), "rels" | "xml" | "vml") {
+    } else if name == "Default"
+        && let Some(ext) = extract_attr(raw, "Extension")
+            && matches!(ext.to_ascii_lowercase().as_str(), "rels" | "xml" | "vml") {
                 return false;
             }
-        }
-    }
     true
 }
 
@@ -135,11 +132,10 @@ pub(super) fn extra_content_type_kept(
 /// only when its original `sheetId` is missing or collides with `used_ids`.
 pub(super) fn sanitize_sheet_tag_id(raw_tag: &str, used_ids: &mut BTreeSet<u32>) -> String {
     let mut tag = raw_tag.trim().to_owned();
-    if !tag.ends_with("/>") {
-        if let Some(stripped) = tag.strip_suffix('>') {
+    if !tag.ends_with("/>")
+        && let Some(stripped) = tag.strip_suffix('>') {
             tag = format!("{stripped}/>");
         }
-    }
     let orig_id = extract_attr(&tag, "sheetId").and_then(|s| s.parse::<u32>().ok());
     let chosen_id = match orig_id {
         Some(id) if id >= 1 && used_ids.insert(id) => return tag,

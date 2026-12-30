@@ -113,11 +113,10 @@ pub fn extract_cell_refs(formula: &str) -> Vec<(u32, u32)> {
             if i < bytes.len() && (bytes[i] == b'(' || bytes[i] == b'!') {
                 continue;
             }
-            if let Some(rc) = parse_a1(tok) {
-                if !out.contains(&rc) {
+            if let Some(rc) = parse_a1(tok)
+                && !out.contains(&rc) {
                     out.push(rc);
                 }
-            }
             continue;
         }
         i += 1;
@@ -200,6 +199,7 @@ pub fn shift_formula_refs(formula: &str, drow: i64, dcol: i64) -> String {
     out
 }
 
+#[allow(dead_code)]
 pub fn format_number_value(v: f64, fmt: &str, custom: &str) -> String {
     format_number_value_with_date_system(v, fmt, custom, false)
 }
@@ -328,6 +328,7 @@ pub fn format_thousands(v: f64, decimals: usize) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub fn format_serial_date(serial: f64) -> String {
     format_serial_date_with_system(serial, false)
 }
@@ -383,6 +384,7 @@ fn serial_to_ymd_with_system(serial: f64, date1904: bool) -> Option<(i64, u64, u
     Some((y, m, d, weekday))
 }
 
+#[allow(dead_code)]
 pub fn format_serial_date_long(serial: f64) -> String {
     format_serial_date_long_with_system(serial, false)
 }
@@ -479,16 +481,14 @@ pub fn parse_raw_to_cell_value(raw: &str) -> CellValue {
         return CellValue::Error(err);
     }
     let clean = t.trim_start_matches('$').replace(',', "");
-    if let Some(pct) = clean.strip_suffix('%') {
-        if let Ok(n) = pct.trim().parse::<f64>() {
+    if let Some(pct) = clean.strip_suffix('%')
+        && let Ok(n) = pct.trim().parse::<f64>() {
             return CellValue::Number(n / 100.0);
         }
-    }
-    if let Ok(n) = clean.parse::<f64>() {
-        if n.is_finite() {
+    if let Ok(n) = clean.parse::<f64>()
+        && n.is_finite() {
             return CellValue::Number(if n == 0.0 { 0.0 } else { n });
         }
-    }
     CellValue::Text(raw.to_owned())
 }
 

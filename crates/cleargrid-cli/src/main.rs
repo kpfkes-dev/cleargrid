@@ -762,11 +762,10 @@ fn main() {
             let raw = extract_json_string(trimmed, "rows").unwrap_or_default();
             let mut rows = Vec::new();
             for pair in raw.split(',').filter(|s| !s.is_empty()) {
-                if let Some((k, v)) = pair.split_once(':') {
-                    if let Ok(n) = v.parse::<f64>() {
+                if let Some((k, v)) = pair.split_once(':')
+                    && let Ok(n) = v.parse::<f64>() {
                         rows.push((k, n));
                     }
-                }
             }
             let agg = match agg_s.as_str() {
                 "count" => PivotAgg::Count,
@@ -1092,11 +1091,10 @@ fn decode_hex(hex: &str) -> Vec<u8> {
     let bytes = hex.as_bytes();
     let mut i = 0;
     while i + 1 < bytes.len() {
-        if let Ok(s) = std::str::from_utf8(&bytes[i..i + 2]) {
-            if let Ok(v) = u8::from_str_radix(s, 16) {
+        if let Ok(s) = std::str::from_utf8(&bytes[i..i + 2])
+            && let Ok(v) = u8::from_str_radix(s, 16) {
                 out.push(v);
             }
-        }
         i += 2;
     }
     out

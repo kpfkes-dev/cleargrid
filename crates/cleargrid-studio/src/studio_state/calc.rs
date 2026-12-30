@@ -92,11 +92,9 @@ impl<'a> EvalContext for CalcCtx<'a> {
             .extras
             .get(sheet_name)
             .and_then(|e| e.raw_cells.get(&(r0, c0)))
-        {
-            if !raw.starts_with('=') {
+            && !raw.starts_with('=') {
                 return parse_raw_to_cell_value(raw);
             }
-        }
         CellValue::Empty
     }
 
@@ -125,14 +123,11 @@ impl<'a> EvalContext for CalcCtx<'a> {
                     && r0 <= r0_max.get()
                     && c0 >= c0_min.get()
                     && c0 <= c0_max.get()
-                {
-                    if let (Ok(rr), Ok(cc)) = (Row0::new(r0), Col0::new(c0)) {
-                        if let Ok(coord) = CellCoord::from_zero_based(rr, cc) {
+                    && let (Ok(rr), Ok(cc)) = (Row0::new(r0), Col0::new(c0))
+                        && let Ok(coord) = CellCoord::from_zero_based(rr, cc) {
                             seen.insert((r0, c0));
                             out.push((coord, val.clone()));
                         }
-                    }
-                }
             }
         }
         if let Some(ex) = self.state.extras.get(sheet_name) {
@@ -144,13 +139,10 @@ impl<'a> EvalContext for CalcCtx<'a> {
                     && r0 <= r0_max.get()
                     && c0 >= c0_min.get()
                     && c0 <= c0_max.get()
-                {
-                    if let (Ok(rr), Ok(cc)) = (Row0::new(r0), Col0::new(c0)) {
-                        if let Ok(coord) = CellCoord::from_zero_based(rr, cc) {
+                    && let (Ok(rr), Ok(cc)) = (Row0::new(r0), Col0::new(c0))
+                        && let Ok(coord) = CellCoord::from_zero_based(rr, cc) {
                             out.push((coord, parse_raw_to_cell_value(raw)));
                         }
-                    }
-                }
             }
         }
         Some(out)
@@ -335,17 +327,14 @@ impl StudioState {
                         },
                         formula_parser::Expr::Name { name: rn, .. },
                     ) = (left.as_ref(), right.as_ref())
-                    {
-                        if let (Some(lc), Some(rc)) = (
+                        && let (Some(lc), Some(rc)) = (
                             calc_graph::parse_whole_col_ref(ln),
                             calc_graph::parse_whole_col_ref(rn),
-                        ) {
-                            if let Some(si) = self.resolve_sheet_prefix_idx(ls, active_sheet) {
+                        )
+                            && let Some(si) = self.resolve_sheet_prefix_idx(ls, active_sheet) {
                                 let range = CellRange1::new(Row1::MIN, lc, Row1::MAX, rc);
                                 self.insert_range_precedents(si, range, out);
                             }
-                        }
-                    }
                 } else {
                     self.collect_ast_precedents(left, active_sheet, current, out);
                     self.collect_ast_precedents(right, active_sheet, current, out);
@@ -404,15 +393,14 @@ impl StudioState {
                     out.insert((sheet_idx, (r, c)));
                 }
             }
-        } else if let Some(sheet_name) = self.sheets_order.get(sheet_idx) {
-            if let Some(ex) = self.extras.get(sheet_name) {
+        } else if let Some(sheet_name) = self.sheets_order.get(sheet_idx)
+            && let Some(ex) = self.extras.get(sheet_name) {
                 for &(r, c) in ex.raw_cells.keys() {
                     if r >= r0.get() && r <= r1.get() && c >= c0.get() && c <= c1.get() {
                         out.insert((sheet_idx, (r, c)));
                     }
                 }
             }
-        }
     }
 
     fn eval_ordered_nodes(
@@ -542,10 +530,9 @@ impl StudioState {
         }
 
         // Build the dependency graph over formula cells to detect circular references.
-        let mut prec_map: BTreeMap<(usize, (u32, u32)), Vec<(usize, (u32, u32))>> =
-            BTreeMap::new();
-        let mut dependents_map: BTreeMap<(usize, (u32, u32)), Vec<(usize, (u32, u32))>> =
-            BTreeMap::new();
+        type DepMap = BTreeMap<(usize, (u32, u32)), Vec<(usize, (u32, u32))>>;
+        let mut prec_map: DepMap = BTreeMap::new();
+        let mut dependents_map: DepMap = BTreeMap::new();
         for (&node, raw) in &formula_nodes {
             let cur_coord = Row0::new(node.1 .0)
                 .ok()
@@ -580,14 +567,13 @@ impl StudioState {
             topo_order.push(node);
             if let Some(deps) = dependents_map.get(&node) {
                 for &dep in deps {
-                    if let Some(d) = remaining_deps.get_mut(&dep) {
-                        if *d > 0 {
+                    if let Some(d) = remaining_deps.get_mut(&dep)
+                        && *d > 0 {
                             *d -= 1;
                             if *d == 0 {
                                 ready.push(dep);
                             }
                         }
-                    }
                 }
             }
         }
@@ -602,11 +588,10 @@ impl StudioState {
         for &node in &unresolved {
             if let Some(deps) = dependents_map.get(&node) {
                 for &dep in deps {
-                    if unresolved.contains(&dep) {
-                        if let Some(c) = unresolved_dependents.get_mut(&node) {
+                    if unresolved.contains(&dep)
+                        && let Some(c) = unresolved_dependents.get_mut(&node) {
                             *c += 1;
                         }
-                    }
                 }
             }
         }
@@ -623,16 +608,14 @@ impl StudioState {
             cycle_deps_order.push(node);
             if let Some(ps) = prec_map.get(&node) {
                 for &p in ps {
-                    if unresolved.contains(&p) && !non_cycle.contains(&p) {
-                        if let Some(c) = unresolved_dependents.get_mut(&p) {
-                            if *c > 0 {
+                    if unresolved.contains(&p) && !non_cycle.contains(&p)
+                        && let Some(c) = unresolved_dependents.get_mut(&p)
+                            && *c > 0 {
                                 *c -= 1;
                                 if *c == 0 {
                                     peel.push(p);
                                 }
                             }
-                        }
-                    }
                 }
             }
         }
@@ -917,9 +900,11 @@ impl StudioState {
     #[allow(dead_code)]
     fn expand_spills(&mut self) -> bool {
         let mut changed = false;
-        let mut new_origins: BTreeMap<String, BTreeMap<(u32, u32), (u32, u32)>> = BTreeMap::new();
+        type SpillOriginsMap = BTreeMap<String, BTreeMap<(u32, u32), (u32, u32)>>;
+        type ArrayEntry = ((u32, u32), usize, usize, Vec<CellValue>);
+        let mut new_origins: SpillOriginsMap = BTreeMap::new();
         for name in &self.sheets_order.clone() {
-            let arrays: Vec<((u32, u32), usize, usize, Vec<CellValue>)> = self
+            let arrays: Vec<ArrayEntry> = self
                 .calc_cache
                 .get(name)
                 .map(|m| {
@@ -935,21 +920,19 @@ impl StudioState {
                 .unwrap_or_default();
 
             if arrays.is_empty() {
-                if let Some(prev) = self.spill_origins.get(name) {
-                    if !prev.is_empty() {
+                if let Some(prev) = self.spill_origins.get(name)
+                    && !prev.is_empty() {
                         // Clean up any stale spilled values that aren't backed by raw_cells
-                        if let Some(ex) = self.extras.get(name) {
-                            if let Some(cache) = self.calc_cache.get_mut(name) {
+                        if let Some(ex) = self.extras.get(name)
+                            && let Some(cache) = self.calc_cache.get_mut(name) {
                                 for &child_rc in prev.keys() {
                                     if !ex.raw_cells.contains_key(&child_rc) {
                                         cache.remove(&child_rc);
                                     }
                                 }
                             }
-                        }
                         changed = true;
                     }
-                }
                 continue;
             }
 
@@ -1084,11 +1067,10 @@ impl StudioState {
             if skip_hidden && ex.hidden_rows.contains(&r) {
                 continue;
             }
-            if let CellValue::Number(n) = v {
-                if n.is_finite() {
+            if let CellValue::Number(n) = v
+                && n.is_finite() {
                     vals.push(*n);
                 }
-            }
         }
         let out = match base_fn {
             1 => if vals.is_empty() { 0.0 } else { vals.iter().sum::<f64>() / vals.len() as f64 },
@@ -1124,11 +1106,10 @@ impl StudioState {
             name_stack: RefCell::new(Vec::new()),
         };
         let eval_sub = |sub: &str| self.eval_formula_in_sheet_at(sheet_idx, current, sub);
-        if !self.strict_xlsx_functions {
-            if let Some(special) = CoreFunctions.eval_special_formula(stripped, &eval_sub) {
+        if !self.strict_xlsx_functions
+            && let Some(special) = CoreFunctions.eval_special_formula(stripped, &eval_sub) {
                 return special;
             }
-        }
         let val = match formula_parser::parse_formula(body) {
             Ok(ast) => calc_graph::eval_expr(&ast, &ctx),
             Err(_) => CellValue::Error(CellError::Value),
@@ -1209,8 +1190,8 @@ impl StudioState {
             }
             color.insert(cur, 1);
             stack.push((cur, true));
-            if let Some(raw) = ex.raw_cells.get(&cur) {
-                if raw.starts_with('=') {
+            if let Some(raw) = ex.raw_cells.get(&cur)
+                && raw.starts_with('=') {
                     for dep in extract_cell_refs(raw) {
                         match color.get(&dep).copied().unwrap_or(0) {
                             1 => return true,
@@ -1219,7 +1200,6 @@ impl StudioState {
                         }
                     }
                 }
-            }
         }
         false
     }

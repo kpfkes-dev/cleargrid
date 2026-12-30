@@ -343,14 +343,13 @@ impl Parser {
                 if is_call {
                     return self.parse_func_call(ident);
                 }
-                if is_structured {
-                    if let TokenKind::StructuredSpec(specifier) = self.bump().kind {
+                if is_structured
+                    && let TokenKind::StructuredSpec(specifier) = self.bump().kind {
                         return Ok(Expr::StructuredRef {
                             table: Some(ident),
                             specifier,
                         });
                     }
-                }
                 if ident.eq_ignore_ascii_case("TRUE") {
                     Ok(Expr::Bool(true))
                 } else if ident.eq_ignore_ascii_case("FALSE") {

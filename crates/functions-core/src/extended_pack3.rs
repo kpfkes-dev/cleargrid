@@ -175,8 +175,8 @@ fn matches_criteria(cell: &CellValue, crit_raw: &str) -> bool {
     }
     for op in [">=", "<=", "<>", ">", "<", "="] {
         if let Some(rhs) = crit.strip_prefix(op) {
-            if let Ok(rhs_n) = rhs.trim().parse::<f64>() {
-                if let Ok(lhs_n) = as_number(cell) {
+            if let Ok(rhs_n) = rhs.trim().parse::<f64>()
+                && let Ok(lhs_n) = as_number(cell) {
                     return match op {
                         ">=" => lhs_n >= rhs_n,
                         "<=" => lhs_n <= rhs_n,
@@ -187,7 +187,6 @@ fn matches_criteria(cell: &CellValue, crit_raw: &str) -> bool {
                         _ => false,
                     };
                 }
-            }
             let lhs_s = as_text(cell).unwrap_or_default();
             return match op {
                 "<>" => !wildcard_match(rhs.trim(), &lhs_s),
@@ -196,11 +195,10 @@ fn matches_criteria(cell: &CellValue, crit_raw: &str) -> bool {
             };
         }
     }
-    if let Ok(rhs_n) = crit.parse::<f64>() {
-        if let Ok(lhs_n) = as_number(cell) {
+    if let Ok(rhs_n) = crit.parse::<f64>()
+        && let Ok(lhs_n) = as_number(cell) {
             return lhs_n == rhs_n;
         }
-    }
     let lhs_s = as_text(cell).unwrap_or_default();
     wildcard_match(crit, &lhs_s)
 }
@@ -541,15 +539,14 @@ pub fn rewrite_let_lambda(
                         } else {
                             let after_trim_len = after.len() - after.trim_start().len();
                             let after_t = after.trim_start();
-                            if after_t.starts_with('(') {
-                                if let Some(call_close) = find_matching_paren(&after_t[1..]) {
+                            if after_t.starts_with('(')
+                                && let Some(call_close) = find_matching_paren(&after_t[1..]) {
                                     let call_inner = &after_t[1..1 + call_close];
                                     let val = eval_lambda_call(inner, call_inner, eval_fn, depth + 1);
                                     out.push_str(&cell_value_to_formula_lit(&val).unwrap_or_else(|| "#VALUE!".to_owned()));
                                     i = i + 1 + close_idx + 1 + after_trim_len + 1 + call_close + 1;
                                     continue;
                                 }
-                            }
                             // Unapplied LAMBDA (e.g. passed to GROUPBY/PIVOTBY): emit bare string/name if simple
                             out.push_str(ident);
                             continue;
@@ -590,12 +587,11 @@ pub fn rewrite_let_lambda(
                                 // Extract inner function name from LAMBDA(x, SUM(x)) -> "SUM"
                                 let l_inner = &t[7..t.len() - 1];
                                 let parts = split_top_level_args(l_inner);
-                                if let Some(lbody) = parts.last() {
-                                    if let Some(paren) = lbody.find('(') {
+                                if let Some(lbody) = parts.last()
+                                    && let Some(paren) = lbody.find('(') {
                                         let agg = lbody[..paren].trim().to_ascii_uppercase();
                                         *fn_arg = format!("\"{agg}\"");
                                     }
-                                }
                             }
                         }
                         let rebuilt = args.join(",");
@@ -625,7 +621,7 @@ fn eval_let_inner(
     depth: usize,
 ) -> CellValue {
     let args = split_top_level_args(inner);
-    if args.len() < 3 || args.len() % 2 == 0 {
+    if args.len() < 3 || args.len().is_multiple_of(2) {
         return CellValue::Error(CellError::Value);
     }
     let mut bindings: Vec<(String, String)> = Vec::new();

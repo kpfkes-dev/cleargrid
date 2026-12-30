@@ -298,16 +298,14 @@ pub fn flash_fill_infer_apply(example_in: &str, example_out: &str, target_in: &s
     }
     let ex_tokens: Vec<&str> = example_in.split_whitespace().collect();
     let tg_tokens: Vec<&str> = target_in.split_whitespace().collect();
-    if let Some(&first) = ex_tokens.first() {
-        if example_out == first {
+    if let Some(&first) = ex_tokens.first()
+        && example_out == first {
             return tg_tokens.first().map(|s| (*s).to_owned());
         }
-    }
-    if let Some(&last) = ex_tokens.last() {
-        if example_out == last {
+    if let Some(&last) = ex_tokens.last()
+        && example_out == last {
             return tg_tokens.last().map(|s| (*s).to_owned());
         }
-    }
     if example_in == example_out {
         return Some(target_in.to_owned());
     }

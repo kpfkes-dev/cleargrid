@@ -863,7 +863,7 @@ fn range_shape(v: &CellValue) -> (usize, usize) {
 }
 
 fn eval_ifs_agg(args: &[CellValue], op: IfsOp) -> CellValue {
-    if args.len() < 3 || args.len() % 2 == 0 { return CellValue::Error(CellError::Value); }
+    if args.len() < 3 || args.len().is_multiple_of(2) { return CellValue::Error(CellError::Value); }
     let target_shape = range_shape(&args[0]);
     let target = flatten_values(&args[0..1]);
     let mut pairs: Vec<(Vec<CellValue>, String)> = Vec::with_capacity((args.len() - 1) / 2);
@@ -882,11 +882,10 @@ fn eval_ifs_agg(args: &[CellValue], op: IfsOp) -> CellValue {
     }
     let mut hits = Vec::new();
     for i in 0..target.len() {
-        if pairs.iter().all(|(range, crit)| simple_crit(&range[i], crit)) {
-            if let Ok(n) = as_number(&target[i]) {
+        if pairs.iter().all(|(range, crit)| simple_crit(&range[i], crit))
+            && let Ok(n) = as_number(&target[i]) {
                 hits.push(n);
             }
-        }
     }
     match op {
         IfsOp::Sum => CellValue::number(hits.iter().sum()),
@@ -897,7 +896,7 @@ fn eval_ifs_agg(args: &[CellValue], op: IfsOp) -> CellValue {
 }
 
 fn eval_countifs(args: &[CellValue]) -> CellValue {
-    if args.len() < 2 || args.len() % 2 != 0 { return CellValue::Error(CellError::Value); }
+    if args.len() < 2 || !args.len().is_multiple_of(2) { return CellValue::Error(CellError::Value); }
     let first_shape = range_shape(&args[0]);
     let first = flatten_values(&args[0..1]);
     let mut pairs: Vec<(Vec<CellValue>, String)> = Vec::with_capacity(args.len() / 2);
@@ -1082,9 +1081,8 @@ fn eval_lookup(args: &[CellValue]) -> CellValue {
     let res_vec = args.get(2).map(|a| flatten_values(std::slice::from_ref(a))).unwrap_or_else(|| vec.clone());
     let mut best = None;
     for (i, v) in vec.iter().enumerate() {
-        if let Ok(n) = as_number(v) {
-            if n <= needle { best = Some(i); }
-        }
+        if let Ok(n) = as_number(v)
+            && n <= needle { best = Some(i); }
     }
     best.and_then(|i| res_vec.get(i).cloned()).unwrap_or(CellValue::Error(CellError::Na))
 }
@@ -1108,7 +1106,7 @@ fn eval_wrap(args: &[CellValue], by_rows: bool) -> CellValue {
     let vals = flatten_values(&args[0..1]);
     let w = as_number(&args[1]).unwrap_or(1.0).max(1.0) as usize;
     let pad = args.get(2).cloned().unwrap_or(CellValue::Error(CellError::Na));
-    let groups = (vals.len() + w - 1) / w;
+    let groups = vals.len().div_ceil(w);
     let (rows, cols) = if by_rows { (groups, w) } else { (w, groups) };
     let mut out = vec![pad; rows * cols];
     for (i, v) in vals.into_iter().enumerate() {
@@ -1357,9 +1355,9 @@ fn eval_euroconvert(args: &[CellValue]) -> CellValue {
     };
     let eur = if src == "EUR" { val } else { val / sr };
     let mut out = if dst == "EUR" { eur } else { eur * dr };
-    if let Some(tri) = args.get(4) {
-        if !matches!(tri, CellValue::Empty) {
-            if let Ok(t) = as_number(tri) {
+    if let Some(tri) = args.get(4)
+        && !matches!(tri, CellValue::Empty)
+            && let Ok(t) = as_number(tri) {
                 let p = t.trunc() as i32;
                 if p < 3 {
                     return CellValue::Error(CellError::Num);
@@ -1368,8 +1366,6 @@ fn eval_euroconvert(args: &[CellValue]) -> CellValue {
                 let eur_t = (eur * f).round() / f;
                 out = if dst == "EUR" { eur_t } else { eur_t * dr };
             }
-        }
-    }
     if !full_prec {
         let f = 10_f64.powi(dp);
         out = (out * f).round() / f;
@@ -1426,17 +1422,17 @@ fn fit_ets(ys: &[f64], season_len: usize) -> (f64, f64, f64, f64, f64, f64, f64,
                     level = s_mean;
                 }
                 let mut sse = 0.0_f64;
-                for i in 0..n {
+                for (i, &yi) in ys.iter().enumerate().take(n) {
                     let s_idx = if season_len > 1 { i % season_len } else { 0 };
                     let s_prev = if season_len > 1 { seasonal[s_idx] } else { 0.0 };
                     let pred = level + trend + s_prev;
-                    let err = ys[i] - pred;
+                    let err = yi - pred;
                     sse += err * err;
                     let prev_level = level;
-                    level = alpha * (ys[i] - s_prev) + (1.0 - alpha) * (level + trend);
+                    level = alpha * (yi - s_prev) + (1.0 - alpha) * (level + trend);
                     trend = beta * (level - prev_level) + (1.0 - beta) * trend;
                     if season_len > 1 {
-                        seasonal[s_idx] = gamma * (ys[i] - level) + (1.0 - gamma) * s_prev;
+                        seasonal[s_idx] = gamma * (yi - level) + (1.0 - gamma) * s_prev;
                     }
                 }
                 if sse < best_sse {
