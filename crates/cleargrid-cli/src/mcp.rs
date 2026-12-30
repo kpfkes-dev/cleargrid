@@ -14,7 +14,7 @@ use agent_bridge::{
     MAX_PAYLOAD_BYTES, MCP_PROTOCOL_VERSION,
 };
 use engine_core::{format_sheet_name, parse_a1_ref, parse_error_code, unescape_sheet_name, CellCoord, CellValue};
-use xlsx_io::{export_cgrid, write_file_atomic, write_package, CellEntry, WorkbookPackage};
+use xlsx_io::{export_cgrid, write_file_atomic_in_root, write_package, CellEntry, WorkbookPackage};
 
 use crate::ci::{eval_missing_values, load_workbook};
 use crate::json_escape;
@@ -22,23 +22,92 @@ use crate::json_escape;
 const EXIT_OK: i32 = 0;
 const EXIT_ERR: i32 = 1;
 
+fn is_unc_or_network_path(path: &str) -> bool {
+    let p = path.trim();
+    (p.starts_with(r"\\")
+        && (!p.starts_with(r"\\?\")
+            || p.starts_with(r"\\?\UNC\")
+            || p.starts_with(r"\\?\unc\")))
+        || p.starts_with("//")
+}
+
+fn check_symlink_not_unc(path: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        if let Ok(target) = std::fs::read_link(path) {
+            if let Some(s) = target.to_str() {
+                if is_unc_or_network_path(s) {
+                    return Err("blocked symlink pointing to UNC/network path".to_owned());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 struct McpState {
     session: BridgeSession,
     mode: PermissionMode,
+    allowed_root: PathBuf,
     workbook_path: Option<PathBuf>,
     workbook_pkg: Option<WorkbookPackage>,
 }
 
 impl McpState {
-    fn new(mode: PermissionMode) -> Self {
+    fn new(mode: PermissionMode, allowed_root: PathBuf) -> Self {
         let mut session = BridgeSession::new();
         session.set_mode(mode);
         Self {
             session,
             mode,
+            allowed_root,
             workbook_path: None,
             workbook_pkg: None,
         }
+    }
+
+    fn validate_path(&self, raw: &str) -> Result<PathBuf, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("path cannot be empty".to_owned());
+        }
+        if trimmed.contains('\0') {
+            return Err("invalid path: contains NUL byte".to_owned());
+        }
+        if is_unc_or_network_path(trimmed) {
+            return Err(format!("blocked UNC/network path: '{trimmed}'"));
+        }
+        let p = Path::new(trimmed);
+        for comp in p.components() {
+            match comp {
+                std::path::Component::ParentDir => {
+                    return Err(format!("path traversal ('..') is not allowed: '{trimmed}'"));
+                }
+                std::path::Component::Normal(seg) => {
+                    if seg.to_string_lossy().contains(':') {
+                        return Err(format!("invalid path component: '{trimmed}'"));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let candidate = if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            self.allowed_root.join(p)
+        };
+        check_symlink_not_unc(&candidate)?;
+        let canon = std::fs::canonicalize(&candidate)
+            .map_err(|e| format!("cannot resolve path '{trimmed}': {e}"))?;
+        if !canon.starts_with(&self.allowed_root) {
+            return Err(format!(
+                "path escapes allowed root '{}': '{trimmed}'",
+                self.allowed_root.display()
+            ));
+        }
+        Ok(candidate)
     }
 
     fn load_file(&mut self, path: &Path) -> Result<(), String> {
@@ -146,15 +215,8 @@ impl McpState {
                 ))
             }
         };
-        let target_path = if std::fs::symlink_metadata(&path)
-            .map(|m| m.file_type().is_symlink())
-            .unwrap_or(false)
-        {
-            std::fs::canonicalize(&path).map_err(|e| format!("resolve symlink failed: {e}"))?
-        } else {
-            path
-        };
-        write_file_atomic(&target_path, &bytes).map_err(|e| format!("atomic save failed: {e}"))?;
+        write_file_atomic_in_root(&path, &bytes, &self.allowed_root)
+            .map_err(|e| format!("atomic save failed: {e}"))?;
         self.workbook_pkg = Some(pkg);
         Ok(())
     }
@@ -162,15 +224,29 @@ impl McpState {
 
 pub fn run_mcp(args: &[String]) -> i32 {
     let mut file_path: Option<&str> = None;
+    let mut allow_root_arg: Option<&str> = None;
     let mut read_write = false;
 
-    for arg in args {
+    let mut i = 0usize;
+    while i < args.len() {
+        let arg = &args[i];
         match arg.as_str() {
             "-h" | "--help" => {
                 print_mcp_help();
                 return EXIT_OK;
             }
             "--read-write" => read_write = true,
+            "--allow-root" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("error: --allow-root requires a directory path");
+                    return EXIT_ERR;
+                };
+                allow_root_arg = Some(val.as_str());
+                i += 1;
+            }
+            flag if flag.starts_with("--allow-root=") => {
+                allow_root_arg = Some(&flag["--allow-root=".len()..]);
+            }
             flag if flag.starts_with('-') => {
                 eprintln!("error: unknown flag '{flag}'");
                 print_mcp_help();
@@ -184,17 +260,62 @@ pub fn run_mcp(args: &[String]) -> i32 {
                 file_path = Some(pos);
             }
         }
+        i += 1;
     }
+
+    let root_raw = if let Some(explicit) = allow_root_arg {
+        if is_unc_or_network_path(explicit) {
+            eprintln!("error: blocked UNC/network --allow-root '{explicit}'");
+            return EXIT_ERR;
+        }
+        PathBuf::from(explicit)
+    } else if let Some(fp) = file_path {
+        if is_unc_or_network_path(fp) {
+            eprintln!("error: blocked UNC/network path '{fp}'");
+            return EXIT_ERR;
+        }
+        let p = Path::new(fp);
+        p.parent()
+            .filter(|par| !par.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    } else {
+        match std::env::current_dir() {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("error: cannot determine current directory: {e}");
+                return EXIT_ERR;
+            }
+        }
+    };
+    let allowed_root = match std::fs::canonicalize(&root_raw) {
+        Ok(d) if d.is_dir() => d,
+        Ok(_) => {
+            eprintln!("error: allowed root '{}' is not a directory", root_raw.display());
+            return EXIT_ERR;
+        }
+        Err(e) => {
+            eprintln!("error: invalid allowed root '{}': {e}", root_raw.display());
+            return EXIT_ERR;
+        }
+    };
 
     let mode = if read_write {
         PermissionMode::ReadWrite
     } else {
         PermissionMode::ReadOnly
     };
-    let mut state = McpState::new(mode);
+    let mut state = McpState::new(mode, allowed_root);
 
     if let Some(path_str) = file_path {
-        if let Err(e) = state.load_file(Path::new(path_str)) {
+        let checked = match state.validate_path(path_str) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("error: invalid workbook path '{path_str}': {e}");
+                return EXIT_ERR;
+            }
+        };
+        if let Err(e) = state.load_file(&checked) {
             eprintln!("error: failed to load '{path_str}': {e}");
             return EXIT_ERR;
         }
@@ -253,12 +374,14 @@ fn print_mcp_help() {
 cleargrid-cli mcp - Run ClearGrid ultra-low-token MCP server over stdio
 
 Usage:
-  cleargrid-cli mcp [file.xlsx|file.cgrid] [--read-write]
+  cleargrid-cli mcp [file.xlsx|file.cgrid] [--read-write] [--allow-root <dir>]
 
 Options:
-  --read-write    Allow mutating calls (patch_cells with dry_run: false).
-                  Default is strict read_only (dry_run previews still work).
-  -h, --help      Show this help and ready-to-paste client configs.
+  --read-write        Allow mutating calls (patch_cells with dry_run: false).
+                      Default is strict read_only (dry_run previews still work).
+  --allow-root <dir>  Restrict open_workbook and writes to files within <dir>.
+                      Defaults to the initial workbook's directory or cwd.
+  -h, --help          Show this help and ready-to-paste client configs.
 
 Claude Desktop / Cursor config (mcpServers):
 {{
@@ -523,7 +646,14 @@ fn handle_tools_call(state: &mut McpState, id: &str, request_json: &str) -> Stri
         let Some(path_str) = extract_str_field(&args_raw, "path") else {
             return tool_result_text(id, "{\"error\":\"INVALID_PARAMS\",\"message\":\"missing path\"}", true);
         };
-        return match state.load_file(Path::new(&path_str)) {
+        let checked_path = match state.validate_path(&path_str) {
+            Ok(p) => p,
+            Err(e) => {
+                let msg = format!("{{\"error\":\"PATH_DENIED\",\"message\":\"{}\"}}", json_escape(&e));
+                return tool_result_text(id, &msg, true);
+            }
+        };
+        return match state.load_file(&checked_path) {
             Ok(()) => {
                 let outline = state.session.get_outline().to_json();
                 tool_result_text(id, &outline, false)

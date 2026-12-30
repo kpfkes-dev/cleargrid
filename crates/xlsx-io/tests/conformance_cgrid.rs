@@ -80,3 +80,18 @@ fn cgrid_strips_leading_utf8_bom() {
     let restored = import_cgrid(&with_bom).unwrap();
     assert_eq!(restored, pkg);
 }
+
+#[test]
+fn diff_cgrid_tracks_duplicate_lines_accurately() {
+    let before = "dup\ndup\nkeep\n";
+    let after = "dup\nkeep\nnew\nnew\n";
+    let diff = diff_cgrid(before, after);
+    assert_eq!(
+        diff,
+        vec![
+            CgridDiffLine::Removed("dup".to_owned()),
+            CgridDiffLine::Added("new".to_owned()),
+            CgridDiffLine::Added("new".to_owned()),
+        ]
+    );
+}

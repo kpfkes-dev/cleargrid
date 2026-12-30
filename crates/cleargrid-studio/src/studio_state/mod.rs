@@ -4,7 +4,8 @@ use crate::dto::*;
 use crate::fn_docs::fn_catalog;
 use crate::studio_helpers::*;
 use auditing_views::{
-    audit_workbook_risk, evaluate_formula_steps, xray_trace_formula, RiskSeverity, RiskSheetInput,
+    audit_workbook_risk_with_errors, evaluate_formula_steps, xray_trace_formula, RiskSeverity,
+    RiskSheetInput,
 };
 use calc_graph::{EvalContext, FunctionHandler};
 use engine_core::{
@@ -233,6 +234,7 @@ pub struct UndoFrame {
     pub active_sheet: String,
     pub extras: BTreeMap<String, SheetExtra>,
     pub named_ranges: Vec<NamedRangeDto>,
+    pub pkg_defined_names: Vec<NamedRange>,
     pub sql_queries: Vec<SavedSqlQuery>,
     pub pr_branch: Option<PrBranchInternal>,
     pub pivot: PivotConfigDto,
@@ -321,6 +323,7 @@ impl StudioState {
             active_sheet: self.active_sheet.clone(),
             extras: self.extras.clone(),
             named_ranges: self.named_ranges.clone(),
+            pkg_defined_names: self.pkg_defined_names.clone(),
             sql_queries: self.sql_queries.clone(),
             pr_branch: self.pr_branch.clone(),
             pivot: self.pivot.clone(),
@@ -340,6 +343,7 @@ impl StudioState {
         self.active_sheet = frame.active_sheet;
         self.extras = frame.extras;
         self.named_ranges = frame.named_ranges;
+        self.pkg_defined_names = frame.pkg_defined_names;
         self.sql_queries = frame.sql_queries;
         self.pr_branch = frame.pr_branch;
         self.pivot = frame.pivot;
@@ -382,6 +386,13 @@ impl StudioState {
         self.rev_seq = self.rev_seq.wrapping_add(1);
         self.edit_rev = self.rev_seq;
         self.sync_dirty_flag();
+    }
+
+    pub(super) fn check_not_protected(&self) -> Result<(), String> {
+        if self.active_extra().protected {
+            return Err("Sheet is protected. Unprotect before editing.".to_owned());
+        }
+        Ok(())
     }
 
     pub fn active_extra(&self) -> &SheetExtra {

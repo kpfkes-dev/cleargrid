@@ -395,6 +395,14 @@ impl StudioState {
         self.pkg_kind = pkg.kind;
         self.pkg_date_system = pkg.date_system;
         self.pkg_defined_names = pkg.defined_names.clone();
+        self.named_ranges = pkg
+            .defined_names
+            .iter()
+            .map(|nr| NamedRangeDto {
+                name: nr.name.clone(),
+                refers_to: nr.refers_to.clone(),
+            })
+            .collect();
         self.sql_queries = pkg.sql_queries.clone();
         self.pkg_passthrough_parts = pkg.passthrough_parts.clone();
         self.pkg_extra_content_types = pkg.extra_content_types.clone();
@@ -432,6 +440,10 @@ impl StudioState {
             ex.pkg_visibility = sh.visibility.clone();
             ex.pkg_row_heights_pt = sh.row_heights.clone();
             ex.pkg_sheet_protection_xml = sh.sheet_protection_xml.clone();
+            ex.protected = sh.sheet_protection_xml.as_deref().is_some_and(|xml| {
+                extract_xml_attr(xml, "sheet")
+                    .is_none_or(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            });
             ex.pkg_data_validations_xml = sh.data_validations_xml.clone();
             if let Some(xml) = &sh.data_validations_xml {
                 ex.data_validations = parse_data_validations_xml(xml);
@@ -734,8 +746,42 @@ impl StudioState {
                     return Err(format!("Path traversal ('..') is not allowed: {trimmed}"));
                 }
                 std::path::Component::Normal(seg) => {
-                    if seg.to_string_lossy().contains(':') {
+                    let s = seg.to_string_lossy();
+                    if s.contains(':') {
                         return Err(format!("Invalid path component: {trimmed}"));
+                    }
+                    let stem = s
+                        .split('.')
+                        .next()
+                        .unwrap_or("")
+                        .trim_end_matches([' ', '.'])
+                        .to_ascii_uppercase();
+                    if matches!(
+                        stem.as_str(),
+                        "CON"
+                            | "PRN"
+                            | "AUX"
+                            | "NUL"
+                            | "COM1"
+                            | "COM2"
+                            | "COM3"
+                            | "COM4"
+                            | "COM5"
+                            | "COM6"
+                            | "COM7"
+                            | "COM8"
+                            | "COM9"
+                            | "LPT1"
+                            | "LPT2"
+                            | "LPT3"
+                            | "LPT4"
+                            | "LPT5"
+                            | "LPT6"
+                            | "LPT7"
+                            | "LPT8"
+                            | "LPT9"
+                    ) {
+                        return Err(format!("Reserved Windows device name is not allowed: {trimmed}"));
                     }
                 }
                 _ => {}

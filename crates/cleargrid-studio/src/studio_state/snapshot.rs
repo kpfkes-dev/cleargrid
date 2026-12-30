@@ -46,6 +46,7 @@ impl StudioState {
 
     pub(super) fn compute_risk_findings(&self) -> (u32, String, Vec<RiskFindingDto>) {
         let mut inputs = Vec::new();
+        let mut eval_errors: Vec<(String, String, String)> = Vec::new();
         for s_name in &self.sheets_order {
             if let Some(ex) = self.extras.get(s_name) {
                 let cells: Vec<(String, String)> = ex
@@ -53,14 +54,23 @@ impl StudioState {
                     .iter()
                     .map(|(&(r, c), raw)| (addr_a1(r, c), raw.clone()))
                     .collect();
+                let hidden = ex.pkg_visibility.eq_ignore_ascii_case("hidden")
+                    || ex.pkg_visibility.eq_ignore_ascii_case("veryhidden");
                 inputs.push(RiskSheetInput {
                     name: s_name.clone(),
-                    hidden: false,
+                    hidden,
                     cells,
                 });
             }
+            if let Some(cache) = self.calc_cache.get(s_name) {
+                for (&(r, c), val) in cache {
+                    if let CellValue::Error(err) = val {
+                        eval_errors.push((s_name.clone(), addr_a1(r, c), err.as_str().to_owned()));
+                    }
+                }
+            }
         }
-        let report = audit_workbook_risk(&inputs);
+        let report = audit_workbook_risk_with_errors(&inputs, &eval_errors);
         let mut findings: Vec<RiskFindingDto> = report
             .findings
             .iter()

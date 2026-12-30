@@ -363,3 +363,102 @@ fn agile_decrypt_verifies_data_integrity_hmac() {
     let err = decrypt_agile_xlsx(&tampered_hmac, "Secret!42").unwrap_err();
     assert!(format!("{err:?}").contains("HMAC"), "unexpected error: {err:?}");
 }
+
+#[test]
+fn agile_spin_count_total_cap_zip_duplicates_col_limit_and_atomic_root() {
+    // M-8: spin_count = 400_000 -> 3 * 400_000 = 1_200_000 > MAX_AGILE_TOTAL_SPIN_COUNT (1_000_000).
+    let valid_salt = [0x11u8; 16];
+    let valid_kv = [0x22u8; 32];
+    let high_total_spin = build_crafted_agile_cfb(&valid_salt, &valid_salt, 400_000, &valid_kv);
+    let err = decrypt_agile_xlsx(&high_total_spin, "pw").unwrap_err();
+    assert!(format!("{err:?}").contains("spinCount"), "got: {err:?}");
+
+    // M-8: duplicate normalized ZIP entries (`xl\workbook.xml` and `xl/workbook.xml`) must fail.
+    let dup_zip = {
+        let mut entries = Vec::new();
+        let make_entry = |name: &str, data: &[u8]| -> (Vec<u8>, u32, u32) {
+            let crc = xlsx_io::crc32(data);
+            (name.as_bytes().to_vec(), crc, data.len() as u32)
+        };
+        let mut buf = Vec::new();
+        let mut cd = Vec::new();
+        for (name, data) in [("xl\\workbook.xml", b"<a/>".as_slice()), ("xl/workbook.xml", b"<b/>".as_slice())] {
+            let offset = buf.len() as u32;
+            let (nb, crc, len) = make_entry(name, data);
+            buf.extend_from_slice(b"PK\x03\x04");
+            buf.extend_from_slice(&20u16.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend_from_slice(&crc.to_le_bytes());
+            buf.extend_from_slice(&len.to_le_bytes());
+            buf.extend_from_slice(&len.to_le_bytes());
+            buf.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+            buf.extend_from_slice(&0u16.to_le_bytes());
+            buf.extend_from_slice(&nb);
+            buf.extend_from_slice(data);
+
+            cd.extend_from_slice(b"PK\x01\x02");
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&20u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&crc.to_le_bytes());
+            cd.extend_from_slice(&len.to_le_bytes());
+            cd.extend_from_slice(&len.to_le_bytes());
+            cd.extend_from_slice(&(nb.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u16.to_le_bytes());
+            cd.extend_from_slice(&0u32.to_le_bytes());
+            cd.extend_from_slice(&offset.to_le_bytes());
+            cd.extend_from_slice(&nb);
+            entries.push(name);
+        }
+        let cd_offset = buf.len() as u32;
+        let cd_size = cd.len() as u32;
+        buf.extend_from_slice(&cd);
+        buf.extend_from_slice(b"PK\x05\x06");
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        buf.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        buf.extend_from_slice(&cd_size.to_le_bytes());
+        buf.extend_from_slice(&cd_offset.to_le_bytes());
+        buf.extend_from_slice(&0u16.to_le_bytes());
+        buf
+    };
+    let dup_err = xlsx_io::read_zip_store(&dup_zip, &xlsx_io::ZipLimits::default()).unwrap_err();
+    assert!(format!("{dup_err:?}").contains("duplicate"), "got: {dup_err:?}");
+
+    // M-8: repeated <col min="1" max="16384" width="12"/> exceeds expansion budget.
+    let mut pkg = xlsx_io::WorkbookPackage::new(xlsx_io::PackageKind::Xlsx, engine_core::DateSystem::Date1900);
+    pkg.sheets.push(xlsx_io::SheetModel::new("S"));
+    let base_bytes = xlsx_io::write_package(&pkg).unwrap();
+    let mut parts = xlsx_io::read_zip_store(&base_bytes, &xlsx_io::ZipLimits::default()).unwrap();
+    let sh_xml = String::from_utf8(parts.get("xl/worksheets/sheet1.xml").unwrap().clone()).unwrap();
+    let cols_spam = "<col min=\"1\" max=\"16384\" width=\"12\"/>".repeat(6);
+    let patched = sh_xml.replace(
+        "<sheetData",
+        &format!("<cols>{cols_spam}</cols><sheetData"),
+    );
+    parts.insert("xl/worksheets/sheet1.xml".to_owned(), patched.into_bytes());
+    let spam_bytes = xlsx_io::write_zip_deflate(&parts).unwrap();
+    let col_err = xlsx_io::read_package(&spam_bytes, &xlsx_io::ZipLimits::default()).unwrap_err();
+    assert!(format!("{col_err:?}").contains("<col>"), "got: {col_err:?}");
+
+    // H-4: write_file_atomic_in_root rejects targets outside allowed root.
+    let base = std::env::temp_dir().join(format!("cleargrid_atomic_root_{}", std::process::id()));
+    let allowed = base.join("allowed");
+    let outside = base.join("outside");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&allowed).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    assert!(xlsx_io::write_file_atomic_in_root(&allowed.join("ok.xlsx"), b"ok", &allowed).is_ok());
+    assert!(xlsx_io::write_file_atomic_in_root(&outside.join("bad.xlsx"), b"no", &allowed).is_err());
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -98,7 +98,7 @@ All metrics below come from checked-in reports, benchmarks, or reproducible comm
 | Metric | Result | Source / Command |
 |---|---|---|
 | Workspace crates | `22` (`14` core, `3` binaries, `5` unwired Phase 3) | `Cargo.toml` |
-| Rust tests (`234` `#[test]` attrs) | `231 passed, 0 failed, 1 ignored` (`93` targets; 2 extra tests behind `--features parquet`) | `cargo test --workspace --locked --offline` |
+| Rust tests (`303` `#[test]` attrs) | `299 passed, 0 failed, 1 ignored` (`96` targets; 3 extra tests behind `--features parquet`) | `cargo test --workspace --locked --offline` |
 | Memory safety | `#![forbid(unsafe_code)]` across workspace | `Cargo.toml` |
 | Built-in function catalog | `505` unique functions | `crates/cleargrid-desktop/src/fn_catalog.rs` |
 | Studio i18n key parity | `9/9` locales, `718/718` keys (`missing=0, extra=0`) | `node scripts/check_i18n_parity.mjs` |

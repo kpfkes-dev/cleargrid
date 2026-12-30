@@ -1,6 +1,6 @@
 # ClearGrid Roadmap
 
-Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 prototypes) | `231 passed, 0 failed, 1 ignored` (`93` targets, `234` `#[test]` attrs incl. 2 `--features parquet`) | `505` catalog functions | `718/718` i18n keys (`9/9` locales) | `50/50 MATCH, 0 DIFF` Excel COM parity | Real 100 `.xlsx`: `100/100` open, `0` panics, `99/100` Excel RT (`CorruptLoad=0`), `93/100` clean all-pass, `31/35` formula files at 100%, `3,351/3,977` (`84.26%`) strict (`3,351/3,975` / `84.30%` excl. vol/loc) | Synthetic 100 `.xlsx`: `98/100` formula parity, `68/90` display match, DEFLATE `-76.9%` (`4.34x`)**
+Progress: **22 workspace crates (`14` core + `3` binaries + `5` unwired Phase 3 prototypes) | `299 passed, 0 failed, 1 ignored` (`96` targets, `303` `#[test]` attrs incl. 3 `--features parquet`) | `505` catalog functions | `718/718` i18n keys (`9/9` locales) | `50/50 MATCH, 0 DIFF` Excel COM parity | Real 100 `.xlsx`: `100/100` open, `0` panics, `99/100` Excel RT (`CorruptLoad=0`), `93/100` clean all-pass, `31/35` formula files at 100%, `3,351/3,977` (`84.26%`) strict (`3,351/3,975` / `84.30%` excl. vol/loc) | Synthetic 100 `.xlsx`: `98/100` formula parity, `68/90` display match, DEFLATE `-76.9%` (`4.34x`)**
 
 ## Versioning Policy
 - Current workspace version: **`v0.4.0-alpha`** (`Cargo.toml`, `crates/cleargrid-studio/tauri.conf.json`, `crates/cleargrid-studio/ui/views.js` fallback).

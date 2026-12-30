@@ -1,10 +1,24 @@
 use super::*;
 
+fn format_sheet_prefix(name: &str) -> String {
+    let needs_quote = name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '.')
+        || name.chars().next().is_some_and(|c| c.is_ascii_digit());
+    if needs_quote {
+        format!("'{}'!", name.replace('\'', "''"))
+    } else {
+        format!("{name}!")
+    }
+}
+
 impl StudioState {
     pub(super) fn rewrite_formulas_structural(&mut self, target_sheet: &str, is_row: bool, at: u32, delta: i64) {
         let sheets: Vec<String> = self.sheets_order.clone();
+        let target_lo = target_sheet.to_lowercase();
         for sh in sheets {
-            let is_same_sheet = sh.eq_ignore_ascii_case(target_sheet);
+            let is_same_sheet = sh.to_lowercase() == target_lo;
             let Some(ex) = self.extras.get_mut(&sh) else { continue };
             let keys: Vec<(u32, u32)> = ex
                 .raw_cells
@@ -22,6 +36,119 @@ impl StudioState {
             }
         }
     }
+
+    pub(super) fn rewrite_sheet_name_refs(&mut self, old_sheet: &str, new_sheet: &str) {
+        let old_lo = old_sheet.to_lowercase();
+        let new_prefix = format_sheet_prefix(new_sheet);
+        let sheets: Vec<String> = self.sheets_order.clone();
+        for sh in sheets {
+            let Some(ex) = self.extras.get_mut(&sh) else { continue };
+            let keys: Vec<(u32, u32)> = ex
+                .raw_cells
+                .iter()
+                .filter(|(_, v)| v.starts_with('='))
+                .map(|(&k, _)| k)
+                .collect();
+            for k in keys {
+                if let Some(raw) = ex.raw_cells.get(&k).cloned() {
+                    let updated = rewrite_sheet_prefix_in_formula(&raw, &old_lo, &new_prefix);
+                    if updated != raw {
+                        ex.raw_cells.insert(k, updated);
+                    }
+                }
+            }
+        }
+        for nr in &mut self.named_ranges {
+            nr.refers_to = rewrite_sheet_prefix_in_formula(&nr.refers_to, &old_lo, &new_prefix);
+        }
+        for nr in &mut self.pkg_defined_names {
+            nr.refers_to = rewrite_sheet_prefix_in_formula(&nr.refers_to, &old_lo, &new_prefix);
+        }
+    }
+}
+
+fn rewrite_sheet_prefix_in_formula(formula: &str, old_lo: &str, new_prefix: &str) -> String {
+    let bytes = formula.as_bytes();
+    let mut out = String::with_capacity(formula.len() + 8);
+    let mut i = 0usize;
+    let mut in_str = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            in_str = !in_str;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if in_str {
+            let ch = formula[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        if b == b'\'' {
+            let mut j = i + 1;
+            let mut raw = String::new();
+            let mut closed = false;
+            while j < bytes.len() {
+                if bytes[j] == b'\'' {
+                    if bytes.get(j + 1) == Some(&b'\'') {
+                        raw.push('\'');
+                        j += 2;
+                        continue;
+                    }
+                    j += 1;
+                    closed = true;
+                    break;
+                }
+                let ch = formula[j..].chars().next().unwrap();
+                raw.push(ch);
+                j += ch.len_utf8();
+            }
+            if closed && bytes.get(j) == Some(&b'!') && raw.to_lowercase() == old_lo {
+                out.push_str(new_prefix);
+                i = j + 1;
+                continue;
+            }
+            out.push_str(&formula[i..j]);
+            i = j;
+            continue;
+        }
+
+        // Unquoted identifier followed by '!'
+        let ch = formula[i..].chars().next().unwrap();
+        if ch.is_alphanumeric() || ch == '_' {
+            let mut j = i;
+            while let Some(c) = formula[j..].chars().next() {
+                if c.is_alphanumeric() || c == '_' || c == '.' {
+                    j += c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            if bytes.get(j) == Some(&b'!') {
+                let prev_ok = i == 0
+                    || formula[..i]
+                        .chars()
+                        .next_back()
+                        .is_none_or(|pc| !pc.is_alphanumeric() && pc != '_' && pc != ']');
+                let cand = &formula[i..j];
+                if prev_ok && cand.to_lowercase() == old_lo {
+                    out.push_str(new_prefix);
+                    i = j + 1;
+                    continue;
+                }
+            }
+            out.push_str(&formula[i..j]);
+            i = j;
+            continue;
+        }
+
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, is_row: bool, at: u32, delta: i64) -> String {
@@ -46,18 +173,45 @@ fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, 
             continue;
         }
 
-        // Check for optional sheet prefix: Name! or 'Name'!
+        // Check for optional sheet prefix: Name! or 'Name'! (respecting quotes inside '...')
         let mut ref_start = i;
         let mut apply_here = is_same_sheet;
         let mut prefix_len = 0usize;
-        if let Some(excl) = formula[i..].find('!') {
+        if b == b'\'' {
+            let mut j = i + 1;
+            let mut clean = String::new();
+            let mut closed = false;
+            while j < bytes.len() {
+                if bytes[j] == b'\'' {
+                    if bytes.get(j + 1) == Some(&b'\'') {
+                        clean.push('\'');
+                        j += 2;
+                        continue;
+                    }
+                    j += 1;
+                    closed = true;
+                    break;
+                }
+                let ch = formula[j..].chars().next().unwrap();
+                clean.push(ch);
+                j += ch.len_utf8();
+            }
+            if closed && bytes.get(j) == Some(&b'!') {
+                apply_here = clean.to_lowercase() == target_lo;
+                prefix_len = (j + 1) - i;
+                ref_start = j + 1;
+            } else {
+                // Not a quoted sheet prefix; emit verbatim without treating inner `"` as string literal.
+                out.push_str(&formula[i..j]);
+                i = j;
+                continue;
+            }
+        } else if let Some(excl) = formula[i..].find('!') {
             let cand = &formula[i..i + excl];
             let valid_unquoted = !cand.is_empty()
                 && cand.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
-            let valid_quoted = cand.len() >= 2 && cand.starts_with('\'') && cand.ends_with('\'');
-            if valid_unquoted || valid_quoted {
-                let clean = cand.trim_matches('\'').replace("''", "'");
-                apply_here = clean.to_lowercase() == target_lo;
+            if valid_unquoted {
+                apply_here = cand.to_lowercase() == target_lo;
                 prefix_len = excl + 1;
                 ref_start = i + prefix_len;
             }
@@ -84,13 +238,16 @@ fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, 
                             .next()
                             .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
                         if next_ok {
-                            if prefix_len > 0 {
-                                out.push_str(&formula[i..ref_start]);
+                            if let Some((nr1, nc1, nr2, nc2)) = shift_range_bounds(r1, c1, r2, c2, is_row, at, delta) {
+                                if prefix_len > 0 {
+                                    out.push_str(&formula[i..ref_start]);
+                                }
+                                out.push_str(&fmt_ref(nr1, nc1, ar1, ac1));
+                                out.push(':');
+                                out.push_str(&fmt_ref(nr2, nc2, ar2, ac2));
+                            } else {
+                                out.push_str("#REF!");
                             }
-                            let (nr1, nc1, nr2, nc2) = shift_range_bounds(r1, c1, r2, c2, is_row, at, delta);
-                            out.push_str(&fmt_ref(nr1, nc1, ar1, ac1));
-                            out.push(':');
-                            out.push_str(&fmt_ref(nr2, nc2, ar2, ac2));
                             i = end_pos;
                             continue;
                         }
@@ -101,10 +258,10 @@ fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, 
                         .next()
                         .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_' && ch != '(');
                     if next_ok {
-                        if prefix_len > 0 {
-                            out.push_str(&formula[i..ref_start]);
-                        }
                         if let Some((nr, nc)) = shift_single_coord(r1, c1, is_row, at, delta) {
+                            if prefix_len > 0 {
+                                out.push_str(&formula[i..ref_start]);
+                            }
                             out.push_str(&fmt_ref(nr, nc, ar1, ac1));
                         } else {
                             out.push_str("#REF!");
@@ -116,6 +273,11 @@ fn rewrite_formula_refs(formula: &str, target_sheet: &str, is_same_sheet: bool, 
             }
         }
 
+        if prefix_len > 0 {
+            out.push_str(&formula[i..ref_start]);
+            i = ref_start;
+            continue;
+        }
         let ch = formula[i..].chars().next().unwrap();
         out.push(ch);
         i += ch.len_utf8();
@@ -158,7 +320,8 @@ fn parse_single_ref(s: &str) -> Option<(u32, u32, bool, bool, usize)> {
 fn shift_single_coord(r: u32, c: u32, is_row: bool, at: u32, delta: i64) -> Option<(u32, u32)> {
     if is_row {
         if delta > 0 && r >= at {
-            Some((r + delta as u32, c))
+            let nr = r.checked_add(delta as u32)?;
+            (nr < MAX_EXCEL_ROWS).then_some((nr, c))
         } else if delta < 0 && r == at {
             None
         } else if delta < 0 && r > at {
@@ -167,7 +330,8 @@ fn shift_single_coord(r: u32, c: u32, is_row: bool, at: u32, delta: i64) -> Opti
             Some((r, c))
         }
     } else if delta > 0 && c >= at {
-        Some((r, c + delta as u32))
+        let nc = c.checked_add(delta as u32)?;
+        (nc < MAX_EXCEL_COLS).then_some((r, nc))
     } else if delta < 0 && c == at {
         None
     } else if delta < 0 && c > at {
@@ -177,37 +341,79 @@ fn shift_single_coord(r: u32, c: u32, is_row: bool, at: u32, delta: i64) -> Opti
     }
 }
 
-fn shift_range_bounds(r1: u32, c1: u32, r2: u32, c2: u32, is_row: bool, at: u32, delta: i64) -> (u32, u32, u32, u32) {
+fn shift_range_bounds(r1: u32, c1: u32, r2: u32, c2: u32, is_row: bool, at: u32, delta: i64) -> Option<(u32, u32, u32, u32)> {
     if is_row {
         let lo = r1.min(r2);
         let hi = r1.max(r2);
         let (nlo, nhi) = if delta > 0 {
             let d = delta as u32;
-            if at <= lo { (lo + d, hi + d) }
-            else if at <= hi { (lo, hi + d) }
-            else { (lo, hi) }
+            let max_r = MAX_EXCEL_ROWS - 1;
+            if at <= lo {
+                let nl = lo.checked_add(d)?;
+                let nh = hi.checked_add(d)?;
+                if nl > max_r || nh > max_r {
+                    return None;
+                }
+                (nl, nh)
+            } else if at <= hi {
+                let nh = hi.checked_add(d)?;
+                if nh > max_r {
+                    return None;
+                }
+                (lo, nh)
+            } else {
+                (lo, hi)
+            }
         } else {
             let d = (-delta) as u32;
-            if at < lo { (lo.saturating_sub(d), hi.saturating_sub(d)) }
-            else if at <= hi { (lo, hi.saturating_sub(d).max(lo)) }
-            else { (lo, hi) }
+            if at < lo {
+                (lo.saturating_sub(d), hi.saturating_sub(d))
+            } else if at <= hi {
+                if lo == hi {
+                    return None;
+                }
+                (lo, hi.saturating_sub(d).max(lo))
+            } else {
+                (lo, hi)
+            }
         };
-        (nlo, c1, nhi, c2)
+        Some((nlo, c1, nhi, c2))
     } else {
         let lo = c1.min(c2);
         let hi = c1.max(c2);
         let (nlo, nhi) = if delta > 0 {
             let d = delta as u32;
-            if at <= lo { (lo + d, hi + d) }
-            else if at <= hi { (lo, hi + d) }
-            else { (lo, hi) }
+            let max_c = MAX_EXCEL_COLS - 1;
+            if at <= lo {
+                let nl = lo.checked_add(d)?;
+                let nh = hi.checked_add(d)?;
+                if nl > max_c || nh > max_c {
+                    return None;
+                }
+                (nl, nh)
+            } else if at <= hi {
+                let nh = hi.checked_add(d)?;
+                if nh > max_c {
+                    return None;
+                }
+                (lo, nh)
+            } else {
+                (lo, hi)
+            }
         } else {
             let d = (-delta) as u32;
-            if at < lo { (lo.saturating_sub(d), hi.saturating_sub(d)) }
-            else if at <= hi { (lo, hi.saturating_sub(d).max(lo)) }
-            else { (lo, hi) }
+            if at < lo {
+                (lo.saturating_sub(d), hi.saturating_sub(d))
+            } else if at <= hi {
+                if lo == hi {
+                    return None;
+                }
+                (lo, hi.saturating_sub(d).max(lo))
+            } else {
+                (lo, hi)
+            }
         };
-        (r1, nlo, r2, nhi)
+        Some((r1, nlo, r2, nhi))
     }
 }
 

@@ -83,3 +83,11 @@ fn fonts_print_headers_and_protection() {
     assert!(can_edit_cell(&prot_on, &CellProtection { locked: false, hidden: false }));
     assert!(can_edit_cell(&prot_off, &CellProtection { locked: true, hidden: false }));
 }
+
+#[test]
+fn general_numfmt_does_not_overflow_f64_max_to_inf() {
+    let fmt = format_value(&CellValue::Number(f64::MAX), "General").text;
+    assert_eq!(fmt, "1.79769313486232E+308");
+    let neg_fmt = format_value(&CellValue::Number(-f64::MAX), "General").text;
+    assert_eq!(neg_fmt, "-1.79769313486232E+308");
+}

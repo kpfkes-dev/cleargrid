@@ -66,7 +66,7 @@ fn replace_in_workbook(
     case_sensitive: Option<bool>,
 ) -> Result<CommandResultDto, String> {
     let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-    let cnt = guard.replace_cells(&find, &replace, all.unwrap_or(false), case_sensitive.unwrap_or(false));
+    let cnt = guard.replace_cells_checked(&find, &replace, all.unwrap_or(false), case_sensitive.unwrap_or(false))?;
     let msg = format!("Replaced {} occurrence(s)", cnt);
     guard.status_message = msg.clone();
     Ok(CommandResultDto {
@@ -2088,6 +2088,189 @@ mod tests {
         st.dispatch("cell.select", json!({ "row": 4, "col": 4 })).unwrap();
         st.dispatch("insert.symbol", json!({})).unwrap();
         assert_eq!(st.active_extra().raw_cells.get(&(4, 4)).map(String::as_str), Some("±"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn final_audit_regressions_h1_h2_h3_h5_h7_m2_m6_m7_l5() {
+        let dir = std::env::temp_dir().join(format!("cleargrid_final_audit_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // H-1 + M-2: protect_toggle marks dirty, records undo, persists XML, and blocks mutations.
+        let mut st = StudioState::new_demo();
+        st.mark_clean();
+        let undo0 = st.undo_stack.len();
+        st.dispatch("review.protect_toggle", json!({})).unwrap();
+        assert!(st.active_extra().protected);
+        assert!(st.active_extra().pkg_sheet_protection_xml.is_some());
+        assert!(st.dirty);
+        assert_eq!(st.undo_stack.len(), undo0 + 1);
+
+        let rev_prot = st.edit_rev;
+        let undo_prot = st.undo_stack.len();
+        let mut saved_snapshot = st.active_extra().raw_cells.clone();
+        for (cmd, payload) in [
+            ("home.cut", json!({})),
+            ("home.paste", json!({})),
+            ("home.insert_row", json!({ "row": 0 })),
+            ("home.delete_row", json!({ "row": 0 })),
+            ("home.insert_col", json!({ "col": 0 })),
+            ("home.delete_col", json!({ "col": 0 })),
+            ("home.fill_down", json!({})),
+            ("home.fill_right", json!({})),
+            ("home.fill_series", json!({ "sr0": 0, "sc0": 0, "sr1": 0, "sc1": 0, "tr1": 2, "tc1": 0 })),
+            ("home.autosum", json!({})),
+            ("data.sort_asc", json!({})),
+            ("data.sort_desc", json!({})),
+            ("data.dedupe", json!({})),
+            ("data.text_to_columns", json!({ "delimiter": "," })),
+            ("data.goal_seek", json!({ "targetCell": "A5", "changingCell": "B9", "targetValue": 100 })),
+            ("data.subtotal", json!({})),
+            ("data.import_csv", json!({})),
+            ("formulas.insert_fn", json!({ "formula": "=1+1" })),
+            ("insert.checkbox", json!({})),
+            ("insert.link", json!({ "url": "https://example.com" })),
+            ("insert.symbol", json!({ "symbol": "*" })),
+            ("insert.chart_delete", json!({ "id": 1 })),
+            ("home.bold", json!({})),
+            ("home.apply_format", json!({ "bold": true })),
+            ("home.merge", json!({ "mode": "merge_cells" })),
+            ("review.comment_add", json!({ "text": "nope" })),
+            ("review.pr_accept_all", json!({})),
+        ] {
+            let err = st.dispatch(cmd, payload);
+            assert!(err.is_err(), "expected protected sheet to block {cmd}");
+            assert_eq!(st.edit_rev, rev_prot, "{cmd} mutated edit_rev");
+            assert_eq!(st.undo_stack.len(), undo_prot, "{cmd} pushed undo");
+            assert_eq!(st.active_extra().raw_cells, saved_snapshot, "{cmd} mutated cells");
+        }
+        assert!(st.replace_cells_checked("Salary", "Wage", true, false).is_err());
+        assert_eq!(st.edit_rev, rev_prot);
+        assert_eq!(st.undo_stack.len(), undo_prot);
+        assert!(st.dispatch("data.sql_run", json!({ "targetSheet": st.active_sheet, "query": "SELECT 1" })).is_err());
+
+        // M-2: protection persists across save/reopen in .xlsx and supports Undo.
+        let prot_path = dir.join("protected.xlsx");
+        let prot_path_s = prot_path.to_string_lossy().to_string();
+        st.save_path(&prot_path_s).unwrap();
+        let mut reopened_prot = StudioState::new_demo();
+        reopened_prot.open_path(&prot_path_s).unwrap();
+        assert!(reopened_prot.active_extra().protected, "protection lost on reopen");
+
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert!(!st.active_extra().protected);
+        assert!(st.active_extra().pkg_sheet_protection_xml.is_none());
+        let _ = saved_snapshot.len();
+        saved_snapshot.clear();
+
+        // H-2: named_ranges and pkg_defined_names stay synchronized across save/reopen.
+        let mut st2 = StudioState::new_demo();
+        st2.dispatch("formulas.define_name", json!({ "name": "MyTax", "refersTo": "Budget!$B$9" })).unwrap();
+        assert!(st2.pkg_defined_names.iter().any(|n| n.name == "MyTax"));
+        let nr_path = dir.join("names.xlsx");
+        let nr_path_s = nr_path.to_string_lossy().to_string();
+        st2.save_path(&nr_path_s).unwrap();
+        let mut st2_open = StudioState::new_demo();
+        st2_open.open_path(&nr_path_s).unwrap();
+        assert!(st2_open.snapshot().named_ranges.iter().any(|n| n.name == "MyTax"));
+        assert!(st2_open.pkg_defined_names.iter().any(|n| n.name == "MyTax"));
+        st2_open.dispatch("formulas.delete_name", json!({ "name": "MyTax" })).unwrap();
+        assert!(!st2_open.pkg_defined_names.iter().any(|n| n.name == "MyTax"));
+        assert!(!st2_open.named_ranges.iter().any(|n| n.name == "MyTax"));
+
+        // H-3: sparse full-sheet selection A1:XFD1048576 completes instantly without OOM.
+        let mut st3 = StudioState::new_demo();
+        st3.dispatch("cell.select", json!({ "row": 0, "col": 0 })).unwrap();
+        st3.dispatch("home.copy", json!({})).unwrap();
+        st3.dispatch("cell.select", json!({ "row": 0, "col": 0, "rowEnd": 1_048_575, "colEnd": 16_383 })).unwrap();
+        assert!(st3.dispatch("home.paste", json!({})).is_err());
+        assert!(st3.dispatch("home.copy", json!({})).is_ok());
+        assert!(st3.dispatch("home.fill_down", json!({})).is_err());
+        assert!(st3.dispatch("home.fill_right", json!({})).is_err());
+        assert!(st3.dispatch("home.fill_series", json!({ "sr0": 0, "sc0": 0, "sr1": 0, "sc1": 0, "tr1": 1_048_575, "tc1": 0 })).is_err());
+        assert!(st3.dispatch("home.border", json!({ "style": "all" })).is_ok());
+        assert!(st3.dispatch("home.apply_format", json!({ "borderEdges": { "t": { "style": "thin", "color": "#000000" } } })).is_ok());
+        assert!(st3.dispatch("data.sort_asc", json!({})).is_ok());
+        assert!(st3.dispatch("data.dedupe", json!({})).is_ok());
+
+        // H-5: insert_row shifts pkg_formula_xml, pkg_rich_strings, pkg_cell_cm, hidden_rows, row_heights, cond_rules, charts, pkg_tables.
+        let mut st5 = StudioState::new_demo();
+        let c_a2 = engine_core::CellCoord::new(2, 1).unwrap();
+        let c_a3 = engine_core::CellCoord::new(3, 1).unwrap();
+        {
+            let ex = st5.active_extra_mut();
+            ex.pkg_formula_xml.insert(c_a2, "<f t=\"array\" ref=\"A2:A4\">A2:A4</f>".to_owned());
+            ex.pkg_rich_strings.insert(c_a2, "<si><r><t>Rich</t></r></si>".to_owned());
+            ex.pkg_cell_cm.insert(c_a2, "1".to_owned());
+            ex.hidden_rows.insert(1);
+            ex.row_heights.insert(1, 30);
+            ex.cond_rules.push(crate::dto::CondRuleDto { id: 99, range: "A2:B5".to_owned(), preset: "data_bar_blue".to_owned(), threshold: "0".to_owned() });
+            ex.charts.push(crate::studio_state::ChartSpecInternal {
+                id: 77, title: "T".to_owned(), subtitle: "Budget!A2:B5".to_owned(),
+                chart_type: "bar".to_owned(), range: "A2:B5".to_owned(), x: 0.0, y: 0.0, w: 300.0, h: 200.0,
+            });
+            ex.pkg_tables.push(engine_core::TableDef {
+                name: "Tbl1".to_owned(),
+                sheet: 0,
+                range: engine_core::CellRange1::new(
+                    engine_core::Row1::new(2).unwrap(),
+                    engine_core::Col1::new(1).unwrap(),
+                    engine_core::Row1::new(5).unwrap(),
+                    engine_core::Col1::new(2).unwrap(),
+                ),
+                columns: vec!["A".to_owned(), "B".to_owned()],
+                header_row_count: 1,
+                totals_row_count: 0,
+            });
+        }
+        st5.dispatch("home.insert_row", json!({ "row": 0 })).unwrap();
+        let ex5 = st5.active_extra();
+        assert_eq!(ex5.pkg_formula_xml.get(&c_a3).map(String::as_str), Some("<f t=\"array\" ref=\"A3:A5\">A2:A4</f>"));
+        assert!(ex5.pkg_rich_strings.contains_key(&c_a3));
+        assert!(ex5.pkg_cell_cm.contains_key(&c_a3));
+        assert!(ex5.hidden_rows.contains(&2));
+        assert_eq!(ex5.row_heights.get(&2).copied(), Some(30));
+        assert!(ex5.cond_rules.iter().any(|r| r.id == 99 && r.range == "A3:B6"));
+        assert!(ex5.charts.iter().any(|c| c.id == 77 && c.range == "A3:B6"));
+        assert_eq!(ex5.pkg_tables[0].range.row_bounds_0_inclusive(), (engine_core::Row0::new(2).unwrap(), engine_core::Row0::new(5).unwrap()));
+
+        // H-7: Studio Risk X-Ray detects evaluated formula errors and hidden sheets.
+        let mut st7 = StudioState::new_demo();
+        st7.dispatch("cell.set", json!({ "row": 35, "col": 0, "value": "=1/0" })).unwrap();
+        st7.dispatch("insert.sheet", json!({})).unwrap();
+        st7.active_extra_mut().pkg_visibility = "hidden".to_owned();
+        let audit = st7.dispatch("review.risk_audit", json!({})).unwrap();
+        let data = audit.data.unwrap();
+        let score = data["score"].as_u64().unwrap_or(0);
+        let label = data["label"].as_str().unwrap_or("");
+        let findings_str = data["findings"].to_string();
+        assert!(score > 0 && label != "Clean", "score={score} label={label}");
+        assert!(findings_str.contains("#DIV/0!"), "findings={findings_str}");
+        assert!(findings_str.to_lowercase().contains("hidden"), "findings={findings_str}");
+
+        // M-6 + M-7: sheet.rename rewrites cross-sheet refs; formula_rewrite handles `Sheet1!#REF!` and `'A"B'!A1`.
+        let mut st6 = StudioState::new_demo();
+        st6.dispatch("insert.sheet", json!({})).unwrap();
+        let sh2 = st6.active_sheet.clone();
+        st6.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "=Budget!C13" })).unwrap();
+        st6.dispatch("sheet.rename", json!({ "oldName": "Budget", "newName": "Продажи" })).unwrap();
+        assert_eq!(st6.extras.get(&sh2).unwrap().raw_cells.get(&(0, 0)).map(String::as_str), Some("=Продажи!C13"));
+        assert_eq!(st6.pivot.source_sheet, "Продажи");
+        // Deleting referenced row emits #REF!, not Продажи!#REF!
+        st6.dispatch("sheet.select", json!({ "name": "Продажи" })).unwrap();
+        st6.dispatch("home.delete_row", json!({ "row": 12 })).unwrap();
+        assert_eq!(st6.extras.get(&sh2).unwrap().raw_cells.get(&(0, 0)).map(String::as_str), Some("=#REF!"));
+
+        // M-7: data.sql_run refuses to silently overwrite non-empty sheet.
+        assert!(st6.dispatch("data.sql_run", json!({ "targetSheet": sh2, "query": "SELECT 1" })).is_err());
+
+        // L-5: file.open / validate_file_path rejects reserved Windows device names.
+        for bad in ["CON.csv", "nul.xlsx", "AUX", "COM1.tsv", "LPT9.cgrid"] {
+            let err = st6.dispatch("file.open", json!({ "path": bad })).unwrap_err();
+            assert!(err.contains("Reserved Windows device name"), "bad={bad} err={err}");
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

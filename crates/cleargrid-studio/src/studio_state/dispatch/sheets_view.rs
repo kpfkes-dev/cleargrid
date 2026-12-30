@@ -10,6 +10,9 @@ impl StudioState {
         let msg: String;
         match cmd {
             "insert.chart_bar" | "insert.chart_line" | "insert.chart_pie" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let ctype = match cmd {
                     "insert.chart_line" => "line",
                     "insert.chart_pie" => "pie",
@@ -47,6 +50,9 @@ impl StudioState {
                 msg = format!("Inserted {} chart ({})", ctype, range);
             }
             "insert.chart_delete" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let id = payload.get("id").and_then(Value::as_u64).unwrap_or(0) as u32;
                 if self.active_extra().charts.iter().any(|c| c.id == id) {
                     self.push_undo();
@@ -56,6 +62,9 @@ impl StudioState {
                 msg = format!("Deleted chart #{}", id);
             }
             "insert.chart_move" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let id = payload.get("id").and_then(Value::as_u64).unwrap_or(0) as u32;
                 let sheet_name = self.active_sheet.clone();
                 let will_update = self.active_extra().charts.iter().find(|c| c.id == id).is_some_and(|ch| {
@@ -100,6 +109,9 @@ impl StudioState {
                 msg = format!("Updated chart #{}", id);
             }
             "insert.sparkline" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let rng = payload.get("range").and_then(Value::as_str).unwrap_or("B2:B7").to_owned();
                 let (r, c) = (self.active_row, self.active_col);
                 self.push_undo();
@@ -108,7 +120,17 @@ impl StudioState {
                 msg = format!("Inserted sparkline ({}) at {}", rng, addr_a1(r, c));
             }
             "insert.checkbox" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let (r0, c0, r1, c1) = self.selection_bounds();
+                let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
+                    .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
+                if area > 100_000 {
+                    return Some(Err(format!(
+                        "Selection too large for checkboxes ({area} cells; max 100,000)."
+                    )));
+                }
                 self.push_undo();
                 for r in r0..=r1 {
                     for c in c0..=c1 {
@@ -121,6 +143,9 @@ impl StudioState {
                 msg = format!("Inserted checkbox at {}", range_a1(r0, c0, r1, c1));
             }
             "insert.link" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let url = payload.get("url").and_then(Value::as_str).unwrap_or("").trim().to_owned();
                 let text = payload.get("text").and_then(Value::as_str).unwrap_or(&url).to_owned();
                 if url.is_empty() {
@@ -137,6 +162,9 @@ impl StudioState {
                 msg = format!("Inserted link {}", url);
             }
             "insert.symbol" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let sym = payload.get("symbol").and_then(Value::as_str).unwrap_or("±");
                 let (r, c) = (self.active_row, self.active_col);
                 self.push_undo();
@@ -184,6 +212,9 @@ impl StudioState {
                 msg = format!("Ink color: {}", self.draw_color);
             }
             "draw.stroke_add" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let pts: Vec<(f32, f32)> = payload
                     .get("points")
                     .and_then(Value::as_array)
@@ -210,6 +241,9 @@ impl StudioState {
                 msg = "Added ink stroke".to_owned();
             }
             "draw.clear" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 if !self.active_extra().strokes.is_empty() {
                     self.push_undo();
                     self.active_extra_mut().strokes.clear();
@@ -356,7 +390,12 @@ impl StudioState {
                 if self.active_sheet == old {
                     self.active_sheet = new_name.clone();
                 }
+                if self.pivot.source_sheet.to_lowercase() == old.to_lowercase() {
+                    self.pivot.source_sheet = new_name.clone();
+                }
+                self.rewrite_sheet_name_refs(&old, &new_name);
                 self.dirty = true;
+                self.recalc_all();
                 msg = format!("Renamed {} to {}", old, new_name);
             }
             "sheet.delete" => {

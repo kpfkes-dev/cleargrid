@@ -235,10 +235,10 @@ impl CommandHistory {
         let mut cur = Some(self.head);
         while let Some(id) = cur {
             let node = &self.nodes[id.0];
-            if let Some(cmd) = &node.forward {
-                if command_touches_cell(cmd, sheet, coord) {
-                    hits.push(id);
-                }
+            if let Some(cmd) = &node.forward
+                && command_touches_cell(cmd, sheet, coord)
+            {
+                hits.push(id);
             }
             cur = node.parent;
         }

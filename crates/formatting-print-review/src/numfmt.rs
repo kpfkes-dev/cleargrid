@@ -278,7 +278,11 @@ fn round_significant(n: f64, digits: i32) -> f64 {
     }
     let factor = 10_f64.powi(power);
     let scaled = n * factor;
-    scaled.round() / factor
+    if !scaled.is_finite() {
+        return n;
+    }
+    let rounded = scaled.round() / factor;
+    if rounded.is_finite() { rounded } else { n }
 }
 
 /// Parses an Excel-style numeric text value accepted by `VALUE()`:

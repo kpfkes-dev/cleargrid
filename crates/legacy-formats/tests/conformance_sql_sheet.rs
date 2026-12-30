@@ -744,3 +744,73 @@ fn sql_from_sheet_handles_sparse_far_coordinates_without_oom() {
     assert_eq!(tbl.row_count(), 1);
     assert_eq!(tbl.rows()[0][1], CellValue::Number(99.0));
 }
+
+#[test]
+fn sql_null_semantics_typed_keys_doubled_quotes_unicode_idents_and_join_limit() {
+    // M-3: NULL != '' and NULL != 'x' in WHERE; Number(1) != Text("1") and Bool(true) != Text("TRUE");
+    // doubled quote identifier `"a""b"`; Unicode case-insensitive table/column names (`Продажи` == `продажи`).
+    let sales = SqlTable::new(
+        "Продажи",
+        vec!["код".into(), "флаг".into(), "a\"b".into()],
+        vec![
+            vec![CellValue::Empty, CellValue::Empty, CellValue::Text("null_row".into())],
+            vec![CellValue::Text("".into()), CellValue::Text("TRUE".into()), CellValue::Text("empty_str".into())],
+            vec![CellValue::Number(1.0), CellValue::Bool(true), CellValue::Text("num_bool".into())],
+            vec![CellValue::Text("1".into()), CellValue::Text("true".into()), CellValue::Text("text_one".into())],
+        ],
+    );
+    let lookup = SqlTable::new(
+        "Справочник",
+        vec!["код".into(), "метка".into()],
+        vec![vec![CellValue::Number(1.0), CellValue::Text("ONLY_NUM".into())]],
+    );
+
+    let eq_empty = execute_sql(&sales, r#"SELECT "a""b" FROM продажи WHERE КОД = ''"#).unwrap();
+    assert_eq!(eq_empty.rows, vec![vec![CellValue::Text("empty_str".into())]]);
+
+    let ne_x = execute_sql(&sales, r#"SELECT "a""b" FROM продажи WHERE КОД != 'x'"#).unwrap();
+    assert_eq!(ne_x.row_count(), 3, "NULL row must not match != 'x'");
+
+    let join_typed = execute_sql_with_base_dir(
+        &[sales.clone(), lookup],
+        r#"SELECT s."a""b", l."метка" FROM продажи AS s INNER JOIN справочник AS l ON s.код = l.код"#,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        join_typed.rows,
+        vec![vec![CellValue::Text("num_bool".into()), CellValue::Text("ONLY_NUM".into())]]
+    );
+
+    let grp_typed = execute_sql(&sales, r#"SELECT код, COUNT(*) AS cnt FROM продажи GROUP BY код"#).unwrap();
+    assert_eq!(grp_typed.row_count(), 4, "NULL, '', Number(1), Text('1') must be 4 distinct groups");
+
+    let grp_bool = execute_sql(&sales, r#"SELECT флаг, COUNT(*) AS cnt FROM продажи GROUP BY флаг"#).unwrap();
+    assert_eq!(grp_bool.row_count(), 4, "NULL, 'TRUE', Bool(true), 'true' must be 4 distinct groups");
+
+    // M-4: Cartesian join blowup hits MAX_SQL_JOIN_ROWS cleanly without OOM.
+    let big_rows: Vec<Vec<CellValue>> = (0..600).map(|_| vec![CellValue::Number(1.0)]).collect();
+    let t1 = SqlTable::new("t1", vec!["k".into()], big_rows.clone());
+    let t2 = SqlTable::new("t2", vec!["k".into()], big_rows);
+    let err = execute_sql_with_base_dir(
+        &[t1, t2],
+        "SELECT * FROM t1 INNER JOIN t2 ON t1.k = t2.k",
+        None,
+    )
+    .unwrap_err();
+    assert!(matches!(err, SqlError::Syntax(ref m) if m.contains("row limit")), "got: {err:?}");
+}
+
+#[cfg(windows)]
+#[test]
+fn sql_blocks_symlink_to_unc_path() {
+    let dir = std::env::temp_dir().join(format!("cleargrid_sql_unc_sym_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("evil.csv");
+    if std::os::windows::fs::symlink_file(r"\\127.0.0.1\share\evil.csv", &link).is_ok() {
+        let err = execute_sql_with_base_dir(&[], "SELECT * FROM 'evil.csv'", Some(&dir)).unwrap_err();
+        assert!(matches!(err, SqlError::Io(ref m) if m.to_lowercase().contains("unc")), "got: {err:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

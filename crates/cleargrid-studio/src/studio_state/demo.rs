@@ -141,6 +141,11 @@ impl StudioState {
                 refers_to: format!("{}!$B$17:$C$25", sheet_name),
             },
         ];
+        st.pkg_defined_names = st
+            .named_ranges
+            .iter()
+            .map(|nr| NamedRange::workbook(nr.name.clone(), nr.refers_to.clone()))
+            .collect();
 
         let fields: Vec<String> = if ru {
             ["Категория", "План", "Факт", "Отклонение", "%"]

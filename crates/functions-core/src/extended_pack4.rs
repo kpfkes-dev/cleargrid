@@ -520,11 +520,13 @@ pub fn dispatch_with_date_system(
         "ISFORMULA" | "ISREF" => CellValue::Bool(false),
         "ISOMITTED" => CellValue::Bool(matches!(args.first(), None | Some(CellValue::Empty))),
         "ISODD" => match args.first().map(as_number) {
-            Some(Ok(n)) => CellValue::Bool((n.trunc() as i64).abs() % 2 == 1),
+            Some(Ok(n)) if n.is_finite() => CellValue::Bool(n.trunc().rem_euclid(2.0) == 1.0),
+            Some(Ok(_)) => CellValue::Error(CellError::Num),
             _ => CellValue::Error(CellError::Value),
         },
         "ISEVEN" => match args.first().map(as_number) {
-            Some(Ok(n)) => CellValue::Bool((n.trunc() as i64).abs() % 2 == 0),
+            Some(Ok(n)) if n.is_finite() => CellValue::Bool(n.trunc().rem_euclid(2.0) == 0.0),
+            Some(Ok(_)) => CellValue::Error(CellError::Num),
             _ => CellValue::Error(CellError::Value),
         },
         "INFO" => CellValue::Text("ClearGrid".into()),

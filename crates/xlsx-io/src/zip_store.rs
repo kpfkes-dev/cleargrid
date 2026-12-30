@@ -255,6 +255,11 @@ pub fn read_zip_store(bytes: &[u8], limits: &ZipLimits) -> Result<BTreeMap<Strin
             return Err(PackageError::CorruptZip(format!("CRC-32 mismatch for {name}")));
         }
 
+        if out.contains_key(&name) {
+            return Err(PackageError::CorruptZip(format!(
+                "duplicate ZIP entry: {name}"
+            )));
+        }
         total_uncompressed = total_uncompressed.saturating_add(data.len() as u64);
         out.insert(name, data);
         pos = name_end + extra_len + comment_len;

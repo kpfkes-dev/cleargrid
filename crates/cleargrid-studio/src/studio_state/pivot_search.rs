@@ -270,6 +270,9 @@ impl StudioState {
             if !all && count >= 1 {
                 break;
             }
+            if self.extras.get(&m.sheet).is_some_and(|ex| ex.protected) {
+                continue;
+            }
             if let Some((r, c)) = parse_a1(&m.addr) {
                 let next_opt = self
                     .extras
@@ -300,6 +303,27 @@ impl StudioState {
             self.recalc_all();
         }
         count
+    }
+
+    pub fn replace_cells_checked(
+        &mut self,
+        find: &str,
+        replace: &str,
+        all: bool,
+        case_sensitive: bool,
+    ) -> Result<usize, String> {
+        if find.is_empty() {
+            return Ok(0);
+        }
+        let matches = self.search_cells(find, case_sensitive);
+        let limit = if all { matches.len() } else { matches.len().min(1) };
+        if matches[..limit]
+            .iter()
+            .any(|m| self.extras.get(&m.sheet).is_some_and(|ex| ex.protected))
+        {
+            return Err("Sheet is protected. Unprotect before editing.".to_owned());
+        }
+        Ok(self.replace_cells(find, replace, all, case_sensitive))
     }
 
     pub fn sync_pivot_to_active_sheet(&mut self) {

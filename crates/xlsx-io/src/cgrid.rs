@@ -388,19 +388,32 @@ pub fn import_cgrid(text: &str) -> Result<WorkbookPackage, CgridError> {
     })
 }
 
-/// Computes a clean line-level symmetric diff between two `.cgrid` snapshots.
+/// Computes a clean line-level multiset diff between two `.cgrid` snapshots in O(N + M) time.
 pub fn diff_cgrid(before: &str, after: &str) -> Vec<CgridDiffLine> {
+    use std::collections::HashMap;
     let b_lines: Vec<&str> = before.lines().collect();
     let a_lines: Vec<&str> = after.lines().collect();
+    let mut after_counts: HashMap<&str, usize> = HashMap::with_capacity(a_lines.len());
+    let mut before_counts: HashMap<&str, usize> = HashMap::with_capacity(b_lines.len());
+    for &line in &a_lines {
+        *after_counts.entry(line).or_insert(0) += 1;
+    }
+    for &line in &b_lines {
+        *before_counts.entry(line).or_insert(0) += 1;
+    }
     let mut out = Vec::new();
-    for line in &b_lines {
-        if !a_lines.contains(line) {
-            out.push(CgridDiffLine::Removed((*line).to_owned()));
+    for &line in &b_lines {
+        if let Some(cnt) = after_counts.get_mut(line).filter(|c| **c > 0) {
+            *cnt -= 1;
+        } else {
+            out.push(CgridDiffLine::Removed(line.to_owned()));
         }
     }
-    for line in &a_lines {
-        if !b_lines.contains(line) {
-            out.push(CgridDiffLine::Added((*line).to_owned()));
+    for &line in &a_lines {
+        if let Some(cnt) = before_counts.get_mut(line).filter(|c| **c > 0) {
+            *cnt -= 1;
+        } else {
+            out.push(CgridDiffLine::Added(line.to_owned()));
         }
     }
     out
