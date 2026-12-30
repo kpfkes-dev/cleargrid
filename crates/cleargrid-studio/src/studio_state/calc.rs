@@ -1170,9 +1170,15 @@ impl StudioState {
             .and_then(|e| e.meta.get(&rc).or_else(|| spill_origin.and_then(|o| e.meta.get(&o))));
         let fmt = meta.map(|m| m.num_fmt.as_str()).unwrap_or("general");
         let custom = meta.map(|m| m.custom_fmt.as_str()).unwrap_or("");
+        let date1904 = self.pkg_date_system == DateSystem::Date1904;
         match val {
             CellValue::Empty => (String::new(), "empty".to_owned(), is_formula, false),
-            CellValue::Number(n) => (format_number_value(n, fmt, custom), "number".to_owned(), is_formula, false),
+            CellValue::Number(n) => (
+                crate::studio_helpers::format_number_value_with_date_system(n, fmt, custom, date1904),
+                "number".to_owned(),
+                is_formula,
+                false,
+            ),
             CellValue::Text(s) => (s, "text".to_owned(), is_formula, false),
             CellValue::Bool(b) => (if b { "TRUE" } else { "FALSE" }.to_owned(), "bool".to_owned(), is_formula, false),
             CellValue::Error(e) => (e.as_str().to_owned(), "error".to_owned(), is_formula, true),

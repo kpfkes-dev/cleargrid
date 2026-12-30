@@ -523,7 +523,11 @@ impl StudioState {
                 .merged
                 .iter()
                 .find(|m| m.0 == rc.0 && m.1 == rc.1)
-                .map(|m| (m.2 - m.0 + 1, m.3 - m.1 + 1));
+                .and_then(|m| {
+                    let rs = m.2.saturating_sub(m.0).saturating_add(1);
+                    let cs = m.3.saturating_sub(m.1).saturating_add(1);
+                    (u64::from(rs).saturating_mul(u64::from(cs)) <= 100_000).then_some((rs, cs))
+                });
 
             let in_filter_row = ex
                 .filter_range

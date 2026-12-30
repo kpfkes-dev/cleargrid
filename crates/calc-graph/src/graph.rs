@@ -804,6 +804,11 @@ impl CalcEngine {
             CellValue::Array { rows, cols, values } if rows > 0 && cols > 0 => {
                 self.apply_spill(key, rows, cols, values);
             }
+            CellValue::Empty => {
+                if let Some(sheet) = self.workbook.sheet_mut(key.sheet) {
+                    sheet.set(key.coord, CellValue::Number(0.0));
+                }
+            }
             other => {
                 if let Some(sheet) = self.workbook.sheet_mut(key.sheet) {
                     sheet.set(key.coord, other);

@@ -225,13 +225,30 @@ pub fn read_zip_store(bytes: &[u8], limits: &ZipLimits) -> Result<BTreeMap<Strin
             .ok_or_else(|| PackageError::CorruptZip("truncated entry data".to_owned()))?;
 
         let data: Vec<u8> = if method == 0 {
+            let actual = raw_slice.len() as u64;
+            if actual > limits.max_entry_uncompressed_bytes {
+                return Err(PackageError::ZipBomb(format!(
+                    "stored entry size {actual} exceeds {}",
+                    limits.max_entry_uncompressed_bytes
+                )));
+            }
+            let new_total = total_uncompressed.saturating_add(actual);
+            if new_total > limits.max_total_uncompressed_bytes {
+                return Err(PackageError::ZipBomb(format!(
+                    "total size {new_total} exceeds {}",
+                    limits.max_total_uncompressed_bytes
+                )));
+            }
             raw_slice.to_vec()
         } else {
             let max_out = limits
                 .max_entry_uncompressed_bytes
                 .min(limits.max_total_uncompressed_bytes.saturating_sub(total_uncompressed))
                 as usize;
-            inflate_raw(raw_slice, max_out)?
+            let inflated = inflate_raw(raw_slice, max_out)?;
+            let actual = inflated.len() as u64;
+            check_zip_bomb(comp_size, actual, idx, total_uncompressed, limits)?;
+            inflated
         };
 
         if crc32(&data) != expected_crc {

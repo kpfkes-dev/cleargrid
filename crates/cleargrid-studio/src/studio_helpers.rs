@@ -193,6 +193,15 @@ pub fn shift_formula_refs(formula: &str, drow: i64, dcol: i64) -> String {
 }
 
 pub fn format_number_value(v: f64, fmt: &str, custom: &str) -> String {
+    format_number_value_with_date_system(v, fmt, custom, false)
+}
+
+pub fn format_number_value_with_date_system(
+    v: f64,
+    fmt: &str,
+    custom: &str,
+    date1904: bool,
+) -> String {
     if !v.is_finite() {
         return "#NUM!".to_owned();
     }
@@ -249,8 +258,14 @@ pub fn format_number_value(v: f64, fmt: &str, custom: &str) -> String {
         "number2" | "0.00" => format!("{:.2}", v),
         "integer" | "0" => format!("{:.0}", v),
         "scientific" | "0.00E+00" => format!("{:.2E}", v),
-        "date" | "short_date" | "d-mmm-yy" | "m/d/yyyy" => format_serial_date(v),
-        "long_date" | "dddd, mmmm d, yyyy" => format_serial_date_long(v),
+        "date" | "short_date" | "d-mmm-yy" => format_serial_date_with_system(v, date1904),
+        "m/d/yyyy" => formatting_print_review::numfmt::format_value_with_date_system(
+            &engine_core::CellValue::Number(v),
+            "m/d/yyyy",
+            date1904,
+        )
+        .text,
+        "long_date" | "dddd, mmmm d, yyyy" => format_serial_date_long_with_system(v, date1904),
         "fraction" | "# ?/?" => format_fraction(v),
         "text" | "@" => {
             if (v - v.round()).abs() < 1e-10 && v.abs() < 1e12 {
@@ -265,13 +280,21 @@ pub fn format_number_value(v: f64, fmt: &str, custom: &str) -> String {
             let total_min = (frac * 1440.0).round() as u32;
             format!("{:02}:{:02}", (total_min / 60) % 24, total_min % 60)
         }
-        _ => {
+        "" | "general" | "General" => {
             if (v - v.round()).abs() < 1e-10 && v.abs() < 1e12 {
                 format!("{:.0}", v.round())
             } else {
                 let s = format!("{:.10}", v);
                 s.trim_end_matches('0').trim_end_matches('.').to_owned()
             }
+        }
+        other => {
+            let formatted = formatting_print_review::numfmt::format_value_with_date_system(
+                &engine_core::CellValue::Number(v),
+                other,
+                date1904,
+            );
+            formatted.text
         }
     }
 }
@@ -298,33 +321,36 @@ pub fn format_thousands(v: f64, decimals: usize) -> String {
 }
 
 pub fn format_serial_date(serial: f64) -> String {
-    let days = serial.floor() as i64;
-    if days <= 0 {
+    format_serial_date_with_system(serial, false)
+}
+
+pub fn format_serial_date_with_system(serial: f64, date1904: bool) -> String {
+    let Some((y, m, d, _)) = serial_to_ymd_with_system(serial, date1904) else {
         return "#NUM!".to_owned();
-    }
-    // Lotus 1900 bug compatible conversion
-    let adj = if days >= 60 { days - 1 } else { days };
-    let z = adj + 719468 - 25_568;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = (z - era * 146097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
+    };
     let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let mon = months.get((m as usize).saturating_sub(1)).copied().unwrap_or("Jan");
     format!("{}-{}-{:02}", d, mon, y.rem_euclid(100))
 }
 
-fn serial_to_ymd(serial: f64) -> Option<(i64, u64, u64, usize)> {
-    let days = serial.floor() as i64;
-    if days <= 0 {
-        return None;
+fn serial_to_ymd_with_system(serial: f64, date1904: bool) -> Option<(i64, u64, u64, usize)> {
+    let raw_days = serial.floor() as i64;
+    let days = if date1904 {
+        if raw_days < 0 {
+            return None;
+        }
+        raw_days.checked_add(1462)?
+    } else {
+        if raw_days <= 0 {
+            return None;
+        }
+        raw_days
+    };
+    // Preserve Excel's fictitious 1900-02-29 leap day at serial 60.
+    if days == 60 {
+        return Some((1900, 2, 29, 3));
     }
-    let adj = if days >= 60 { days - 1 } else { days };
+    let adj = if days > 60 { days - 1 } else { days };
     let z = adj + 719468 - 25_568;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
     let doe = (z - era * 146097) as u64;
@@ -341,7 +367,11 @@ fn serial_to_ymd(serial: f64) -> Option<(i64, u64, u64, usize)> {
 }
 
 pub fn format_serial_date_long(serial: f64) -> String {
-    let Some((y, m, d, wd)) = serial_to_ymd(serial) else {
+    format_serial_date_long_with_system(serial, false)
+}
+
+pub fn format_serial_date_long_with_system(serial: f64, date1904: bool) -> String {
+    let Some((y, m, d, wd)) = serial_to_ymd_with_system(serial, date1904) else {
         return "#NUM!".to_owned();
     };
     let days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];

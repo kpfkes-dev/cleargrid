@@ -174,8 +174,31 @@ export function buildGeometry(s) {
   const cells = s.cells || [];
   const map = new Map();
   const rowHasSubtotal = new Set();
-  const mergeMap = new Map(); // "r:c" -> { r0, c0, r1, c1, origin }
+  const MAX_EXPANDED_MERGE_CELLS = 4096;
+  const mergeBackingMap = new Map(); // "r:c" -> { r0, c0, r1, c1, origin }
+  const largeMerges = [];
   const mergeOrigins = new Map(); // "r0:c0" -> { r0, c0, r1, c1, origin }
+  const mergeMap = {
+    get(key) {
+      const hit = mergeBackingMap.get(key);
+      if (hit) return hit;
+      if (largeMerges.length === 0) return undefined;
+      const sep = key.indexOf(":");
+      if (sep < 0) return undefined;
+      const rr = Number(key.slice(0, sep));
+      const cc = Number(key.slice(sep + 1));
+      for (let m = 0; m < largeMerges.length; m++) {
+        const reg = largeMerges[m];
+        if (rr >= reg.r0 && rr <= reg.r1 && cc >= reg.c0 && cc <= reg.c1) {
+          return reg;
+        }
+      }
+      return undefined;
+    },
+    has(key) {
+      return this.get(key) !== undefined;
+    },
+  };
 
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i];
@@ -189,14 +212,19 @@ export function buildGeometry(s) {
       const rs = Math.max(1, Number(c.mergedSpan[0]) || 1);
       const cs = Math.max(1, Number(c.mergedSpan[1]) || 1);
       if (rs > 1 || cs > 1) {
+        const spanCells = rs * cs;
         const reg = { r0: c.row, c0: c.col, r1: c.row + rs - 1, c1: c.col + cs - 1, origin: c };
-        if (reg.r1 > maxDataRow) maxDataRow = reg.r1;
-        if (reg.c1 > maxDataCol) maxDataCol = reg.c1;
         mergeOrigins.set(`${c.row}:${c.col}`, reg);
-        for (let rr = reg.r0; rr <= reg.r1; rr++) {
-          for (let cc = reg.c0; cc <= reg.c1; cc++) {
-            mergeMap.set(`${rr}:${cc}`, reg);
+        if (spanCells <= MAX_EXPANDED_MERGE_CELLS) {
+          if (reg.r1 > maxDataRow) maxDataRow = reg.r1;
+          if (reg.c1 > maxDataCol) maxDataCol = reg.c1;
+          for (let rr = reg.r0; rr <= reg.r1; rr++) {
+            for (let cc = reg.c0; cc <= reg.c1; cc++) {
+              mergeBackingMap.set(`${rr}:${cc}`, reg);
+            }
           }
+        } else {
+          largeMerges.push(reg);
         }
       }
     }

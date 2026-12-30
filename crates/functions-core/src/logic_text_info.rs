@@ -31,16 +31,8 @@ pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
         "OR" => fn_and_or(args, false),
         "NOT" => Ok(CellValue::Bool(!as_bool(args.first().unwrap_or(&CellValue::Bool(false))).unwrap_or(false))),
         "XOR" => fn_xor(args),
-        "IFERROR" => Ok(match args.first() {
-            Some(CellValue::Error(_)) => args.get(1).cloned().unwrap_or(CellValue::Empty),
-            Some(v) => v.clone(),
-            None => return Some(CellValue::Error(CellError::Value)),
-        }),
-        "IFNA" => Ok(match args.first() {
-            Some(CellValue::Error(CellError::Na)) => args.get(1).cloned().unwrap_or(CellValue::Empty),
-            Some(v) => v.clone(),
-            None => return Some(CellValue::Error(CellError::Value)),
-        }),
+        "IFERROR" => fn_if_error(args, false),
+        "IFNA" => fn_if_error(args, true),
         "SWITCH" => fn_switch(args),
 
         // Info
@@ -197,6 +189,34 @@ fn fn_xor(args: &[CellValue]) -> Result<CellValue, CellError> {
     }
     if !saw { return Err(CellError::Value); }
     Ok(CellValue::Bool(trues % 2 == 1))
+}
+
+fn fn_if_error(args: &[CellValue], na_only: bool) -> Result<CellValue, CellError> {
+    let val = args.first().ok_or(CellError::Value)?;
+    let fallback = args.get(1).cloned().unwrap_or(CellValue::Empty);
+    let matches_err = |v: &CellValue| match v {
+        CellValue::Error(e) => !na_only || *e == CellError::Na,
+        _ => false,
+    };
+    if let Some((rows, cols)) = calc_graph::broadcast_shape(&[val, &fallback])? {
+        let mut out = Vec::with_capacity(rows * cols);
+        for r in 0..rows {
+            for c in 0..cols {
+                let lv = calc_graph::broadcast_get(val, r, c);
+                if matches_err(&lv) {
+                    out.push(calc_graph::broadcast_get(&fallback, r, c));
+                } else {
+                    out.push(lv);
+                }
+            }
+        }
+        return CellValue::array(rows, cols, out).map_err(|_| CellError::Value);
+    }
+    Ok(if matches_err(val) {
+        fallback
+    } else {
+        val.clone()
+    })
 }
 
 fn fn_switch(args: &[CellValue]) -> Result<CellValue, CellError> {
