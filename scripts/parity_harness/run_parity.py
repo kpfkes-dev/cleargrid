@@ -745,7 +745,7 @@ def main() -> int:
         if st != "MATCH":
             diffs += 1
     print(f"\nSUMMARY: {len(rows) - diffs}/{len(rows)} MATCH, {diffs} DIFF")
-    return 0
+    return 1 if diffs > 0 else 0
 
 
 if __name__ == "__main__":

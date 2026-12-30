@@ -125,10 +125,10 @@ impl Sheet {
             for (&(lr, lc), val) in &tile.cells {
                 let r0 = tr * TILE_ROWS + u32::from(lr);
                 let c0 = tc * TILE_COLS + u32::from(lc);
-                if r0 >= r0_min && r0 <= r0_max && c0 >= c0_min && c0 <= c0_max {
-                    if let Ok(coord) = CellCoord::new(r0 + 1, c0 + 1) {
-                        out.push((coord, val.clone()));
-                    }
+                if r0 >= r0_min && r0 <= r0_max && c0 >= c0_min && c0 <= c0_max
+                    && let Ok(coord) = CellCoord::new(r0 + 1, c0 + 1)
+                {
+                    out.push((coord, val.clone()));
                 }
             }
         }
@@ -188,10 +188,10 @@ pub fn is_valid_defined_name(name: &str) -> bool {
     if parse_a1_ref(name).is_ok() {
         return false;
     }
-    if let Ok(origin) = CellCoord::new(1, 1) {
-        if resolve_r1c1_ref(name, origin).is_ok() {
-            return false;
-        }
+    if let Ok(origin) = CellCoord::new(1, 1)
+        && resolve_r1c1_ref(name, origin).is_ok()
+    {
+        return false;
     }
     true
 }
@@ -654,10 +654,10 @@ impl Workbook {
                 if !is_valid_sheet_name(&new_name) {
                     return Err(format!("invalid sheet name: {new_name}"));
                 }
-                if let Some(existing) = self.find_sheet(&new_name) {
-                    if existing != sheet {
-                        return Err(format!("duplicate sheet name: {new_name}"));
-                    }
+                if let Some(existing) = self.find_sheet(&new_name)
+                    && existing != sheet
+                {
+                    return Err(format!("duplicate sheet name: {new_name}"));
                 }
                 let s = self
                     .sheets

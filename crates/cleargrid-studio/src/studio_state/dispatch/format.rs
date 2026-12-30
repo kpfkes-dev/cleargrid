@@ -8,6 +8,46 @@ impl StudioState {
         _extra_data: &mut Option<Value>,
     ) -> Option<Result<CommandResultDto, String>> {
         let msg: String;
+        let is_format_cmd = matches!(
+            cmd,
+            "home.bold"
+                | "home.italic"
+                | "home.underline"
+                | "home.strike"
+                | "home.font_family"
+                | "home.font_size"
+                | "home.font_inc"
+                | "home.font_dec"
+                | "home.fg_color"
+                | "home.bg_color"
+                | "home.border"
+                | "home.border_edge"
+                | "home.border_draw_range"
+                | "home.align_h"
+                | "home.align_v"
+                | "home.indent_inc"
+                | "home.indent_dec"
+                | "home.wrap"
+                | "home.merge"
+                | "home.num_fmt"
+                | "home.currency"
+                | "home.percent"
+                | "home.comma"
+                | "home.dec_inc"
+                | "home.dec_dec"
+                | "home.cond_fmt_add"
+                | "home.cond_fmt_clear"
+                | "home.format_table"
+                | "insert.table"
+                | "home.cell_style"
+                | "home.apply_format"
+        );
+        if !is_format_cmd {
+            return None;
+        }
+        if let Err(e) = self.check_not_protected() {
+            return Some(Err(e));
+        }
         match cmd {
             "home.bold" => {
                 self.push_undo();
@@ -405,18 +445,36 @@ impl StudioState {
                     let dd_e = parse_edge("dd");
                     let du_e = parse_edge("du");
                     let ex = self.active_extra_mut();
-                    for r in r0..=r1 {
-                        for c in c0..=c1 {
-                            let m = ex.meta.entry((r, c)).or_default();
-                            let mut full = BorderFull::default();
-                            if r == r0 { full.t = t_e.clone(); } else { full.t = mh_e.clone(); }
-                            if r == r1 { full.b = b_e.clone(); } else { full.b = mh_e.clone(); }
-                            if c == c0 { full.l = l_e.clone(); } else { full.l = mv_e.clone(); }
-                            if c == c1 { full.r = r_e.clone(); } else { full.r = mv_e.clone(); }
-                            full.dd = dd_e.clone();
-                            full.du = du_e.clone();
-                            m.border = format_border_full(&full);
+                    let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
+                        .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
+                    let coords: Vec<(u32, u32)> = if area <= 100_000 {
+                        let mut v = Vec::with_capacity(area as usize);
+                        for r in r0..=r1 {
+                            for c in c0..=c1 {
+                                v.push((r, c));
+                            }
                         }
+                        v
+                    } else {
+                        ex.raw_cells
+                            .keys()
+                            .chain(ex.meta.keys())
+                            .copied()
+                            .filter(|&(r, c)| r >= r0 && r <= r1 && c >= c0 && c <= c1)
+                            .collect::<BTreeSet<_>>()
+                            .into_iter()
+                            .collect()
+                    };
+                    for (r, c) in coords {
+                        let m = ex.meta.entry((r, c)).or_default();
+                        let mut full = BorderFull::default();
+                        if r == r0 { full.t = t_e.clone(); } else { full.t = mh_e.clone(); }
+                        if r == r1 { full.b = b_e.clone(); } else { full.b = mh_e.clone(); }
+                        if c == c0 { full.l = l_e.clone(); } else { full.l = mv_e.clone(); }
+                        if c == c1 { full.r = r_e.clone(); } else { full.r = mv_e.clone(); }
+                        full.dd = dd_e.clone();
+                        full.du = du_e.clone();
+                        m.border = format_border_full(&full);
                     }
                 }
                 if let Some(merge_opt) = payload.get("mergeCells").and_then(Value::as_bool) {

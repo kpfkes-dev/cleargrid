@@ -194,7 +194,7 @@ window.CG_VIEWS = (function () {
           const x = padL + slotW * i + (slotW - groupW) / 2 + si * (bw + 3);
           const bh = Math.max(2, (Math.max(0, v) / maxV) * ph);
           const y = padT + ph - bh;
-          body += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${s.color || pal[si % pal.length]}"><title>${esc(s.name)} (${esc(labels[i])}): ${v}</title></rect>`;
+          body += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${safeCol(s.color, pal[si % pal.length])}"><title>${esc(s.name)} (${esc(labels[i])}): ${v}</title></rect>`;
         });
       });
     }

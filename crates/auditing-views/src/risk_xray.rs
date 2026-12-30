@@ -309,8 +309,23 @@ pub fn audit_workbook_risk_with_errors(
     let mut edges: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let sheet_names: BTreeMap<String, String> = sheets
         .iter()
-        .map(|s| (s.name.to_ascii_lowercase(), s.name.clone()))
+        .map(|s| (s.name.to_lowercase(), s.name.clone()))
         .collect();
+    let mut formula_coords: BTreeMap<String, Vec<(u32, u32, String)>> = BTreeMap::new();
+    for sh in sheets {
+        let mut coords = Vec::new();
+        for (cell_ref, raw) in &sh.cells {
+            if raw.trim().starts_with('=') {
+                let clean = cell_ref.to_ascii_uppercase();
+                if let Some((r, c)) = parse_cell_coords(&clean) {
+                    coords.push((r, c, clean));
+                }
+            }
+        }
+        if !coords.is_empty() {
+            formula_coords.insert(sh.name.clone(), coords);
+        }
+    }
 
     for sh in sheets {
         if sh.hidden {
@@ -406,7 +421,7 @@ pub fn audit_workbook_risk_with_errors(
             }
 
             // 6. Collect same-sheet/cross-sheet edges for cycle detection
-            let deps = extract_refs(&sh.name, &trimmed[1..], &sheet_names);
+            let deps = extract_refs(&sh.name, &trimmed[1..], &sheet_names, &formula_coords);
             if !deps.is_empty() {
                 edges.insert(loc, deps);
             }
@@ -661,9 +676,48 @@ fn has_magic_number(body: &str) -> bool {
 
 fn canonical_sheet(name: &str, sheet_names: &BTreeMap<String, String>) -> String {
     sheet_names
-        .get(&name.to_ascii_lowercase())
+        .get(&name.to_lowercase())
         .cloned()
         .unwrap_or_else(|| name.to_owned())
+}
+
+fn parse_cell_coords(cell_ref: &str) -> Option<(u32, u32)> {
+    let bytes = cell_ref.as_bytes();
+    let mut i = 0usize;
+    let mut col: u32 = 0;
+    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+        col = col.checked_mul(26)?.checked_add(u32::from(bytes[i].to_ascii_uppercase() - b'A' + 1))?;
+        i += 1;
+    }
+    if i == 0 || i > 3 || col == 0 {
+        return None;
+    }
+    let row: u32 = cell_ref[i..].parse().ok()?;
+    if row == 0 {
+        return None;
+    }
+    Some((row - 1, col - 1))
+}
+
+fn record_range_members(
+    sheet: &str,
+    start_cell: &str,
+    end_cell: &str,
+    formula_coords: &BTreeMap<String, Vec<(u32, u32, String)>>,
+    out: &mut BTreeSet<String>,
+) {
+    let (Some((r1, c1)), Some((r2, c2))) = (parse_cell_coords(start_cell), parse_cell_coords(end_cell)) else {
+        return;
+    };
+    let (rlo, rhi) = (r1.min(r2), r1.max(r2));
+    let (clo, chi) = (c1.min(c2), c1.max(c2));
+    if let Some(coords) = formula_coords.get(sheet) {
+        for (r, c, label) in coords {
+            if *r >= rlo && *r <= rhi && *c >= clo && *c <= chi {
+                out.insert(format!("{sheet}!{label}"));
+            }
+        }
+    }
 }
 
 fn try_parse_cell_ref(body: &str, start: usize) -> Option<(String, usize)> {
@@ -708,15 +762,16 @@ fn extract_refs(
     default_sheet: &str,
     body: &str,
     sheet_names: &BTreeMap<String, String>,
+    formula_coords: &BTreeMap<String, Vec<(u32, u32, String)>>,
 ) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     let bytes = body.as_bytes();
     let mut i = 0;
-    let mut active_range_sheet: Option<String> = None;
+    let mut active_range_start: Option<(String, String)> = None;
 
     while i < bytes.len() {
         if bytes[i] == b'"' {
-            active_range_sheet = None;
+            active_range_start = None;
             i += 1;
             while i < bytes.len() {
                 if bytes[i] == b'"' {
@@ -759,19 +814,26 @@ fn extract_refs(
                 if let Some((cell, next_i)) = try_parse_cell_ref(body, j) {
                     if !raw.contains('[') {
                         let sh = canonical_sheet(&raw, sheet_names);
+                        if i > 0
+                            && bytes[i - 1] == b':'
+                            && let Some((prev_sh, prev_cell)) = active_range_start.as_ref()
+                            && prev_sh == &sh
+                        {
+                            record_range_members(&sh, prev_cell, &cell, formula_coords, &mut out);
+                        }
                         out.insert(format!("{sh}!{cell}"));
-                        active_range_sheet = Some(sh);
+                        active_range_start = Some((sh, cell));
                     } else {
-                        active_range_sheet = None;
+                        active_range_start = None;
                     }
                     i = next_i;
                     continue;
                 }
-                active_range_sheet = None;
+                active_range_start = None;
                 i = j;
                 continue;
             }
-            active_range_sheet = None;
+            active_range_start = None;
             i = j;
             continue;
         }
@@ -794,15 +856,22 @@ fn extract_refs(
                     if let Some((cell, next_i)) = try_parse_cell_ref(body, j) {
                         if !prev_is_bracket {
                             let sh = canonical_sheet(raw_sheet, sheet_names);
+                            if i > 0
+                                && bytes[i - 1] == b':'
+                                && let Some((prev_sh, prev_cell)) = active_range_start.as_ref()
+                                && prev_sh == &sh
+                            {
+                                record_range_members(&sh, prev_cell, &cell, formula_coords, &mut out);
+                            }
                             out.insert(format!("{sh}!{cell}"));
-                            active_range_sheet = Some(sh);
+                            active_range_start = Some((sh, cell));
                         } else {
-                            active_range_sheet = None;
+                            active_range_start = None;
                         }
                         i = next_i;
                         continue;
                     }
-                    active_range_sheet = None;
+                    active_range_start = None;
                     i = j;
                     continue;
                 }
@@ -812,22 +881,27 @@ fn extract_refs(
                         || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
                     if prev_ok {
                         let sh = if i > 0 && bytes[i - 1] == b':' {
-                            active_range_sheet.as_deref().unwrap_or(default_sheet)
+                            if let Some((prev_sh, prev_cell)) = active_range_start.as_ref() {
+                                record_range_members(prev_sh, prev_cell, &cell, formula_coords, &mut out);
+                                prev_sh.clone()
+                            } else {
+                                default_sheet.to_owned()
+                            }
                         } else {
-                            default_sheet
+                            default_sheet.to_owned()
                         };
                         out.insert(format!("{sh}!{cell}"));
-                        active_range_sheet = Some(sh.to_owned());
+                        active_range_start = Some((sh, cell));
                         i = next_i;
                         continue;
                     }
                 }
                 i = if j > start { j } else { i + ch.len_utf8() };
-                active_range_sheet = None;
+                active_range_start = None;
                 continue;
             }
             if ch != ':' {
-                active_range_sheet = None;
+                active_range_start = None;
             }
             i += ch.len_utf8();
         } else {
@@ -854,12 +928,18 @@ fn find_cycle_nodes(edges: &BTreeMap<String, BTreeSet<String>>) -> BTreeSet<Stri
         color.insert(start.as_str(), 1);
         stack.push((start.as_str(), nexts));
 
-        while let Some((node, rem)) = stack.last_mut() {
-            if let Some(nxt) = rem.pop() {
+        while !stack.is_empty() {
+            let next_opt = stack.last_mut().and_then(|(_, rem)| rem.pop());
+            if let Some(nxt) = next_opt {
                 match color.get(nxt).copied().unwrap_or(0) {
                     1 => {
-                        cycles.insert((*node).to_owned());
-                        cycles.insert(nxt.to_owned());
+                        if let Some(pos) = stack.iter().position(|(s, _)| *s == nxt) {
+                            for (cycle_node, _) in &stack[pos..] {
+                                cycles.insert((*cycle_node).to_owned());
+                            }
+                        } else {
+                            cycles.insert(nxt.to_owned());
+                        }
                     }
                     0 if edges.contains_key(nxt) => {
                         color.insert(nxt, 1);
@@ -871,9 +951,8 @@ fn find_cycle_nodes(edges: &BTreeMap<String, BTreeSet<String>>) -> BTreeSet<Stri
                     }
                     _ => {}
                 }
-            } else {
-                color.insert(*node, 2);
-                stack.pop();
+            } else if let Some((node, _)) = stack.pop() {
+                color.insert(node, 2);
             }
         }
     }

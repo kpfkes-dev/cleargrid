@@ -710,6 +710,9 @@ pub(super) fn parse_sheet_xml(
         }
     }
 
+    const MAX_TOTAL_COL_RANGE_EXPAND: usize = 65_536;
+    let mut col_ops_total = 0usize;
+    let mut hidden_col_set: BTreeSet<u32> = sheet.hidden_cols.iter().copied().collect();
     let mut col_rest = xml;
     while let Some(pos) = col_rest.find("<col ") {
         let end = match col_rest[pos..].find("/>") {
@@ -724,11 +727,18 @@ pub(super) fn parse_sheet_xml(
                         "invalid <col> range min={min_c} max={max_c} (expected 1..={MAX_COLS})"
                     )));
                 }
+                let span = (max_c - min_c + 1) as usize;
+                col_ops_total = col_ops_total.saturating_add(span);
+                if col_ops_total > MAX_TOTAL_COL_RANGE_EXPAND {
+                    return Err(PackageError::ZipBomb(format!(
+                        "<col> range expansion exceeds limit ({MAX_TOTAL_COL_RANGE_EXPAND})"
+                    )));
+                }
                 let is_hidden = extract_attr(tag, "hidden").as_deref() == Some("1");
                 let width_opt = extract_attr(tag, "width").and_then(|s| s.parse::<f64>().ok());
                 for c in min_c..=max_c {
                     if is_hidden {
-                        sheet.hidden_cols.push(c);
+                        hidden_col_set.insert(c);
                     }
                     if let Some(w) = width_opt {
                         sheet.col_widths.insert(c, w);
@@ -742,6 +752,7 @@ pub(super) fn parse_sheet_xml(
         }
         col_rest = &col_rest[pos + end + 2..];
     }
+    sheet.hidden_cols = hidden_col_set.into_iter().collect();
 
     if let Some(af_pos) = xml.find("<autoFilter ") {
         if let Some(end) = xml[af_pos..].find('>') {

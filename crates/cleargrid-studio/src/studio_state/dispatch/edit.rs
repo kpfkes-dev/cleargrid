@@ -88,6 +88,126 @@ fn shift_bounds_structural(
     }
 }
 
+fn shift_single_coord_structural(
+    r: u32,
+    c: u32,
+    is_row: bool,
+    at: u32,
+    delta: i64,
+) -> Option<(u32, u32)> {
+    if is_row {
+        let nr = if delta > 0 && r >= at {
+            let v = r.checked_add(delta as u32)?;
+            (v < MAX_EXCEL_ROWS).then_some(v)?
+        } else if delta < 0 && r == at {
+            return None;
+        } else if delta < 0 && r > at {
+            r.saturating_sub((-delta) as u32)
+        } else {
+            r
+        };
+        Some((nr, c))
+    } else {
+        let nc = if delta > 0 && c >= at {
+            let v = c.checked_add(delta as u32)?;
+            (v < MAX_EXCEL_COLS).then_some(v)?
+        } else if delta < 0 && c == at {
+            return None;
+        } else if delta < 0 && c > at {
+            c.saturating_sub((-delta) as u32)
+        } else {
+            c
+        };
+        Some((r, nc))
+    }
+}
+
+fn shift_coord_map<V>(
+    map: &mut BTreeMap<CellCoord, V>,
+    is_row: bool,
+    at: u32,
+    delta: i64,
+    mut transform: impl FnMut(V) -> V,
+) {
+    *map = std::mem::take(map)
+        .into_iter()
+        .filter_map(|(coord, val)| {
+            let (nr, nc) = shift_single_coord_structural(
+                coord.row0().get(),
+                coord.col0().get(),
+                is_row,
+                at,
+                delta,
+            )?;
+            let r0 = Row0::new(nr).ok()?;
+            let c0 = Col0::new(nc).ok()?;
+            let ncoord = CellCoord::from_zero_based(r0, c0).ok()?;
+            Some((ncoord, transform(val)))
+        })
+        .collect();
+}
+
+fn shift_index_map<V>(map: &mut BTreeMap<u32, V>, max_limit: u32, at: u32, delta: i64) {
+    *map = std::mem::take(map)
+        .into_iter()
+        .filter_map(|(idx, val)| {
+            let nidx = if delta > 0 && idx >= at {
+                let v = idx.checked_add(delta as u32)?;
+                (v < max_limit).then_some(v)?
+            } else if delta < 0 && idx == at {
+                return None;
+            } else if delta < 0 && idx > at {
+                idx.saturating_sub((-delta) as u32)
+            } else {
+                idx
+            };
+            Some((nidx, val))
+        })
+        .collect();
+}
+
+fn shift_index_set(set: &mut BTreeSet<u32>, max_limit: u32, at: u32, delta: i64) {
+    *set = std::mem::take(set)
+        .into_iter()
+        .filter_map(|idx| {
+            if delta > 0 && idx >= at {
+                let v = idx.checked_add(delta as u32)?;
+                (v < max_limit).then_some(v)
+            } else if delta < 0 && idx == at {
+                None
+            } else if delta < 0 && idx > at {
+                Some(idx.saturating_sub((-delta) as u32))
+            } else {
+                Some(idx)
+            }
+        })
+        .collect();
+}
+
+fn shift_xml_ref_attr(xml: &str, is_row: bool, at: u32, delta: i64) -> String {
+    let needle = "ref=\"";
+    let Some(pos) = xml.find(needle) else {
+        return xml.to_owned();
+    };
+    let val_start = pos + needle.len();
+    let Some(rel_end) = xml[val_start..].find('"') else {
+        return xml.to_owned();
+    };
+    let old_ref = &xml[val_start..val_start + rel_end];
+    let Some(b) = parse_range(old_ref) else {
+        return xml.to_owned();
+    };
+    let new_ref = match shift_bounds_structural(b, is_row, at, delta) {
+        Some(nb) => range_a1(nb.0, nb.1, nb.2, nb.3),
+        None => return xml.to_owned(),
+    };
+    let mut out = String::with_capacity(xml.len() + 8);
+    out.push_str(&xml[..val_start]);
+    out.push_str(&new_ref);
+    out.push_str(&xml[val_start + rel_end..]);
+    out
+}
+
 fn shift_sheet_metadata_structural(ex: &mut SheetExtra, is_row: bool, at: u32, delta: i64) {
     ex.merged = std::mem::take(&mut ex.merged)
         .into_iter()
@@ -112,6 +232,66 @@ fn shift_sheet_metadata_structural(ex: &mut SheetExtra, is_row: bool, at: u32, d
     if dv_changed {
         ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
     }
+
+    // Shift OOXML coordinate-keyed metadata
+    shift_coord_map(&mut ex.pkg_formula_xml, is_row, at, delta, |xml| {
+        shift_xml_ref_attr(&xml, is_row, at, delta)
+    });
+    shift_coord_map(&mut ex.pkg_rich_strings, is_row, at, delta, |v| v);
+    shift_coord_map(&mut ex.pkg_cell_cm, is_row, at, delta, |v| v);
+
+    // Shift row / column properties
+    if is_row {
+        shift_index_set(&mut ex.hidden_rows, MAX_EXCEL_ROWS, at, delta);
+        shift_index_map(&mut ex.row_heights, MAX_EXCEL_ROWS, at, delta);
+        shift_index_map(&mut ex.pkg_row_heights_pt, MAX_EXCEL_ROWS + 1, at + 1, delta);
+    } else {
+        shift_index_set(&mut ex.hidden_cols, MAX_EXCEL_COLS, at, delta);
+        shift_index_map(&mut ex.col_widths, MAX_EXCEL_COLS, at, delta);
+    }
+
+    // Shift conditional formatting rules
+    ex.cond_rules = std::mem::take(&mut ex.cond_rules)
+        .into_iter()
+        .filter_map(|mut cr| {
+            let Some(b) = parse_range(&cr.range) else {
+                return Some(cr);
+            };
+            let nb = shift_bounds_structural(b, is_row, at, delta)?;
+            cr.range = range_a1(nb.0, nb.1, nb.2, nb.3);
+            Some(cr)
+        })
+        .collect();
+
+    // Shift chart ranges
+    for ch in &mut ex.charts {
+        if let Some(b) = parse_range(&ch.range) {
+            if let Some(nb) = shift_bounds_structural(b, is_row, at, delta) {
+                let new_rng = range_a1(nb.0, nb.1, nb.2, nb.3);
+                if ch.subtitle.contains(&ch.range) {
+                    ch.subtitle = ch.subtitle.replace(&ch.range, &new_rng);
+                }
+                ch.range = new_rng;
+            }
+        }
+    }
+
+    // Shift OOXML table definitions
+    ex.pkg_tables = std::mem::take(&mut ex.pkg_tables)
+        .into_iter()
+        .filter_map(|mut tbl| {
+            let (r0, r1) = tbl.range.row_bounds_0_inclusive();
+            let (c0, c1) = tbl.range.col_bounds_0_inclusive();
+            let (nr0, nc0, nr1, nc1) =
+                shift_bounds_structural((r0.get(), c0.get(), r1.get(), c1.get()), is_row, at, delta)?;
+            let sr = Row0::new(nr0).and_then(Row1::try_from).ok()?;
+            let sc = Col0::new(nc0).and_then(Col1::try_from).ok()?;
+            let er = Row0::new(nr1).and_then(Row1::try_from).ok()?;
+            let ec = Col0::new(nc1).and_then(Col1::try_from).ok()?;
+            tbl.range = CellRange1::new(sr, sc, er, ec);
+            Some(tbl)
+        })
+        .collect();
 }
 
 impl StudioState {
@@ -251,14 +431,61 @@ impl StudioState {
                 let (r0, c0, r1, c1) = self.selection_bounds();
                 let is_cut = cmd == "home.cut";
                 if is_cut {
+                    if let Err(e) = self.check_not_protected() {
+                        return Some(Err(e));
+                    }
                     self.push_undo();
                 }
                 let mut buf = Vec::new();
                 let mut tsv_lines = Vec::new();
                 let sheet = self.active_sheet.clone();
-                for r in r0..=r1 {
-                    let mut row_cols = Vec::new();
-                    for c in c0..=c1 {
+                let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
+                    .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
+                if area <= 100_000 {
+                    for r in r0..=r1 {
+                        let mut row_cols = Vec::new();
+                        for c in c0..=c1 {
+                            let raw = self.extras.get(&sheet).and_then(|e| e.raw_cells.get(&(r, c))).cloned().unwrap_or_default();
+                            let (display, _, _, _) = self.format_display(&sheet, (r, c));
+                            let num_val = match self.calc_cache.get(&sheet).and_then(|m| m.get(&(r, c))) {
+                                Some(CellValue::Number(n)) if n.is_finite() => Some(*n),
+                                _ => None,
+                            };
+                            let source_col_w = self.extras.get(&sheet).and_then(|e| e.col_widths.get(&c).copied());
+                            let meta = self.extras.get(&sheet).and_then(|e| e.meta.get(&(r, c))).cloned().unwrap_or_default();
+                            row_cols.push(display.replace(['\t', '\r', '\n'], " "));
+                            buf.push(ClipboardCell {
+                                dr: r - r0,
+                                dc: c - c0,
+                                raw,
+                                display,
+                                num_val,
+                                source_sheet: sheet.clone(),
+                                source_r: r,
+                                source_c: c,
+                                source_col_w,
+                                meta,
+                            });
+                            if is_cut {
+                                self.active_extra_mut().raw_cells.remove(&(r, c));
+                            }
+                        }
+                        tsv_lines.push(row_cols.join("\t"));
+                    }
+                } else {
+                    let keys: Vec<(u32, u32)> = self
+                        .extras
+                        .get(&sheet)
+                        .map(|e| {
+                            e.raw_cells
+                                .keys()
+                                .copied()
+                                .filter(|&(r, c)| r >= r0 && r <= r1 && c >= c0 && c <= c1)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut by_row: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+                    for (r, c) in keys {
                         let raw = self.extras.get(&sheet).and_then(|e| e.raw_cells.get(&(r, c))).cloned().unwrap_or_default();
                         let (display, _, _, _) = self.format_display(&sheet, (r, c));
                         let num_val = match self.calc_cache.get(&sheet).and_then(|m| m.get(&(r, c))) {
@@ -267,7 +494,7 @@ impl StudioState {
                         };
                         let source_col_w = self.extras.get(&sheet).and_then(|e| e.col_widths.get(&c).copied());
                         let meta = self.extras.get(&sheet).and_then(|e| e.meta.get(&(r, c))).cloned().unwrap_or_default();
-                        row_cols.push(display.replace(['\t', '\r', '\n'], " "));
+                        by_row.entry(r).or_default().push(display.replace(['\t', '\r', '\n'], " "));
                         buf.push(ClipboardCell {
                             dr: r - r0,
                             dc: c - c0,
@@ -284,7 +511,9 @@ impl StudioState {
                             self.active_extra_mut().raw_cells.remove(&(r, c));
                         }
                     }
-                    tsv_lines.push(row_cols.join("\t"));
+                    for (_, cols) in by_row {
+                        tsv_lines.push(cols.join("\t"));
+                    }
                 }
                 let tsv = tsv_lines.join("\n");
                 self.clipboard = buf;
@@ -315,6 +544,9 @@ impl StudioState {
             | "home.paste_format"
             | "home.paste_link"
             | "home.paste_transpose" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let (tr, tc) = (self.active_row, self.active_col);
                 let (sr0, sc0, sr1, sc1) = self.selection_bounds();
                 let skip_blanks = payload.get("skipBlanks").and_then(Value::as_bool).unwrap_or(false);
@@ -381,6 +613,16 @@ impl StudioState {
                 }
                 if self.clipboard.is_empty() {
                     return Some(Ok(CommandResultDto { ok: true, message: "Clipboard is empty".to_owned(), snapshot: self.snapshot(), data: None }));
+                }
+                let single_fill_preview = self.clipboard.len() == 1 && (sr1 > sr0 || sc1 > sc0);
+                if single_fill_preview {
+                    let area = u64::from(sr1.saturating_sub(sr0).saturating_add(1))
+                        .saturating_mul(u64::from(sc1.saturating_sub(sc0).saturating_add(1)));
+                    if area > 100_000 {
+                        return Some(Err(format!(
+                            "Selection too large to paste ({area} cells; max 100,000)."
+                        )));
+                    }
                 }
                 self.push_undo();
                 let items = self.clipboard.clone();
@@ -555,7 +797,11 @@ impl StudioState {
                 msg = format!("Pasted at {}", addr_a1(tr, tc));
             }
             "home.format_painter" => {
-                if let Some(fp) = self.format_painter.take() {
+                if self.format_painter.is_some() {
+                    if let Err(e) = self.check_not_protected() {
+                        return Some(Err(e));
+                    }
+                    let fp = self.format_painter.take().unwrap();
                     self.push_undo();
                     self.apply_to_selection(|m| *m = fp.clone());
                     self.dirty = true;
@@ -567,6 +813,9 @@ impl StudioState {
                 }
             }
             "home.insert_row" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let at = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -597,6 +846,9 @@ impl StudioState {
                 msg = format!("Inserted row {}", at + 1);
             }
             "home.delete_row" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let at = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -623,6 +875,9 @@ impl StudioState {
                 msg = format!("Deleted row {}", at + 1);
             }
             "home.insert_col" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let at = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -653,6 +908,9 @@ impl StudioState {
                 msg = format!("Inserted column {}", col_to_letters(at));
             }
             "home.delete_col" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let at = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -716,6 +974,9 @@ impl StudioState {
                 msg = format!("Cleared {}", range_a1(r0, c0, r1, c1));
             }
             "home.fill_series" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let sr0 = match parse_bounded_coord(payload.get("sr0"), self.sel_r0, MAX_EXCEL_ROWS, "sr0") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -741,6 +1002,13 @@ impl StudioState {
                     Err(e) => return Some(Err(e)),
                 };
                 if tr1 > sr1 {
+                    let area = u64::from(tr1.saturating_sub(sr0).saturating_add(1))
+                        .saturating_mul(u64::from(sc1.saturating_sub(sc0).saturating_add(1)));
+                    if area > 100_000 {
+                        return Some(Err(format!(
+                            "Selection too large to fill ({area} cells; max 100,000)."
+                        )));
+                    }
                     self.push_undo();
                     for c in sc0..=sc1 {
                         let seed_count = (sr1 - sr0 + 1) as usize;
@@ -774,6 +1042,13 @@ impl StudioState {
                     self.recalc_all();
                     msg = format!("Filled series {}", range_a1(sr0, sc0, tr1, sc1));
                 } else if tc1 > sc1 {
+                    let area = u64::from(sr1.saturating_sub(sr0).saturating_add(1))
+                        .saturating_mul(u64::from(tc1.saturating_sub(sc0).saturating_add(1)));
+                    if area > 100_000 {
+                        return Some(Err(format!(
+                            "Selection too large to fill ({area} cells; max 100,000)."
+                        )));
+                    }
                     self.push_undo();
                     for r in sr0..=sr1 {
                         let src = self.active_extra().raw_cells.get(&(r, sc1)).cloned().unwrap_or_default();
@@ -794,8 +1069,18 @@ impl StudioState {
                 }
             }
             "home.fill_down" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let (r0, c0, r1, c1) = self.selection_bounds();
                 if r1 > r0 {
+                    let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
+                        .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
+                    if area > 100_000 {
+                        return Some(Err(format!(
+                            "Selection too large to fill down ({area} cells; max 100,000)."
+                        )));
+                    }
                     self.push_undo();
                     for c in c0..=c1 {
                         let src = self.active_extra().raw_cells.get(&(r0, c)).cloned().unwrap_or_default();
@@ -812,8 +1097,18 @@ impl StudioState {
                 }
             }
             "home.fill_right" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let (r0, c0, r1, c1) = self.selection_bounds();
                 if c1 > c0 {
+                    let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
+                        .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
+                    if area > 100_000 {
+                        return Some(Err(format!(
+                            "Selection too large to fill right ({area} cells; max 100,000)."
+                        )));
+                    }
                     self.push_undo();
                     for r in r0..=r1 {
                         let src = self.active_extra().raw_cells.get(&(r, c0)).cloned().unwrap_or_default();
@@ -830,6 +1125,9 @@ impl StudioState {
                 }
             }
             "home.autosum" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let func = payload.get("func").and_then(Value::as_str).unwrap_or("SUM").to_ascii_uppercase();
                 let (r0, c0, r1, _c1) = self.selection_bounds();
                 self.push_undo();
@@ -856,6 +1154,9 @@ impl StudioState {
                 msg = format!("Inserted {} in {}", formula, addr_a1(tr, tc));
             }
             "home.autofit_col" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let col = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -874,6 +1175,9 @@ impl StudioState {
                 msg = format!("AutoFit column {} to {}px", col_to_letters(col), width);
             }
             "home.set_col_width" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let col = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -887,6 +1191,9 @@ impl StudioState {
                 msg = format!("Column {} width {}px", col_to_letters(col), w);
             }
             "home.set_row_height" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let row = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -900,6 +1207,9 @@ impl StudioState {
                 msg = format!("Row {} height {}px", row + 1, h);
             }
             "home.hide_row" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let row = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -913,6 +1223,9 @@ impl StudioState {
                 msg = format!("Row {} hidden", row + 1);
             }
             "home.hide_col" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let col = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),

@@ -34,62 +34,121 @@ impl StudioState {
                 color: clean_color.clone(),
             }
         };
+        let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
+            .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
         let ex = self.active_extra_mut();
         if mode == "none" {
-            for r in r0..=r1 {
-                for c in c0..=c1 {
-                    if let Some(m) = ex.meta.get_mut(&(r, c)) {
-                        m.border = "none".to_owned();
+            if area <= 100_000 {
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        if let Some(m) = ex.meta.get_mut(&(r, c)) {
+                            m.border = "none".to_owned();
+                        }
                     }
                 }
-            }
-            if r0 > 0 {
-                for c in c0..=c1 {
-                    if let Some(m) = ex.meta.get_mut(&(r0 - 1, c)) {
+                if r0 > 0 {
+                    for c in c0..=c1 {
+                        if let Some(m) = ex.meta.get_mut(&(r0 - 1, c)) {
+                            let mut full = parse_border_full(&m.border);
+                            if full.b.is_some() {
+                                full.b = None;
+                                m.border = format_border_full(&full);
+                            }
+                        }
+                    }
+                }
+                if let Some(r_next) = r1.checked_add(1) {
+                    for c in c0..=c1 {
+                        if let Some(m) = ex.meta.get_mut(&(r_next, c)) {
+                            let mut full = parse_border_full(&m.border);
+                            if full.t.is_some() {
+                                full.t = None;
+                                m.border = format_border_full(&full);
+                            }
+                        }
+                    }
+                }
+                if c0 > 0 {
+                    for r in r0..=r1 {
+                        if let Some(m) = ex.meta.get_mut(&(r, c0 - 1)) {
+                            let mut full = parse_border_full(&m.border);
+                            if full.r.is_some() {
+                                full.r = None;
+                                m.border = format_border_full(&full);
+                            }
+                        }
+                    }
+                }
+                if let Some(c_next) = c1.checked_add(1) {
+                    for r in r0..=r1 {
+                        if let Some(m) = ex.meta.get_mut(&(r, c_next)) {
+                            let mut full = parse_border_full(&m.border);
+                            if full.l.is_some() {
+                                full.l = None;
+                                m.border = format_border_full(&full);
+                            }
+                        }
+                    }
+                }
+            } else {
+                let r_prev = r0.checked_sub(1);
+                let r_next = r1.checked_add(1);
+                let c_prev = c0.checked_sub(1);
+                let c_next = c1.checked_add(1);
+                for (&(r, c), m) in ex.meta.iter_mut() {
+                    if r >= r0 && r <= r1 && c >= c0 && c <= c1 {
+                        m.border = "none".to_owned();
+                    } else if r_prev == Some(r) && c >= c0 && c <= c1 {
                         let mut full = parse_border_full(&m.border);
                         if full.b.is_some() {
                             full.b = None;
                             m.border = format_border_full(&full);
                         }
-                    }
-                }
-            }
-            for c in c0..=c1 {
-                if let Some(m) = ex.meta.get_mut(&(r1 + 1, c)) {
-                    let mut full = parse_border_full(&m.border);
-                    if full.t.is_some() {
-                        full.t = None;
-                        m.border = format_border_full(&full);
-                    }
-                }
-            }
-            if c0 > 0 {
-                for r in r0..=r1 {
-                    if let Some(m) = ex.meta.get_mut(&(r, c0 - 1)) {
+                    } else if r_next == Some(r) && c >= c0 && c <= c1 {
+                        let mut full = parse_border_full(&m.border);
+                        if full.t.is_some() {
+                            full.t = None;
+                            m.border = format_border_full(&full);
+                        }
+                    } else if c_prev == Some(c) && r >= r0 && r <= r1 {
                         let mut full = parse_border_full(&m.border);
                         if full.r.is_some() {
                             full.r = None;
                             m.border = format_border_full(&full);
                         }
-                    }
-                }
-            }
-            for r in r0..=r1 {
-                if let Some(m) = ex.meta.get_mut(&(r, c1 + 1)) {
-                    let mut full = parse_border_full(&m.border);
-                    if full.l.is_some() {
-                        full.l = None;
-                        m.border = format_border_full(&full);
+                    } else if c_next == Some(c) && r >= r0 && r <= r1 {
+                        let mut full = parse_border_full(&m.border);
+                        if full.l.is_some() {
+                            full.l = None;
+                            m.border = format_border_full(&full);
+                        }
                     }
                 }
             }
             return;
         }
-        for r in r0..=r1 {
-            for c in c0..=c1 {
-                let m = ex.meta.entry((r, c)).or_default();
-                let mut full = parse_border_full(&m.border);
-                match mode {
+        let coords: Vec<(u32, u32)> = if area <= 100_000 {
+            let mut v = Vec::with_capacity(area as usize);
+            for r in r0..=r1 {
+                for c in c0..=c1 {
+                    v.push((r, c));
+                }
+            }
+            v
+        } else {
+            ex.raw_cells
+                .keys()
+                .chain(ex.meta.keys())
+                .copied()
+                .filter(|&(r, c)| r >= r0 && r <= r1 && c >= c0 && c <= c1)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        for (r, c) in coords {
+            let m = ex.meta.entry((r, c)).or_default();
+            let mut full = parse_border_full(&m.border);
+            match mode {
                     "all" => {
                         let e = base_edge("thin");
                         full.t = Some(e.clone());
@@ -185,7 +244,6 @@ impl StudioState {
                     }
                 }
                 m.border = format_border_full(&full);
-            }
         }
     }
 

@@ -160,7 +160,7 @@ fn mcp_help_and_empty_start_with_open_workbook() {
     make_sample_xlsx(&xlsx);
 
     let mut child = Command::new(CLI_BIN)
-        .args(["mcp", "--read-write"])
+        .args(["mcp", "--read-write", "--allow-root", dir.0.to_str().unwrap()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -187,6 +187,26 @@ fn mcp_help_and_empty_start_with_open_workbook() {
     line.clear();
     reader.read_line(&mut line).unwrap();
     assert!(line.contains("\"isError\":false") && line.contains("applied\\\":true"), "write={line}");
+
+    // H-4: Reject UNC path, parent traversal, and paths outside --allow-root.
+    let outside = TempDir::new("outside_mcp");
+    let outside_xlsx = outside.path("secret.xlsx");
+    make_sample_xlsx(&outside_xlsx);
+    let outside_esc = outside_xlsx.to_str().unwrap().replace('\\', "\\\\");
+    for (req_id, bad_path) in [
+        (3, r"\\\\evil-host\\share\\x.xlsx".to_owned()),
+        (4, "../secret.xlsx".to_owned()),
+        (5, outside_esc),
+    ] {
+        let bad_req = format!(
+            "{{\"jsonrpc\":\"2.0\",\"id\":{req_id},\"method\":\"tools/call\",\"params\":{{\"name\":\"open_workbook\",\"arguments\":{{\"path\":\"{bad_path}\"}}}}}}\n"
+        );
+        stdin.write_all(bad_req.as_bytes()).unwrap();
+        stdin.flush().unwrap();
+        line.clear();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("\"isError\":true") && line.contains("PATH_DENIED"), "req={req_id} resp={line}");
+    }
 
     drop(stdin);
     assert!(child.wait().unwrap().success());

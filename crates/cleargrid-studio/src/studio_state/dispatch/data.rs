@@ -35,6 +35,9 @@ impl StudioState {
                 msg = format!("PivotTable Fields {}", if self.pivot.open { "opened" } else { "closed" });
             }
             "data.sort_asc" | "data.sort_desc" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let asc = cmd == "data.sort_asc";
                 let (r0, c0, r1, c1) = self.selection_bounds();
                 let bounds = if let Some(fr) = self.active_extra().filter_range {
@@ -48,40 +51,109 @@ impl StudioState {
                 let sort_col = requested_col.clamp(bounds.1, bounds.3);
                 self.push_undo();
                 let sheet = self.active_sheet.clone();
-                let mut rows_data: Vec<(String, f64, Vec<(String, CellMeta)>)> = Vec::new();
-                for r in (bounds.0 + 1)..=bounds.2 {
-                    let (disp, _, _, _) = self.format_display(&sheet, (r, sort_col));
-                    let num = match self.calc_cache.get(&sheet).and_then(|m| m.get(&(r, sort_col))) {
-                        Some(CellValue::Number(n)) => *n,
-                        _ => f64::NAN,
-                    };
-                    let cells_row: Vec<(String, CellMeta)> = (bounds.1..=bounds.3)
-                        .map(|c| {
-                            let raw = self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default();
-                            let meta = self.active_extra().meta.get(&(r, c)).cloned().unwrap_or_default();
-                            (raw, meta)
-                        })
-                        .collect();
-                    rows_data.push((disp, num, cells_row));
-                }
-                rows_data.sort_by(|a, b| {
-                    let ord = if a.1.is_finite() && b.1.is_finite() {
-                        a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
-                    } else {
-                        a.0.to_lowercase().cmp(&b.0.to_lowercase())
-                    };
-                    if asc { ord } else { ord.reverse() }
-                });
-                for (i, (_, _, row_cells)) in rows_data.into_iter().enumerate() {
-                    let r = bounds.0 + 1 + i as u32;
-                    for (j, (raw, meta)) in row_cells.into_iter().enumerate() {
-                        let c = bounds.1 + j as u32;
-                        if raw.is_empty() {
-                            self.active_extra_mut().raw_cells.remove(&(r, c));
+                let area = u64::from(bounds.2.saturating_sub(bounds.0).saturating_add(1))
+                    .saturating_mul(u64::from(bounds.3.saturating_sub(bounds.1).saturating_add(1)));
+                if area <= 100_000 {
+                    let mut rows_data: Vec<(String, f64, Vec<(String, CellMeta)>)> = Vec::new();
+                    for r in (bounds.0 + 1)..=bounds.2 {
+                        let (disp, _, _, _) = self.format_display(&sheet, (r, sort_col));
+                        let num = match self.calc_cache.get(&sheet).and_then(|m| m.get(&(r, sort_col))) {
+                            Some(CellValue::Number(n)) => *n,
+                            _ => f64::NAN,
+                        };
+                        let cells_row: Vec<(String, CellMeta)> = (bounds.1..=bounds.3)
+                            .map(|c| {
+                                let raw = self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default();
+                                let meta = self.active_extra().meta.get(&(r, c)).cloned().unwrap_or_default();
+                                (raw, meta)
+                            })
+                            .collect();
+                        rows_data.push((disp, num, cells_row));
+                    }
+                    rows_data.sort_by(|a, b| {
+                        let ord = if a.1.is_finite() && b.1.is_finite() {
+                            a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
                         } else {
-                            self.active_extra_mut().raw_cells.insert((r, c), raw);
+                            a.0.to_lowercase().cmp(&b.0.to_lowercase())
+                        };
+                        if asc { ord } else { ord.reverse() }
+                    });
+                    for (i, (_, _, row_cells)) in rows_data.into_iter().enumerate() {
+                        let r = bounds.0 + 1 + i as u32;
+                        for (j, (raw, meta)) in row_cells.into_iter().enumerate() {
+                            let c = bounds.1 + j as u32;
+                            if raw.is_empty() {
+                                self.active_extra_mut().raw_cells.remove(&(r, c));
+                            } else {
+                                self.active_extra_mut().raw_cells.insert((r, c), raw);
+                            }
+                            self.active_extra_mut().meta.insert((r, c), meta);
                         }
-                        self.active_extra_mut().meta.insert((r, c), meta);
+                    }
+                } else {
+                    let row_indices: Vec<u32> = self
+                        .active_extra()
+                        .raw_cells
+                        .keys()
+                        .chain(self.active_extra().meta.keys())
+                        .copied()
+                        .filter(|&(r, c)| r > bounds.0 && r <= bounds.2 && c >= bounds.1 && c <= bounds.3)
+                        .map(|(r, _)| r)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let col_indices: Vec<u32> = self
+                        .active_extra()
+                        .raw_cells
+                        .keys()
+                        .chain(self.active_extra().meta.keys())
+                        .copied()
+                        .filter(|&(r, c)| r > bounds.0 && r <= bounds.2 && c >= bounds.1 && c <= bounds.3)
+                        .map(|(_, c)| c)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let mut rows_data: Vec<(String, f64, Vec<(u32, String, Option<CellMeta>)>)> = Vec::new();
+                    for &r in &row_indices {
+                        let (disp, _, _, _) = self.format_display(&sheet, (r, sort_col));
+                        let num = match self.calc_cache.get(&sheet).and_then(|m| m.get(&(r, sort_col))) {
+                            Some(CellValue::Number(n)) => *n,
+                            _ => f64::NAN,
+                        };
+                        let cells_row: Vec<(u32, String, Option<CellMeta>)> = col_indices
+                            .iter()
+                            .filter_map(|&c| {
+                                let raw = self.active_extra().raw_cells.get(&(r, c)).cloned();
+                                let meta = self.active_extra().meta.get(&(r, c)).cloned();
+                                if raw.is_some() || meta.is_some() {
+                                    Some((c, raw.unwrap_or_default(), meta))
+                                } else {
+                                    None
+                                }
+                            })
+                            .collect();
+                        rows_data.push((disp, num, cells_row));
+                    }
+                    rows_data.sort_by(|a, b| {
+                        let ord = if a.1.is_finite() && b.1.is_finite() {
+                            a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
+                        } else {
+                            a.0.to_lowercase().cmp(&b.0.to_lowercase())
+                        };
+                        if asc { ord } else { ord.reverse() }
+                    });
+                    let ex = self.active_extra_mut();
+                    ex.raw_cells.retain(|&(r, c), _| !(r > bounds.0 && r <= bounds.2 && c >= bounds.1 && c <= bounds.3));
+                    ex.meta.retain(|&(r, c), _| !(r > bounds.0 && r <= bounds.2 && c >= bounds.1 && c <= bounds.3));
+                    for (r, (_, _, row_cells)) in row_indices.into_iter().zip(rows_data) {
+                        for (c, raw, meta) in row_cells {
+                            if !raw.is_empty() {
+                                ex.raw_cells.insert((r, c), raw);
+                            }
+                            if let Some(m) = meta {
+                                ex.meta.insert((r, c), m);
+                            }
+                        }
                     }
                 }
                 self.dirty = true;
@@ -89,6 +161,9 @@ impl StudioState {
                 msg = format!("Sorted {} {}", col_to_letters(sort_col), if asc { "A→Z" } else { "Z→A" });
             }
             "data.filter_toggle" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 self.push_undo();
                 if self.active_extra().filter_range.is_some() {
                     self.active_extra_mut().filter_range = None;
@@ -103,6 +178,9 @@ impl StudioState {
                 self.dirty = true;
             }
             "data.filter_apply" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let col = payload.get("col").and_then(Value::as_u64).unwrap_or(0) as u32;
                 let clear = payload.get("clear").and_then(Value::as_bool).unwrap_or(false);
                 self.push_undo();
@@ -131,6 +209,9 @@ impl StudioState {
                 self.dirty = true;
             }
             "data.filter_clear" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 if let Some(col) = payload.get("col").and_then(Value::as_u64).map(|v| v as u32) {
                     let had = self.active_extra().filter_hidden.contains_key(&col)
                         || self.active_extra().filter_conditions.contains_key(&col);
@@ -154,6 +235,9 @@ impl StudioState {
                 }
             }
             "data.validation_set" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let (r0, c0, r1, c1) = self.selection_bounds();
                 let range = payload
                     .get("range")
@@ -192,6 +276,9 @@ impl StudioState {
                 }
             }
             "data.validation_clear" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let (r0, c0, r1, c1) = self.selection_bounds();
                 let range = payload
                     .get("range")
@@ -216,47 +303,119 @@ impl StudioState {
                 }
             }
             "data.dedupe" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let (r0, c0, r1, c1) = self.selection_bounds();
                 let bounds = if r0 == r1 && c0 == c1 { self.detect_table_bounds() } else { (r0, c0, r1, c1) };
+                let area = u64::from(bounds.2.saturating_sub(bounds.0).saturating_add(1))
+                    .saturating_mul(u64::from(bounds.3.saturating_sub(bounds.1).saturating_add(1)));
                 let mut seen_keys = BTreeSet::new();
-                let mut kept = Vec::new();
                 let mut removed = 0usize;
-                for r in bounds.0..=bounds.2 {
-                    let key: Vec<String> = (bounds.1..=bounds.3)
-                        .map(|c| self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default())
-                        .collect();
-                    if seen_keys.insert(key.join("\u{1f}")) {
-                        let meta_row: Vec<CellMeta> = (bounds.1..=bounds.3)
-                            .map(|c| self.active_extra().meta.get(&(r, c)).cloned().unwrap_or_default())
-                            .collect();
-                        kept.push((key, meta_row));
-                    } else {
-                        removed += 1;
-                    }
-                }
-                if removed > 0 {
-                    self.push_undo();
+                if area <= 100_000 {
+                    let mut kept = Vec::new();
                     for r in bounds.0..=bounds.2 {
-                        for c in bounds.1..=bounds.3 {
-                            self.active_extra_mut().raw_cells.remove(&(r, c));
+                        let key: Vec<String> = (bounds.1..=bounds.3)
+                            .map(|c| self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default())
+                            .collect();
+                        if seen_keys.insert(key.join("\u{1f}")) {
+                            let meta_row: Vec<CellMeta> = (bounds.1..=bounds.3)
+                                .map(|c| self.active_extra().meta.get(&(r, c)).cloned().unwrap_or_default())
+                                .collect();
+                            kept.push((key, meta_row));
+                        } else {
+                            removed += 1;
                         }
                     }
-                    for (i, (vals, metas)) in kept.into_iter().enumerate() {
-                        let r = bounds.0 + i as u32;
-                        for (j, (v, m)) in vals.into_iter().zip(metas).enumerate() {
-                            let c = bounds.1 + j as u32;
-                            if !v.is_empty() {
-                                self.active_extra_mut().raw_cells.insert((r, c), v);
+                    if removed > 0 {
+                        self.push_undo();
+                        let ex = self.active_extra_mut();
+                        ex.raw_cells.retain(|&(r, c), _| !(r >= bounds.0 && r <= bounds.2 && c >= bounds.1 && c <= bounds.3));
+                        for (i, (vals, metas)) in kept.into_iter().enumerate() {
+                            let r = bounds.0 + i as u32;
+                            for (j, (v, m)) in vals.into_iter().zip(metas).enumerate() {
+                                let c = bounds.1 + j as u32;
+                                if !v.is_empty() {
+                                    ex.raw_cells.insert((r, c), v);
+                                }
+                                ex.meta.insert((r, c), m);
                             }
-                            self.active_extra_mut().meta.insert((r, c), m);
+                        }
+                        self.dirty = true;
+                        self.recalc_all();
+                    }
+                } else {
+                    let row_indices: Vec<u32> = self
+                        .active_extra()
+                        .raw_cells
+                        .keys()
+                        .chain(self.active_extra().meta.keys())
+                        .copied()
+                        .filter(|&(r, c)| r >= bounds.0 && r <= bounds.2 && c >= bounds.1 && c <= bounds.3)
+                        .map(|(r, _)| r)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let col_indices: Vec<u32> = self
+                        .active_extra()
+                        .raw_cells
+                        .keys()
+                        .chain(self.active_extra().meta.keys())
+                        .copied()
+                        .filter(|&(r, c)| r >= bounds.0 && r <= bounds.2 && c >= bounds.1 && c <= bounds.3)
+                        .map(|(_, c)| c)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    let mut kept: Vec<Vec<(u32, String, Option<CellMeta>)>> = Vec::new();
+                    for &r in &row_indices {
+                        let key_parts: Vec<String> = col_indices
+                            .iter()
+                            .map(|&c| self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default())
+                            .collect();
+                        if seen_keys.insert(key_parts.join("\u{1f}")) {
+                            let row_cells: Vec<(u32, String, Option<CellMeta>)> = col_indices
+                                .iter()
+                                .filter_map(|&c| {
+                                    let raw = self.active_extra().raw_cells.get(&(r, c)).cloned();
+                                    let meta = self.active_extra().meta.get(&(r, c)).cloned();
+                                    if raw.is_some() || meta.is_some() {
+                                        Some((c, raw.unwrap_or_default(), meta))
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .collect();
+                            kept.push(row_cells);
+                        } else {
+                            removed += 1;
                         }
                     }
-                    self.dirty = true;
-                    self.recalc_all();
+                    if removed > 0 {
+                        self.push_undo();
+                        let ex = self.active_extra_mut();
+                        ex.raw_cells.retain(|&(r, c), _| !(r >= bounds.0 && r <= bounds.2 && c >= bounds.1 && c <= bounds.3));
+                        ex.meta.retain(|&(r, c), _| !(r >= bounds.0 && r <= bounds.2 && c >= bounds.1 && c <= bounds.3));
+                        for (r, row_cells) in row_indices.into_iter().zip(kept) {
+                            for (c, v, m) in row_cells {
+                                if !v.is_empty() {
+                                    ex.raw_cells.insert((r, c), v);
+                                }
+                                if let Some(meta) = m {
+                                    ex.meta.insert((r, c), meta);
+                                }
+                            }
+                        }
+                        self.dirty = true;
+                        self.recalc_all();
+                    }
                 }
                 msg = format!("Removed {} duplicate row(s)", removed);
             }
             "data.text_to_columns" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let delim = payload.get("delimiter").and_then(Value::as_str).unwrap_or(",");
                 let (r0, c0, r1, _c1) = self.selection_bounds();
                 let mut updates: Vec<(u32, Vec<String>)> = Vec::new();
@@ -282,6 +441,9 @@ impl StudioState {
                 msg = format!("Split {} row(s) by '{}'", split_count, delim);
             }
             "data.goal_seek" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let target_addr = payload.get("targetCell").and_then(Value::as_str).unwrap_or("C8");
                 let target_val = match payload.get("targetValue") {
                     None => 400.0,
@@ -348,6 +510,9 @@ impl StudioState {
                 }
             }
             "data.subtotal" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let (r0, c0, r1, c1) = self.selection_bounds();
                 let bounds = if r0 == r1 && c0 == c1 { self.detect_table_bounds() } else { (r0, c0, r1, c1) };
                 self.push_undo();
@@ -366,6 +531,9 @@ impl StudioState {
                 msg = format!("Inserted Subtotal row {}", sr + 1);
             }
             "data.import_csv" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let path = match payload.get("path").and_then(Value::as_str) {
                     Some(raw) => match Self::validate_file_path(raw, &["csv", "tsv"]) {
                         Ok(p) => Some(p),
@@ -408,6 +576,26 @@ impl StudioState {
                     .unwrap_or("")
                     .to_owned();
                 let save_flag = payload.get("save").and_then(Value::as_bool).unwrap_or(false);
+                let overwrite = payload.get("overwrite").and_then(Value::as_bool).unwrap_or(false);
+                let is_saved_refresh = !save_name.is_empty()
+                    && self
+                        .sql_queries
+                        .iter()
+                        .any(|q| q.name.eq_ignore_ascii_case(&save_name) && q.target_sheet == target_sheet);
+                if let Some(existing) = self.extras.get(&target_sheet) {
+                    if existing.protected {
+                        return Some(Err(format!(
+                            "Target sheet '{}' is protected. Unprotect before running SQL.",
+                            target_sheet
+                        )));
+                    }
+                    if !existing.raw_cells.is_empty() && !overwrite && !is_saved_refresh {
+                        return Some(Err(format!(
+                            "Target sheet '{}' is not empty. Choose another targetSheet or pass overwrite: true.",
+                            target_sheet
+                        )));
+                    }
+                }
 
                 let pkg = self.to_workbook_package();
                 let base_dir = self

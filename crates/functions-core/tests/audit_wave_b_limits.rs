@@ -185,3 +185,17 @@ fn rept_enforces_excel_32767_char_limit() {
         CellValue::Error(CellError::Value)
     );
 }
+
+#[test]
+fn isodd_and_iseven_handle_large_negatives_without_overflow_panic() {
+    assert_eq!(eval_with_core_functions("=ISODD(-1E+20)"), CellValue::Bool(false));
+    assert_eq!(eval_with_core_functions("=ISEVEN(-1E+20)"), CellValue::Bool(true));
+    assert_eq!(eval_with_core_functions("=ISODD(-9223372036854775808)"), CellValue::Bool(false));
+    assert_eq!(eval_with_core_functions("=ISEVEN(-9223372036854775808)"), CellValue::Bool(true));
+    assert_eq!(eval_with_core_functions("=ISODD(-3.9)"), CellValue::Bool(true));
+    assert_eq!(eval_with_core_functions("=ISEVEN(-2.9)"), CellValue::Bool(true));
+    assert_eq!(eval_with_core_functions("=ISODD(-0.5)"), CellValue::Bool(false));
+    assert_eq!(eval_with_core_functions("=ISEVEN(-0.5)"), CellValue::Bool(true));
+    assert_eq!(eval_with_core_functions("=ISODD(1E+20)"), CellValue::Bool(false));
+    assert_eq!(eval_with_core_functions("=ISEVEN(1E+20)"), CellValue::Bool(true));
+}

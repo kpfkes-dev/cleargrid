@@ -128,6 +128,9 @@ impl StudioState {
                 }
             }
             "formulas.insert_fn" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let expr = payload.get("formula").and_then(Value::as_str).unwrap_or("=SUM()");
                 let (r, c) = (self.active_row, self.active_col);
                 self.push_undo();
@@ -150,19 +153,29 @@ impl StudioState {
                     return Some(Err("Name cannot be empty".to_owned()));
                 }
                 self.push_undo();
-                if let Some(nr) = self.named_ranges.iter_mut().find(|n| n.name.eq_ignore_ascii_case(&name)) {
+                let name_lo = name.to_lowercase();
+                if let Some(nr) = self.named_ranges.iter_mut().find(|n| n.name.to_lowercase() == name_lo) {
                     nr.refers_to = refers.clone();
                 } else {
                     self.named_ranges.push(NamedRangeDto { name: name.clone(), refers_to: refers.clone() });
+                }
+                if let Some(pn) = self.pkg_defined_names.iter_mut().find(|n| n.name.to_lowercase() == name_lo) {
+                    pn.refers_to = refers.clone();
+                } else {
+                    self.pkg_defined_names.push(NamedRange::workbook(name.clone(), refers.clone()));
                 }
                 self.dirty = true;
                 msg = format!("Defined name {} = {}", name, refers);
             }
             "formulas.delete_name" => {
                 let name = payload.get("name").and_then(Value::as_str).unwrap_or("");
-                if self.named_ranges.iter().any(|n| n.name.eq_ignore_ascii_case(name)) {
+                let name_lo = name.to_lowercase();
+                let in_ui = self.named_ranges.iter().any(|n| n.name.to_lowercase() == name_lo);
+                let in_pkg = self.pkg_defined_names.iter().any(|n| n.name.to_lowercase() == name_lo);
+                if in_ui || in_pkg {
                     self.push_undo();
-                    self.named_ranges.retain(|n| !n.name.eq_ignore_ascii_case(name));
+                    self.named_ranges.retain(|n| n.name.to_lowercase() != name_lo);
+                    self.pkg_defined_names.retain(|n| n.name.to_lowercase() != name_lo);
                     self.dirty = true;
                     msg = format!("Deleted name {}", name);
                 } else {
@@ -221,6 +234,9 @@ impl StudioState {
                 msg = format!("Calculation mode: {}", mode);
             }
             "review.comment_add" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let text = payload.get("text").and_then(Value::as_str).unwrap_or("").trim().to_owned();
                 let (r, c) = (self.active_row, self.active_col);
                 let next = if text.is_empty() { None } else { Some(text.clone()) };
@@ -234,6 +250,9 @@ impl StudioState {
                 msg = format!("{} comment on {}", if text.is_empty() { "Removed" } else { "Saved" }, addr_a1(r, c));
             }
             "review.comment_delete" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
                 let addr = payload.get("addr").and_then(Value::as_str);
                 let rc = addr.and_then(parse_a1).unwrap_or((self.active_row, self.active_col));
                 let has_comment = self.active_extra().meta.get(&rc).and_then(|m| m.comment.as_ref()).is_some();
@@ -252,9 +271,28 @@ impl StudioState {
             }
             "review.protect_toggle" => {
                 let sh_name = self.active_sheet.clone();
+                self.push_undo();
                 let ex = self.active_extra_mut();
                 ex.protected = !ex.protected;
                 let prot = ex.protected;
+                if prot {
+                    if ex.pkg_sheet_protection_xml.is_none() {
+                        ex.pkg_sheet_protection_xml = Some(
+                            "<sheetProtection sheet=\"1\" objects=\"1\" scenarios=\"1\"/>".to_owned(),
+                        );
+                    } else if let Some(xml) = ex.pkg_sheet_protection_xml.as_mut() {
+                        if !xml.contains("sheet=\"1\"") {
+                            if xml.contains("sheet=\"0\"") {
+                                *xml = xml.replace("sheet=\"0\"", "sheet=\"1\"");
+                            } else {
+                                *xml = xml.replace("<sheetProtection", "<sheetProtection sheet=\"1\"");
+                            }
+                        }
+                    }
+                } else {
+                    ex.pkg_sheet_protection_xml = None;
+                }
+                self.dirty = true;
                 msg = format!("Sheet {} {}", sh_name, if prot { "protected" } else { "unprotected" });
             }
             "review.risk_audit" => {
@@ -263,6 +301,19 @@ impl StudioState {
                 msg = format!("Risk Audit complete: {} findings ({})", findings.len(), label);
             }
             "review.pr_accept_all" => {
+                if let Some(br) = self.pr_branch.as_ref() {
+                    if let Some(prot_diff) = br
+                        .diffs
+                        .iter()
+                        .filter(|d| d.accepted.is_none())
+                        .find(|d| self.extras.get(&d.sheet).is_some_and(|e| e.protected))
+                    {
+                        return Some(Err(format!(
+                            "Sheet '{}' is protected. Unprotect before accepting changes.",
+                            prot_diff.sheet
+                        )));
+                    }
+                }
                 let pending = self
                     .pr_branch
                     .as_ref()
@@ -333,6 +384,12 @@ impl StudioState {
                     .is_some_and(|br| br.diffs.iter().any(|d| d.addr == addr && d.sheet == sheet));
                 if !exists {
                     return Some(Err(format!("PR diff not found for {}!{}", sheet, addr)));
+                }
+                if self.extras.get(&sheet).is_some_and(|e| e.protected) {
+                    return Some(Err(format!(
+                        "Sheet '{}' is protected. Unprotect before accepting changes.",
+                        sheet
+                    )));
                 }
                 self.push_undo();
                 let mut applied = None;

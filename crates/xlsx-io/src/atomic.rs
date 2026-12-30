@@ -45,19 +45,101 @@ fn prepare_path_for_os(path: &Path) -> PathBuf {
     }
 }
 
+fn is_unc_raw(s: &str) -> bool {
+    let t = s.trim();
+    (t.starts_with(r"\\")
+        && (!t.starts_with(r"\\?\")
+            || t.starts_with(r"\\?\UNC\")
+            || t.starts_with(r"\\?\unc\")))
+        || t.starts_with("//")
+}
+
+fn check_symlink_not_unc(path: &Path) -> io::Result<()> {
+    if let Ok(target) = fs::read_link(path) {
+        if let Some(s) = target.to_str() {
+            if is_unc_raw(s) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "refusing to follow symlink to UNC/network path",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Atomically writes `bytes` to `path` via a sibling temporary file, `sync_all()`, and `rename()`.
-/// If `path` is a symbolic link, resolves its target first so the symlink itself is preserved.
+/// If `path` is a symbolic link, its resolved target must remain inside the link's parent directory.
 pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let input_path = prepare_path_for_os(path);
     let resolved = if fs::symlink_metadata(&input_path)
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false)
     {
-        prepare_path_for_os(&fs::canonicalize(&input_path)?)
+        check_symlink_not_unc(&input_path)?;
+        let link_parent = input_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let canon_parent = fs::canonicalize(link_parent)?;
+        let canon_target = fs::canonicalize(&input_path)?;
+        if !canon_target.starts_with(&canon_parent) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "symlink target escapes parent directory",
+            ));
+        }
+        prepare_path_for_os(&canon_target)
     } else {
         input_path
     };
-    let path = resolved.as_path();
+    write_resolved_atomic(resolved.as_path(), bytes)
+}
+
+/// Atomically writes `bytes` to `path`, guaranteeing that both `path` and any symlink target
+/// stay strictly within `allowed_root`.
+pub fn write_file_atomic_in_root(path: &Path, bytes: &[u8], allowed_root: &Path) -> io::Result<()> {
+    if let Some(s) = path.to_str() {
+        if is_unc_raw(s) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "refusing to write to UNC/network path",
+            ));
+        }
+    }
+    let canon_root = fs::canonicalize(allowed_root)?;
+    let input_path = prepare_path_for_os(path);
+    let is_sym = fs::symlink_metadata(&input_path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    let resolved = if is_sym {
+        check_symlink_not_unc(&input_path)?;
+        let canon_target = fs::canonicalize(&input_path)?;
+        if !canon_target.starts_with(&canon_root) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "symlink target escapes allowed root directory",
+            ));
+        }
+        prepare_path_for_os(&canon_target)
+    } else {
+        let parent = input_path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let canon_parent = fs::canonicalize(parent)?;
+        if !canon_parent.starts_with(&canon_root) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "target path escapes allowed root directory",
+            ));
+        }
+        input_path
+    };
+    write_resolved_atomic(resolved.as_path(), bytes)
+}
+
+fn write_resolved_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
     let parent = path
         .parent()

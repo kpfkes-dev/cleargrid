@@ -60,6 +60,31 @@ pub fn is_unc_or_network_path(path: &str) -> bool {
         || p.starts_with("//")
 }
 
+/// Maximum allowed size in bytes for external CSV/TSV files loaded by SQL.
+pub const MAX_SQL_CSV_BYTES: u64 = 128 * 1024 * 1024;
+/// Maximum allowed row count for external CSV/TSV files loaded by SQL.
+pub const MAX_SQL_CSV_ROWS: usize = 250_000;
+/// Maximum allowed output row count produced by a single SQL `JOIN`.
+pub const MAX_SQL_JOIN_ROWS: usize = 250_000;
+
+fn check_symlink_not_unc(path: &Path, label: &str) -> Result<(), SqlError> {
+    if std::fs::symlink_metadata(path)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        if let Ok(target) = std::fs::read_link(path) {
+            if let Some(s) = target.to_str() {
+                if is_unc_or_network_path(s) {
+                    return Err(SqlError::Io(format!(
+                        "blocked symlink pointing to UNC/network path in SQL query: '{label}'"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Checks whether a SQL `FROM`/`JOIN` external file reference is allowed and resolves it
 /// strictly within `base_dir`. Rejects UNC/network paths, absolute/drive-prefixed paths,
 /// parent traversal (`..`), alternate data streams (`:` in file components), symlinks
@@ -122,9 +147,11 @@ fn resolve_safe_external_path(name: &str, base_dir: Option<&Path>) -> Result<std
             "blocked UNC/network base directory for SQL query".to_owned(),
         ));
     }
+    check_symlink_not_unc(dir, &dir_str)?;
     let canon_base = std::fs::canonicalize(dir)
         .map_err(|e| SqlError::Io(format!("invalid SQL base directory: {e}")))?;
     let joined = dir.join(rel);
+    check_symlink_not_unc(&joined, name)?;
     let canon_target = std::fs::canonicalize(&joined)
         .map_err(|e| SqlError::Io(format!("cannot open '{name}': {e}")))?;
     if !canon_target.starts_with(&canon_base) {
@@ -298,8 +325,18 @@ impl SqlTable {
     pub fn from_csv_file(name: impl Into<String>, path: impl AsRef<Path>) -> Result<Self, SqlError> {
         let name = name.into();
         let path = path.as_ref();
+        let file = File::open(path).map_err(|e| SqlError::Io(e.to_string()))?;
+        let file_len = file
+            .metadata()
+            .map_err(|e| SqlError::Io(e.to_string()))?
+            .len();
+        if file_len > MAX_SQL_CSV_BYTES {
+            return Err(SqlError::Io(format!(
+                "CSV file size {file_len} bytes exceeds limit ({MAX_SQL_CSV_BYTES} bytes)"
+            )));
+        }
         let mut probe = [0u8; 4];
-        let mut file = File::open(path).map_err(|e| SqlError::Io(e.to_string()))?;
+        let mut file = file;
         let probe_len = file.read(&mut probe).map_err(|e| SqlError::Io(e.to_string()))?;
         if probe_len == 0 {
             return Err(SqlError::Syntax("empty CSV file".to_owned()));
@@ -352,6 +389,11 @@ impl SqlTable {
                                     .get(i)
                                     .map_or(CellValue::Empty, |f| infer_csv_value(f)),
                             );
+                        }
+                        if rows.len() >= MAX_SQL_CSV_ROWS {
+                            return Err(SqlError::Io(format!(
+                                "CSV file exceeds maximum row limit ({MAX_SQL_CSV_ROWS})"
+                            )));
                         }
                         rows.push(row);
                     }
@@ -544,9 +586,9 @@ impl WorkingTable {
                 .iter()
                 .enumerate()
                 .filter(|(_, c)| {
-                    c.col_name.eq_ignore_ascii_case(&col)
-                        && (c.table_alias.eq_ignore_ascii_case(&qualifier)
-                            || c.table_name.eq_ignore_ascii_case(&qualifier))
+                    eq_unicode_ci(&c.col_name, &col)
+                        && (eq_unicode_ci(&c.table_alias, &qualifier)
+                            || eq_unicode_ci(&c.table_name, &qualifier))
                 })
                 .map(|(i, _)| i)
                 .collect();
@@ -560,7 +602,7 @@ impl WorkingTable {
             .columns
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.col_name.eq_ignore_ascii_case(&clean))
+            .filter(|(_, c)| eq_unicode_ci(&c.col_name, &clean))
             .map(|(i, _)| i)
             .collect();
         match matches.as_slice() {
@@ -572,11 +614,11 @@ impl WorkingTable {
 
     fn resolve_col_for_order(&self, expr: &str, out_cols: &[String]) -> Result<usize, SqlError> {
         let clean = strip_ident_quotes(expr);
-        if let Some(idx) = out_cols.iter().position(|c| c.eq_ignore_ascii_case(&clean)) {
+        if let Some(idx) = out_cols.iter().position(|c| eq_unicode_ci(c, &clean)) {
             return Ok(idx);
         }
         if let Some((_, col)) = split_qualified(&clean) {
-            if let Some(idx) = out_cols.iter().position(|c| c.eq_ignore_ascii_case(&col)) {
+            if let Some(idx) = out_cols.iter().position(|c| eq_unicode_ci(c, &col)) {
                 return Ok(idx);
             }
         }
@@ -593,8 +635,8 @@ impl WorkingTable {
             .iter()
             .enumerate()
             .filter(|(_, c)| {
-                c.table_alias.eq_ignore_ascii_case(&q_clean)
-                    || c.table_name.eq_ignore_ascii_case(&q_clean)
+                eq_unicode_ci(&c.table_alias, &q_clean)
+                    || eq_unicode_ci(&c.table_name, &q_clean)
             })
             .map(|(i, _)| i)
             .collect();
@@ -889,21 +931,42 @@ fn eval_from_and_joins(
             )));
         };
 
+        let mut right_index: std::collections::HashMap<GroupKey, Vec<usize>> =
+            std::collections::HashMap::with_capacity(right_work.rows.len());
+        for (ri, rrow) in right_work.rows.iter().enumerate() {
+            let rval = rrow.get(right_key).unwrap_or(&CellValue::Empty);
+            if let Some(k) = typed_join_key(rval) {
+                right_index.entry(k).or_default().push(ri);
+            }
+        }
+
         let mut out_rows = Vec::new();
         for lrow in &working.rows {
             let lval = lrow.get(left_key).unwrap_or(&CellValue::Empty);
             let mut matched = false;
-            for rrow in &right_work.rows {
-                let rval = rrow.get(right_key).unwrap_or(&CellValue::Empty);
-                if join_keys_equal(lval, rval) {
-                    matched = true;
-                    let mut merged = Vec::with_capacity(left_width + right_width);
-                    merged.extend_from_slice(lrow);
-                    merged.extend_from_slice(rrow);
-                    out_rows.push(merged);
+            if let Some(k) = typed_join_key(lval) {
+                if let Some(ridxs) = right_index.get(&k) {
+                    for &ri in ridxs {
+                        if out_rows.len() >= MAX_SQL_JOIN_ROWS {
+                            return Err(SqlError::Syntax(format!(
+                                "JOIN result exceeds maximum row limit ({MAX_SQL_JOIN_ROWS})"
+                            )));
+                        }
+                        matched = true;
+                        let rrow = &right_work.rows[ri];
+                        let mut merged = Vec::with_capacity(left_width + right_width);
+                        merged.extend_from_slice(lrow);
+                        merged.extend_from_slice(rrow);
+                        out_rows.push(merged);
+                    }
                 }
             }
             if !matched && kind == JoinKind::Left {
+                if out_rows.len() >= MAX_SQL_JOIN_ROWS {
+                    return Err(SqlError::Syntax(format!(
+                        "JOIN result exceeds maximum row limit ({MAX_SQL_JOIN_ROWS})"
+                    )));
+                }
                 let mut merged = Vec::with_capacity(left_width + right_width);
                 merged.extend_from_slice(lrow);
                 merged.resize(left_width + right_width, CellValue::Empty);
@@ -976,7 +1039,7 @@ fn resolve_table_source(
         }
         return Err(SqlError::UnknownTable("*".to_owned()));
     }
-    if let Some(found) = tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)) {
+    if let Some(found) = tables.iter().find(|t| eq_unicode_ci(&t.name, name)) {
         return Ok(found.clone());
     }
     // Check external CSV / TSV / Parquet file paths with strict containment checks.
@@ -1002,18 +1065,39 @@ fn resolve_table_source(
     Err(SqlError::UnknownTable(name.to_owned()))
 }
 
-fn join_keys_equal(a: &CellValue, b: &CellValue) -> bool {
-    match (a, b) {
-        (CellValue::Empty, _) | (_, CellValue::Empty) => false,
-        (CellValue::Number(x), CellValue::Number(y)) => x == y,
-        _ => cell_to_string(a).to_lowercase() == cell_to_string(b).to_lowercase(),
+fn eq_unicode_ci(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+fn norm_f64_bits(n: f64) -> u64 {
+    if n == 0.0 {
+        0.0_f64.to_bits()
+    } else {
+        n.to_bits()
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+fn typed_join_key(v: &CellValue) -> Option<GroupKey> {
+    match v {
+        CellValue::Empty => None,
+        CellValue::Number(x) if x.is_finite() => Some(GroupKey::Number(norm_f64_bits(*x))),
+        CellValue::Number(_) => None,
+        CellValue::Bool(b) => Some(GroupKey::Bool(*b)),
+        CellValue::Text(s) => Some(GroupKey::Text(s.to_lowercase())),
+        CellValue::Error(e) => Some(GroupKey::Error(e.as_str().to_owned())),
+        CellValue::Array { .. } | CellValue::Image(_) => {
+            Some(GroupKey::Text(cell_to_string(v).to_lowercase()))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum GroupKey {
     Null,
+    Bool(bool),
+    Number(u64),
     Text(String),
+    Error(String),
 }
 
 fn eval_grouped(
@@ -1031,6 +1115,9 @@ fn eval_grouped(
                 .iter()
                 .map(|&ci| match r.get(ci).unwrap_or(&CellValue::Empty) {
                     CellValue::Empty => GroupKey::Null,
+                    CellValue::Bool(b) => GroupKey::Bool(*b),
+                    CellValue::Number(n) if n.is_finite() => GroupKey::Number(norm_f64_bits(*n)),
+                    CellValue::Error(e) => GroupKey::Error(e.as_str().to_owned()),
                     other => GroupKey::Text(cell_to_string(other)),
                 })
                 .collect();
@@ -1238,6 +1325,9 @@ fn parse_predicate(working: &WorkingTable, s: &str) -> Result<Predicate, SqlErro
 
 fn eval_predicate(row: &[CellValue], p: &Predicate) -> bool {
     let cell = row.get(p.col_idx).unwrap_or(&CellValue::Empty);
+    if matches!(cell, CellValue::Empty) {
+        return false;
+    }
     if matches!(p.op, CmpOp::Like) {
         return sql_like(&p.rhs, &cell_to_string(cell));
     }
@@ -1402,11 +1492,14 @@ fn strip_ident_quotes(s: &str) -> String {
     if t.len() >= 2 {
         let bytes = t.as_bytes();
         let (first, last) = (bytes[0], bytes[bytes.len() - 1]);
-        if (first == b'"' && last == b'"')
-            || (first == b'`' && last == b'`')
-            || (first == b'\'' && last == b'\'')
-        {
-            return t[1..t.len() - 1].to_owned();
+        if first == b'"' && last == b'"' {
+            return t[1..t.len() - 1].replace("\"\"", "\"");
+        }
+        if first == b'`' && last == b'`' {
+            return t[1..t.len() - 1].replace("``", "`");
+        }
+        if first == b'\'' && last == b'\'' {
+            return t[1..t.len() - 1].replace("''", "'");
         }
     }
     t.to_owned()

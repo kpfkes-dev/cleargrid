@@ -25,8 +25,14 @@ const HMAC_VALUE_BLOCK_KEY: [u8; 8] = [0xA0, 0x67, 0x7F, 0x02, 0xB2, 0x2C, 0x84,
 const SEGMENT_SIZE: usize = 4096;
 const SHA512_BLOCK_SIZE: usize = 128;
 const SHA512_DIGEST_SIZE: usize = 64;
-/// Upper bound on Agile Encryption `spinCount` to prevent CPU-exhaustion DoS on crafted files.
+/// Upper bound on Agile Encryption `spinCount` per key derivation (and total across 3 calls).
 pub const MAX_AGILE_SPIN_COUNT: u32 = 1_000_000;
+/// Upper bound on total SHA-512 iterations across all 3 `derive_agile_key` calls.
+pub const MAX_AGILE_TOTAL_SPIN_COUNT: u64 = 1_000_000;
+/// Upper bound on `/EncryptedPackage` stream bytes read into memory.
+pub const MAX_ENCRYPTED_PACKAGE_BYTES: u64 = 128 * 1024 * 1024;
+/// Upper bound on `/EncryptionInfo` stream bytes read into memory.
+pub const MAX_ENCRYPTION_INFO_BYTES: u64 = 1024 * 1024;
 
 /// Computes RFC 2104 HMAC-SHA512 using `sha2::Sha512`.
 pub fn hmac_sha512(key: &[u8], data: &[u8]) -> [u8; SHA512_DIGEST_SIZE] {
@@ -208,13 +214,19 @@ pub fn decrypt_agile_xlsx(cfb_bytes: &[u8], password: &str) -> Result<Vec<u8>, P
     let mut comp = cfb::CompoundFile::open(Cursor::new(cfb_bytes))
         .map_err(|e| PackageError::CorruptZip(format!("invalid CFB container: {e}")))?;
 
-    let mut enc_info_stream = comp
+    let enc_info_stream = comp
         .open_stream("/EncryptionInfo")
         .map_err(|_| PackageError::CorruptZip("missing /EncryptionInfo stream".to_owned()))?;
     let mut enc_info_raw = Vec::new();
     enc_info_stream
+        .take(MAX_ENCRYPTION_INFO_BYTES + 1)
         .read_to_end(&mut enc_info_raw)
         .map_err(|e| PackageError::CorruptZip(format!("read EncryptionInfo failed: {e}")))?;
+    if enc_info_raw.len() as u64 > MAX_ENCRYPTION_INFO_BYTES {
+        return Err(PackageError::ZipBomb(format!(
+            "EncryptionInfo exceeds limit {MAX_ENCRYPTION_INFO_BYTES} bytes"
+        )));
+    }
 
     if enc_info_raw.len() < 8 {
         return Err(PackageError::CorruptZip("EncryptionInfo too short".to_owned()));
@@ -236,10 +248,12 @@ pub fn decrypt_agile_xlsx(cfb_bytes: &[u8], password: &str) -> Result<Vec<u8>, P
         )));
     }
 
-    if info.spin_count > MAX_AGILE_SPIN_COUNT {
+    if info.spin_count > MAX_AGILE_SPIN_COUNT
+        || u64::from(info.spin_count).saturating_mul(3) > MAX_AGILE_TOTAL_SPIN_COUNT
+    {
         return Err(PackageError::CorruptZip(format!(
-            "Agile spinCount {} exceeds limit {}",
-            info.spin_count, MAX_AGILE_SPIN_COUNT
+            "Agile spinCount {} exceeds limit (total max {})",
+            info.spin_count, MAX_AGILE_TOTAL_SPIN_COUNT
         )));
     }
 
@@ -306,13 +320,19 @@ pub fn decrypt_agile_xlsx(cfb_bytes: &[u8], password: &str) -> Result<Vec<u8>, P
     let pkg_key = &secret_key[..32];
 
     // Read EncryptedPackage stream
-    let mut pkg_stream = comp
+    let pkg_stream = comp
         .open_stream("/EncryptedPackage")
         .map_err(|_| PackageError::CorruptZip("missing /EncryptedPackage stream".to_owned()))?;
     let mut pkg_raw = Vec::new();
     pkg_stream
+        .take(MAX_ENCRYPTED_PACKAGE_BYTES + 1)
         .read_to_end(&mut pkg_raw)
         .map_err(|e| PackageError::CorruptZip(format!("read EncryptedPackage failed: {e}")))?;
+    if pkg_raw.len() as u64 > MAX_ENCRYPTED_PACKAGE_BYTES {
+        return Err(PackageError::ZipBomb(format!(
+            "EncryptedPackage exceeds limit {MAX_ENCRYPTED_PACKAGE_BYTES} bytes"
+        )));
+    }
 
     if pkg_raw.len() < 8 {
         return Err(PackageError::CorruptZip("EncryptedPackage too short".to_owned()));

@@ -184,3 +184,47 @@ fn risk_xray_cross_sheet_cycle_and_quoted_volatile_sheet_name() {
         q_report.findings
     );
 }
+
+#[test]
+fn risk_xray_reports_full_cycles_range_self_refs_and_unicode_sheet_case() {
+    // 3-node cycle A1 -> B1 -> C1 -> A1 must report ALL three nodes.
+    let cycle3 = vec![RiskSheetInput {
+        name: "Продажи".to_owned(),
+        hidden: false,
+        cells: vec![
+            ("A1".into(), "=продажи!B1".into()),
+            ("B1".into(), "=C1".into()),
+            ("C1".into(), "=A1".into()),
+        ],
+    }];
+    let rep3 = audit_workbook_risk(&cycle3);
+    let cyc_locs: Vec<&str> = rep3
+        .findings
+        .iter()
+        .filter(|f| f.category == "circular_ref")
+        .map(|f| f.location.as_str())
+        .collect();
+    assert!(cyc_locs.contains(&"Продажи!A1"), "locs={cyc_locs:?}");
+    assert!(cyc_locs.contains(&"Продажи!B1"), "locs={cyc_locs:?}");
+    assert!(cyc_locs.contains(&"Продажи!C1"), "locs={cyc_locs:?}");
+
+    // Self-reference inside range: A2 = SUM(A1:A3)
+    let range_self = vec![RiskSheetInput {
+        name: "S".to_owned(),
+        hidden: false,
+        cells: vec![
+            ("A1".into(), "1".into()),
+            ("A2".into(), "=SUM(A1:A3)".into()),
+            ("A3".into(), "3".into()),
+        ],
+    }];
+    let rep_self = audit_workbook_risk(&range_self);
+    assert!(
+        rep_self
+            .findings
+            .iter()
+            .any(|f| f.category == "circular_ref" && f.location == "S!A2"),
+        "expected range self-ref cycle on S!A2, findings={:?}",
+        rep_self.findings
+    );
+}
