@@ -109,7 +109,7 @@ pub fn check_zip_bomb(
         if compressed == 0 {
             return Err(PackageError::ZipBomb("zero compressed bytes with non-empty output".to_owned()));
         }
-        if uncompressed / compressed > limits.max_compression_ratio {
+        if u128::from(uncompressed) > u128::from(compressed) * u128::from(limits.max_compression_ratio) {
             return Err(PackageError::ZipBomb(format!(
                 "compression ratio {}:1 exceeds {}:1",
                 uncompressed / compressed,

@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ooxml::CellStyleSpec;
-use crate::security::xml_unescape;
+use crate::security::{xml_unescape, PackageError};
 
 use super::xml_utils::{extract_attr, find_tag_end, top_level_elements};
 
@@ -120,7 +120,9 @@ pub(super) fn parse_dxf_presets(styles_xml: &str) -> Vec<String> {
     out
 }
 
-pub(super) fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
+pub(super) const MAX_CELL_XFS: usize = 65_536;
+
+pub(super) fn parse_cell_xfs(styles_xml: &str) -> Result<Vec<CellStyleSpec>, PackageError> {
     let mut num_fmts: BTreeMap<u32, String> = BTreeMap::new();
     let mut nf_rest = styles_xml;
     while let Some(pos) = nf_rest.find("<numFmt ") {
@@ -213,13 +215,30 @@ pub(super) fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
 
     let mut out = Vec::new();
     let Some(xs) = styles_xml.find("<cellXfs") else {
-        return out;
+        return Ok(out);
     };
+    if let Some(open_end) = find_tag_end(styles_xml, xs) {
+        let open_tag = &styles_xml[xs..=open_end];
+        if let Some(count_s) = extract_attr(open_tag, "count") {
+            if let Ok(declared) = count_s.parse::<usize>() {
+                if declared > MAX_CELL_XFS {
+                    return Err(PackageError::CorruptXml(format!(
+                        "cellXfs count {declared} exceeds limit {MAX_CELL_XFS}"
+                    )));
+                }
+            }
+        }
+    }
     let Some(xe) = styles_xml[xs..].find("</cellXfs>") else {
-        return out;
+        return Ok(out);
     };
     let mut x_rest = &styles_xml[xs..xs + xe];
     while let Some(p) = x_rest.find("<xf ") {
+        if out.len() >= MAX_CELL_XFS {
+            return Err(PackageError::CorruptXml(format!(
+                "cellXfs exceeds limit {MAX_CELL_XFS}"
+            )));
+        }
         let Some(open_end) = x_rest[p..].find('>') else {
             break;
         };
@@ -281,7 +300,7 @@ pub(super) fn parse_cell_xfs(styles_xml: &str) -> Vec<CellStyleSpec> {
         });
         x_rest = &x_rest[next_off..];
     }
-    out
+    Ok(out)
 }
 
 pub(super) fn border_key_to_ooxml(key: &str) -> String {

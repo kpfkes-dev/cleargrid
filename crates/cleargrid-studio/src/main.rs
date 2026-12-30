@@ -1066,6 +1066,46 @@ mod tests {
         assert_eq!(format_number_value(1.0215260763, "custom", "0.0%"), "102.2%");
         assert_eq!(format_number_value(0.805, "custom", "0.0%"), "80.5%");
         assert_eq!(format_number_value(-0.805, "custom", "0.0%"), "-80.5%");
+
+        // Regression #12: Date1904 serial formatting.
+        use crate::studio_helpers::format_number_value_with_date_system;
+        assert_eq!(format_number_value_with_date_system(0.0, "m/d/yyyy", "", true), "1/1/1904");
+        assert_eq!(format_number_value_with_date_system(43830.0, "m/d/yyyy", "", true), "1/1/2024");
+        assert_eq!(format_number_value_with_date_system(0.0, "date", "", true), "1-Jan-04");
+        assert_eq!(format_number_value_with_date_system(43830.0, "date", "", true), "1-Jan-24");
+
+        // Regression #13: Lotus 1900 fictitious leap day serial 60.
+        assert_eq!(format_number_value_with_date_system(60.0, "date", "", false), "29-Feb-00");
+
+        // Regression #14 & #15: multi-section neg/zero formatting and locale currency codes.
+        assert_eq!(format_number_value(-1234.5, "custom", "#,##0.00;(#,##0.00);-"), "(1,234.50)");
+        assert_eq!(format_number_value(0.0, "custom", "#,##0.00;(#,##0.00);-"), "-");
+        assert_eq!(format_number_value(1234.5, "custom", "[$€-407]#,##0.00"), "€1,234.50");
+    }
+
+    #[test]
+    fn studio_empty_cell_ref_and_huge_merge_guards() {
+        // Regression #11: empty cell reference evaluates to 0 consistently with calc-graph.
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        let sh = st.active_sheet.clone();
+        st.extras.get_mut(&sh).unwrap().raw_cells.insert((0, 0), "=Z99".to_owned());
+        st.recalc_all();
+        assert_eq!(
+            st.calc_cache.get(&sh).and_then(|m| m.get(&(0, 0))),
+            Some(&engine_core::CellValue::Number(0.0))
+        );
+
+        // Regression #4: giant merge (A1:XFD1048576) is dropped safely without OOM.
+        let mut pkg = xlsx_io::WorkbookPackage::new(
+            xlsx_io::PackageKind::Xlsx,
+            engine_core::DateSystem::Date1900,
+        );
+        let mut sheet = xlsx_io::SheetModel::new("Big");
+        sheet.merges.push("A1:XFD1048576".to_owned());
+        pkg.sheets.push(sheet);
+        st.from_workbook_package(&pkg);
+        assert!(st.extras.get("Big").unwrap().merged.is_empty());
     }
 
     #[test]

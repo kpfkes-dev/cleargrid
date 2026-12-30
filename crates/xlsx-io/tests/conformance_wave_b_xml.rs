@@ -146,3 +146,67 @@ fn cdata_is_unwrapped_inside_cell_text_and_shared_strings() {
         CellValue::Text("pre & <mid> post".into())
     );
 }
+
+#[test]
+fn rejects_out_of_bounds_cols_excess_cell_xfs_invalid_styles_utf8_and_dup_cells() {
+    use std::collections::BTreeMap;
+    use xlsx_io::write_zip_store;
+
+    // Regression #2: <col min="1" max="200000"> must fail instead of expanding 200k entries.
+    let bad_col_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <cols><col min="1" max="200000" width="10"/></cols>
+  <sheetData/>
+</worksheet>"#;
+    let bytes = build_minimal_xlsx(bad_col_xml, None);
+    assert!(read_package(&bytes, &ZipLimits::default()).is_err());
+
+    // Regression #18: duplicate <c r="A1"> in the same <row> must return an error.
+    let dup_cell_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetData>
+    <row r="1">
+      <c r="A1"><v>1</v></c>
+      <c r="A1"><v>2</v></c>
+    </row>
+  </sheetData>
+</worksheet>"#;
+    let bytes = build_minimal_xlsx(dup_cell_xml, None);
+    assert!(read_package(&bytes, &ZipLimits::default()).is_err());
+
+    // Regression #3: declared cellXfs count above limit (65_536) must fail.
+    let mut parts = BTreeMap::new();
+    parts.insert(
+        "[Content_Types].xml".to_owned(),
+        br#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#.to_vec(),
+    );
+    parts.insert(
+        "_rels/.rels".to_owned(),
+        br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.to_vec(),
+    );
+    parts.insert(
+        "xl/workbook.xml".to_owned(),
+        br#"<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>"#.to_vec(),
+    );
+    parts.insert(
+        "xl/_rels/workbook.xml.rels".to_owned(),
+        br#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#.to_vec(),
+    );
+    parts.insert(
+        "xl/worksheets/sheet1.xml".to_owned(),
+        br#"<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>"#.to_vec(),
+    );
+    let mut bad_xfs_parts = parts.clone();
+    bad_xfs_parts.insert(
+        "xl/styles.xml".to_owned(),
+        br#"<?xml version="1.0"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="100000"/></styleSheet>"#.to_vec(),
+    );
+    let bad_xfs_zip = write_zip_store(&bad_xfs_parts).unwrap();
+    assert!(read_package(&bad_xfs_zip, &ZipLimits::default()).is_err());
+
+    // Regression #16: invalid UTF-8 in xl/styles.xml must return CorruptXml instead of dropping styles.
+    let mut bad_utf8_parts = parts;
+    bad_utf8_parts.insert("xl/styles.xml".to_owned(), vec![0xFF, 0xFE, 0x80, 0x81]);
+    let bad_utf8_zip = write_zip_store(&bad_utf8_parts).unwrap();
+    assert!(read_package(&bad_utf8_zip, &ZipLimits::default()).is_err());
+}

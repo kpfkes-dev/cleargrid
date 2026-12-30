@@ -245,3 +245,33 @@ fn spill_operator_expands_full_dynamic_array_range() {
     assert!(report.cycles.is_empty());
     assert_eq!(eng.get_value(f1), CellValue::Number(10.0));
 }
+
+#[test]
+fn indirect_r1c1_offset_range_and_empty_cell_ref_parity() {
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    eng.add_sheet("Sheet1").unwrap();
+    eng.set_value(key(0, 1, 1), CellValue::number(11.0));
+    eng.set_value(key(0, 1, 2), CellValue::number(22.0));
+    eng.set_value(key(0, 2, 1), CellValue::number(33.0));
+    eng.set_value(key(0, 2, 2), CellValue::number(44.0));
+
+    // Regression #9: INDIRECT("R1C1", FALSE) resolves R1C1.
+    let c1 = key(0, 1, 3);
+    eng.set_formula(c1, "=INDIRECT(\"R1C1\",FALSE)").unwrap();
+
+    // Regression #10: OFFSET accepts a range as its first argument.
+    let d1 = key(0, 1, 4);
+    eng.set_formula(d1, "=OFFSET(A1:B2,0,0)").unwrap();
+
+    // Regression #11: formula referencing an empty cell evaluates to 0 (matches Studio & Excel).
+    let f1 = key(0, 1, 6);
+    eng.set_formula(f1, "=Z99").unwrap();
+
+    eng.recalculate();
+    assert_eq!(eng.get_value(c1), CellValue::Number(11.0));
+    assert_eq!(eng.get_value(d1), CellValue::Number(11.0));
+    assert_eq!(eng.get_value(key(0, 1, 5)), CellValue::Number(22.0));
+    assert_eq!(eng.get_value(key(0, 2, 4)), CellValue::Number(33.0));
+    assert_eq!(eng.get_value(key(0, 2, 5)), CellValue::Number(44.0));
+    assert_eq!(eng.get_value(f1), CellValue::Number(0.0));
+}

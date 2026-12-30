@@ -1,10 +1,10 @@
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use engine_core::{
     col_index_to_label, parse_a1_ref, parse_error_code, CellCoord, CellError, CellRange1,
-    CellValue, Col1, DateSystem, Row1, TableDef,
+    CellValue, Col1, DateSystem, Row1, TableDef, MAX_COLS,
 };
 
 use crate::ooxml::{
@@ -705,6 +705,11 @@ pub(super) fn parse_sheet_xml(
         let tag = &col_rest[pos..pos + end + 2];
         if let (Some(min_s), Some(max_s)) = (extract_attr(tag, "min"), extract_attr(tag, "max")) {
             if let (Ok(min_c), Ok(max_c)) = (min_s.parse::<u32>(), max_s.parse::<u32>()) {
+                if min_c == 0 || min_c > max_c || max_c > MAX_COLS {
+                    return Err(PackageError::CorruptXml(format!(
+                        "invalid <col> range min={min_c} max={max_c} (expected 1..={MAX_COLS})"
+                    )));
+                }
                 let is_hidden = extract_attr(tag, "hidden").as_deref() == Some("1");
                 let width_opt = extract_attr(tag, "width").and_then(|s| s.parse::<f64>().ok());
                 for c in min_c..=max_c {
@@ -715,6 +720,10 @@ pub(super) fn parse_sheet_xml(
                         sheet.col_widths.insert(c, w);
                     }
                 }
+            } else {
+                return Err(PackageError::CorruptXml(format!(
+                    "non-numeric <col> range min={min_s} max={max_s}"
+                )));
             }
         }
         col_rest = &col_rest[pos + end + 2..];
@@ -872,6 +881,7 @@ pub(super) fn parse_sheet_xml(
                 .ok_or_else(|| PackageError::CorruptXml("missing </row>".to_owned()))?;
             let mut c_rest = &row_rest[r_body_start..r_body_start + r_close];
             let mut next_col = 1u32;
+            let mut seen_in_row: BTreeSet<CellCoord> = BTreeSet::new();
 
             while let Some(pos) = find_open_tag(c_rest, "c") {
                 let open_end = find_tag_end(c_rest, pos)
@@ -894,6 +904,15 @@ pub(super) fn parse_sheet_xml(
                         CellCoord::new(cur_row, c).ok()
                     }
                 };
+                if let Some(coord) = coord_opt {
+                    if !seen_in_row.insert(coord) {
+                        return Err(PackageError::CorruptXml(format!(
+                            "duplicate cell ref {} in row {}",
+                            coord.format_a1(),
+                            cur_row
+                        )));
+                    }
+                }
 
                 if tag.trim_end().ends_with("/>") {
                     if let Some(coord) = coord_opt {

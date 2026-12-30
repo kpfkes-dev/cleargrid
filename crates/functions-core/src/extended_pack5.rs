@@ -9,7 +9,7 @@ use std::f64::consts::PI;
 
 use engine_core::{col_index_to_label, CellError, CellValue};
 
-use crate::helpers::{as_bool, as_number, as_text, collect_numbers, first_error, flatten_values};
+use crate::helpers::{as_bool, as_number, as_text, collect_numbers, first_error, flatten_values, wildcard_match};
 
 pub fn dispatch(name: &str, args: &[CellValue]) -> Option<CellValue> {
     // CHOOSE is lazy: errors in non-selected arguments must not propagate.
@@ -854,21 +854,38 @@ fn eval_var_std(args: &[CellValue], sample: bool, is_std: bool) -> CellValue {
 }
 
 enum IfsOp { Sum, Avg, Max, Min }
+
+fn range_shape(v: &CellValue) -> (usize, usize) {
+    match v {
+        CellValue::Array { rows, cols, .. } => (*rows, *cols),
+        _ => (1, 1),
+    }
+}
+
 fn eval_ifs_agg(args: &[CellValue], op: IfsOp) -> CellValue {
     if args.len() < 3 || args.len() % 2 == 0 { return CellValue::Error(CellError::Value); }
+    let target_shape = range_shape(&args[0]);
     let target = flatten_values(&args[0..1]);
+    let mut pairs: Vec<(Vec<CellValue>, String)> = Vec::with_capacity((args.len() - 1) / 2);
+    let mut p = 1;
+    while p + 1 < args.len() {
+        if range_shape(&args[p]) != target_shape {
+            return CellValue::Error(CellError::Value);
+        }
+        let range = flatten_values(&args[p..p + 1]);
+        if range.len() != target.len() {
+            return CellValue::Error(CellError::Value);
+        }
+        let crit = as_text(&args[p + 1]).unwrap_or_default();
+        pairs.push((range, crit));
+        p += 2;
+    }
     let mut hits = Vec::new();
     for i in 0..target.len() {
-        let mut ok = true;
-        let mut p = 1;
-        while p + 1 < args.len() {
-            let range = flatten_values(&args[p..p + 1]);
-            let crit = as_text(&args[p + 1]).unwrap_or_default();
-            if i >= range.len() || !simple_crit(&range[i], &crit) { ok = false; break; }
-            p += 2;
-        }
-        if ok {
-            if let Ok(n) = as_number(&target[i]) { hits.push(n); }
+        if pairs.iter().all(|(range, crit)| simple_crit(&range[i], crit)) {
+            if let Ok(n) = as_number(&target[i]) {
+                hits.push(n);
+            }
         }
     }
     match op {
@@ -881,18 +898,27 @@ fn eval_ifs_agg(args: &[CellValue], op: IfsOp) -> CellValue {
 
 fn eval_countifs(args: &[CellValue]) -> CellValue {
     if args.len() < 2 || args.len() % 2 != 0 { return CellValue::Error(CellError::Value); }
+    let first_shape = range_shape(&args[0]);
     let first = flatten_values(&args[0..1]);
+    let mut pairs: Vec<(Vec<CellValue>, String)> = Vec::with_capacity(args.len() / 2);
+    let mut p = 0;
+    while p + 1 < args.len() {
+        if range_shape(&args[p]) != first_shape {
+            return CellValue::Error(CellError::Value);
+        }
+        let range = flatten_values(&args[p..p + 1]);
+        if range.len() != first.len() {
+            return CellValue::Error(CellError::Value);
+        }
+        let crit = as_text(&args[p + 1]).unwrap_or_default();
+        pairs.push((range, crit));
+        p += 2;
+    }
     let mut count = 0usize;
     for i in 0..first.len() {
-        let mut ok = true;
-        let mut p = 0;
-        while p + 1 < args.len() {
-            let range = flatten_values(&args[p..p + 1]);
-            let crit = as_text(&args[p + 1]).unwrap_or_default();
-            if i >= range.len() || !simple_crit(&range[i], &crit) { ok = false; break; }
-            p += 2;
+        if pairs.iter().all(|(range, crit)| simple_crit(&range[i], crit)) {
+            count += 1;
         }
-        if ok { count += 1; }
     }
     CellValue::number(count as f64)
 }
@@ -907,10 +933,26 @@ fn simple_crit(cell: &CellValue, crit: &str) -> bool {
                     ">" => ln > rn, "<" => ln < rn, _ => ln == rn,
                 };
             }
+            if op == "<>" {
+                return !as_text(cell).is_ok_and(|s| wildcard_match(rhs, &s));
+            }
+            if op == "=" {
+                if rhs.is_empty() {
+                    return matches!(cell, CellValue::Empty)
+                        || matches!(cell, CellValue::Text(s) if s.is_empty());
+                }
+                return as_text(cell).is_ok_and(|s| wildcard_match(rhs, &s));
+            }
         }
     }
-    if let (Ok(ln), Ok(rn)) = (as_number(cell), c.parse::<f64>()) { return ln == rn; }
-    as_text(cell).is_ok_and(|s| s.eq_ignore_ascii_case(c))
+    if let (Ok(ln), Ok(rn)) = (as_number(cell), c.parse::<f64>()) {
+        return ln == rn;
+    }
+    if c.is_empty() {
+        return matches!(cell, CellValue::Empty)
+            || matches!(cell, CellValue::Text(s) if s.is_empty());
+    }
+    as_text(cell).is_ok_and(|s| wildcard_match(c, &s))
 }
 
 fn eval_percentile_exc(args: &[CellValue]) -> CellValue {

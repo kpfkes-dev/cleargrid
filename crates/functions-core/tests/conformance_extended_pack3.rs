@@ -120,3 +120,23 @@ fn database_d_functions_and_groupby_pivotby() {
         }
     );
 }
+
+#[test]
+fn let_and_lambda_respect_lexical_shadowing() {
+    use calc_graph::FunctionHandler;
+    use functions_core::{eval_with_core_functions, CoreFunctions};
+    let eval_sub = |s: &str| eval_with_core_functions(s);
+    // Regression #8: inner LET / LAMBDA parameters must shadow outer LET bindings.
+    assert_eq!(
+        CoreFunctions.eval_special_formula("=LET(x,2,LET(x,3,x))", &eval_sub),
+        Some(CellValue::Number(3.0))
+    );
+    assert_eq!(
+        CoreFunctions.eval_special_formula("=LET(x,2,LAMBDA(x,x+1)(3))", &eval_sub),
+        Some(CellValue::Number(4.0))
+    );
+    assert_eq!(
+        CoreFunctions.eval_special_formula("=LET(x,2,LET(x,x+1,x))", &eval_sub),
+        Some(CellValue::Number(3.0))
+    );
+}

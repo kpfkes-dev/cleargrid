@@ -351,3 +351,52 @@ fn live_sheet_context_and_runtime_clock_rng() {
     assert!((0.0..1.0).contains(&r1) && (0.0..1.0).contains(&r2));
     assert!((r1 - r2).abs() > 0.0, "runtime RAND() must advance PRNG");
 }
+
+#[test]
+fn ifs_wildcards_and_mismatched_range_sizes() {
+    // Regression #5: wildcard criteria (*, ?, ~*, ~?, ~~) in COUNTIFS/SUMIFS/AVERAGEIFS.
+    let texts = CellValue::array(
+        2,
+        1,
+        vec![CellValue::Text("alpha".into()), CellValue::Text("beta".into())],
+    )
+    .unwrap();
+    assert_eq!(
+        CoreFunctions.call("COUNTIFS", &[texts, CellValue::Text("a*".into())]),
+        Some(CellValue::Number(1.0))
+    );
+    let star_texts = CellValue::array(
+        2,
+        1,
+        vec![CellValue::Text("a*".into()), CellValue::Text("abc".into())],
+    )
+    .unwrap();
+    let vals = CellValue::array(2, 1, vec![CellValue::Number(10.0), CellValue::Number(20.0)]).unwrap();
+    assert_eq!(
+        CoreFunctions.call("COUNTIFS", &[star_texts.clone(), CellValue::Text("a~*".into())]),
+        Some(CellValue::Number(1.0))
+    );
+    assert_eq!(
+        CoreFunctions.call("SUMIFS", &[vals.clone(), star_texts.clone(), CellValue::Text("a~*".into())]),
+        Some(CellValue::Number(10.0))
+    );
+    assert_eq!(
+        CoreFunctions.call("AVERAGEIFS", &[vals.clone(), star_texts, CellValue::Text("a*".into())]),
+        Some(CellValue::Number(15.0))
+    );
+
+    // Regression #6: mismatched range shapes return #VALUE!
+    let short = CellValue::array(1, 1, vec![CellValue::Number(1.0)]).unwrap();
+    assert_eq!(
+        CoreFunctions.call("SUMIFS", &[vals.clone(), short.clone(), CellValue::Number(1.0)]),
+        Some(CellValue::Error(CellError::Value))
+    );
+    assert_eq!(
+        CoreFunctions.call("AVERAGEIFS", &[vals.clone(), short.clone(), CellValue::Number(1.0)]),
+        Some(CellValue::Error(CellError::Value))
+    );
+    assert_eq!(
+        CoreFunctions.call("COUNTIFS", &[vals, CellValue::Number(1.0), short, CellValue::Number(1.0)]),
+        Some(CellValue::Error(CellError::Value))
+    );
+}

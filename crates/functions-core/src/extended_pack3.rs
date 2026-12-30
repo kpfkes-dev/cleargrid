@@ -948,30 +948,85 @@ fn split_top_level_args(s: &str) -> Vec<String> {
 }
 
 fn substitute_idents(expr: &str, bindings: &[(String, String)]) -> String {
+    if bindings.is_empty() {
+        return expr.to_owned();
+    }
     let mut out = String::with_capacity(expr.len());
-    let chars: Vec<char> = expr.chars().collect();
-    let mut i = 0;
+    let mut i = 0usize;
+    let bytes = expr.as_bytes();
     let mut in_str = false;
-    while i < chars.len() {
-        let ch = chars[i];
+    while i < bytes.len() {
+        let ch = expr[i..].chars().next().unwrap();
         if ch == '"' {
             in_str = !in_str;
             out.push(ch);
-            i += 1;
+            i += ch.len_utf8();
         } else if !in_str && (ch.is_ascii_alphabetic() || ch == '_') {
             let start = i;
-            while i < chars.len() && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '.') {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'.')
+            {
                 i += 1;
             }
-            let ident: String = chars[start..i].iter().collect();
-            if let Some((_, val)) = bindings.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case(&ident)) {
+            let ident = &expr[start..i];
+            let upper = ident.to_ascii_uppercase();
+            // Capture-avoiding substitution: respect shadowed names inside nested LET/LAMBDA.
+            if bytes.get(i) == Some(&b'(') && (upper == "LET" || upper == "LAMBDA") {
+                let rest = &expr[i + 1..];
+                if let Some(close_idx) = find_matching_paren(rest) {
+                    let inner = &rest[..close_idx];
+                    let inner_args = split_top_level_args(inner);
+                    if upper == "LET" && inner_args.len() >= 3 && inner_args.len() % 2 == 1 {
+                        let mut active: Vec<(String, String)> = bindings.to_vec();
+                        let mut rebuilt = Vec::with_capacity(inner_args.len());
+                        let mut k = 0;
+                        while k + 1 < inner_args.len() {
+                            let param = inner_args[k].trim();
+                            let val_expr = substitute_idents(&inner_args[k + 1], &active);
+                            rebuilt.push(param.to_owned());
+                            rebuilt.push(val_expr);
+                            active.retain(|(name, _)| !name.eq_ignore_ascii_case(param));
+                            k += 2;
+                        }
+                        let body_expr = substitute_idents(inner_args.last().unwrap(), &active);
+                        rebuilt.push(body_expr);
+                        out.push_str(ident);
+                        out.push('(');
+                        out.push_str(&rebuilt.join(","));
+                        out.push(')');
+                        i = i + 1 + close_idx + 1;
+                        continue;
+                    } else if upper == "LAMBDA" && inner_args.len() >= 2 {
+                        let mut active: Vec<(String, String)> = bindings.to_vec();
+                        let mut rebuilt = Vec::with_capacity(inner_args.len());
+                        for param in &inner_args[..inner_args.len() - 1] {
+                            let p = param.trim();
+                            rebuilt.push(p.to_owned());
+                            active.retain(|(name, _)| !name.eq_ignore_ascii_case(p));
+                        }
+                        let body_expr = substitute_idents(inner_args.last().unwrap(), &active);
+                        rebuilt.push(body_expr);
+                        out.push_str(ident);
+                        out.push('(');
+                        out.push_str(&rebuilt.join(","));
+                        out.push(')');
+                        i = i + 1 + close_idx + 1;
+                        continue;
+                    }
+                }
+            }
+            if let Some((_, val)) = bindings
+                .iter()
+                .rev()
+                .find(|(k, _)| k.eq_ignore_ascii_case(ident))
+            {
                 out.push_str(val);
             } else {
-                out.push_str(&ident);
+                out.push_str(ident);
             }
         } else {
             out.push(ch);
-            i += 1;
+            i += ch.len_utf8();
         }
     }
     out

@@ -509,6 +509,10 @@ impl StudioState {
                         Col0::new(c1).and_then(Col1::try_from),
                     ) {
                         let range = CellRange1::new(sr, sc, er, ec);
+                        let span_cells = u64::from(range.row_count()).saturating_mul(u64::from(range.col_count()));
+                        if span_cells > 100_000 {
+                            continue;
+                        }
                         let (nr0, nr1) = range.row_bounds_0_inclusive();
                         let (nc0, nc1) = range.col_bounds_0_inclusive();
                         let bounds = (nr0.get(), nc0.get(), nr1.get(), nc1.get());

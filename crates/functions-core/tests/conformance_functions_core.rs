@@ -117,4 +117,23 @@ fn date_financial_engineering_and_arrays() {
         }
         other => panic!("expected 2x2 array, got {other:?}"),
     }
+
+    // Regression #7: IFERROR / IFNA operate element-wise over arrays.
+    assert_eq!(
+        eval("=IFERROR({1,#N/A},99)"),
+        CellValue::array(1, 2, vec![CellValue::Number(1.0), CellValue::Number(99.0)]).unwrap()
+    );
+    assert_eq!(
+        eval("=IFNA({1,#N/A,#DIV/0!},99)"),
+        CellValue::array(
+            1,
+            3,
+            vec![
+                CellValue::Number(1.0),
+                CellValue::Number(99.0),
+                CellValue::Error(CellError::Div0),
+            ],
+        )
+        .unwrap()
+    );
 }

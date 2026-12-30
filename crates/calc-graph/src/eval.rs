@@ -3,8 +3,8 @@
 use std::cmp::Ordering;
 
 use engine_core::{
-    col_label_to_index, normalize_number, parse_a1_ref, round_to_15_sig_digits, CellCoord,
-    CellError, CellRange1, CellValue, Col1, Row1,
+    col_label_to_index, normalize_number, parse_a1_ref, resolve_r1c1_ref, round_to_15_sig_digits,
+    CellCoord, CellError, CellRange1, CellValue, Col1, Row1,
 };
 use formula_parser::{parse_formula, BinaryOp, Expr, SheetPrefix, UnaryOp};
 
@@ -1128,6 +1128,27 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
             if let CellValue::Error(e) = txt {
                 return Some(CellValue::Error(e));
             }
+            let a1_style = if let Some(style_arg) = args.get(1) {
+                let sv = eval_expr(style_arg, ctx);
+                match sv {
+                    CellValue::Error(e) => return Some(CellValue::Error(e)),
+                    CellValue::Bool(b) => b,
+                    CellValue::Number(n) => n != 0.0,
+                    CellValue::Empty => false,
+                    CellValue::Text(ref s) => {
+                        if s.eq_ignore_ascii_case("TRUE") {
+                            true
+                        } else if s.eq_ignore_ascii_case("FALSE") {
+                            false
+                        } else {
+                            return Some(CellValue::Error(CellError::Value));
+                        }
+                    }
+                    _ => return Some(CellValue::Error(CellError::Value)),
+                }
+            } else {
+                true
+            };
             let raw = to_text(&txt);
             let target = raw.trim();
             let (sheet_idx, cell_part) = if let Some((sn, cr)) = target.split_once('!') {
@@ -1139,22 +1160,48 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
             } else {
                 (ctx.active_sheet(), target)
             };
-            match parse_a1_ref(cell_part) {
-                Ok(a1) => Some(ctx.get_cell(sheet_idx, a1.coord)),
-                Err(_) => Some(CellValue::Error(CellError::Ref)),
+            let resolve_coord = |part: &str| -> Result<CellCoord, CellError> {
+                if a1_style {
+                    parse_a1_ref(part.trim())
+                        .map(|a1| a1.coord)
+                        .map_err(|_| CellError::Ref)
+                } else {
+                    let origin = ctx
+                        .current_cell()
+                        .unwrap_or_else(|| CellCoord::new(1, 1).expect("A1"));
+                    resolve_r1c1_ref(part.trim(), origin).map_err(|_| CellError::Ref)
+                }
+            };
+            if let Some((start_s, end_s)) = cell_part.split_once(':') {
+                let c1 = match resolve_coord(start_s) {
+                    Ok(c) => c,
+                    Err(e) => return Some(CellValue::Error(e)),
+                };
+                let c2 = match resolve_coord(end_s) {
+                    Ok(c) => c,
+                    Err(e) => return Some(CellValue::Error(e)),
+                };
+                Some(eval_range_values(
+                    sheet_idx,
+                    CellRange1::new(c1.row, c1.col, c2.row, c2.col),
+                    ctx,
+                ))
+            } else {
+                match resolve_coord(cell_part) {
+                    Ok(c) => Some(ctx.get_cell(sheet_idx, c)),
+                    Err(e) => Some(CellValue::Error(e)),
+                }
             }
         }
         "OFFSET" => {
             if args.len() < 3 {
                 return Some(CellValue::Error(CellError::Value));
             }
-            let Expr::CellRef { sheet, cell } = &args[0] else {
-                return Some(CellValue::Error(CellError::Value));
-            };
-            let sh = match resolve_sheet_prefix(sheet, ctx) {
-                Ok(s) => s,
+            let (sh, base_range) = match extract_ref_rect(&args[0], ctx) {
+                Ok(v) => v,
                 Err(e) => return Some(CellValue::Error(e)),
             };
+            let norm = base_range.normalized();
             let dr = match to_number(&eval_expr(&args[1], ctx)) {
                 Ok(n) => n.trunc() as i64,
                 Err(e) => return Some(CellValue::Error(e)),
@@ -1170,7 +1217,7 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
                     Err(e) => return Some(CellValue::Error(e)),
                 }
             } else {
-                1
+                norm.row_count()
             };
             let w = if let Some(wa) = args.get(4) {
                 match to_number(&eval_expr(wa, ctx)) {
@@ -1179,10 +1226,10 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
                     Err(e) => return Some(CellValue::Error(e)),
                 }
             } else {
-                1
+                norm.col_count()
             };
-            let nr = i64::from(cell.coord.row.get()) + dr;
-            let nc = i64::from(cell.coord.col.get()) + dc;
+            let nr = i64::from(norm.start_row.get()) + dr;
+            let nc = i64::from(norm.start_col.get()) + dc;
             if nr < 1 || nc < 1 {
                 return Some(CellValue::Error(CellError::Ref));
             }

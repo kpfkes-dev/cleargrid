@@ -123,13 +123,14 @@ pub fn read_package(
     });
     let mut raw_styles_xml: Option<String> = None;
     let (dxfs_presets, parsed_xfs) = match styles_bytes {
-        Some(raw) => read_sml_xml(&raw)
-            .ok()
-            .map(|sx| {
-                raw_styles_xml = Some(sx.as_ref().to_owned());
-                (parse_dxf_presets(&sx), parse_cell_xfs(&sx))
-            })
-            .unwrap_or_default(),
+        Some(raw) => {
+            let sx = read_sml_xml(&raw)
+                .map_err(|_| PackageError::CorruptXml("invalid utf8 styles.xml".to_owned()))?;
+            let dxfs = parse_dxf_presets(&sx);
+            let xfs = parse_cell_xfs(&sx)?;
+            raw_styles_xml = Some(sx.as_ref().to_owned());
+            (dxfs, xfs)
+        }
         None => (Vec::new(), Vec::new()),
     };
 

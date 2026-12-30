@@ -187,3 +187,41 @@ fn lossless_package_round_trip_with_passthrough_and_metadata() {
         Some(&custom_chart)
     );
 }
+
+#[test]
+fn zip_bomb_exact_ratio_and_lying_stored_uncompressed_size() {
+    use std::collections::BTreeMap;
+    use xlsx_io::{read_zip_store, write_zip_store};
+    // Regression #17: 7201 / 24 with max_compression_ratio=300 must fail (exact multiply).
+    let limits = ZipLimits {
+        max_compression_ratio: 300,
+        ..ZipLimits::default()
+    };
+    assert!(check_zip_bomb(24, 7200, 0, 0, &limits).is_ok());
+    assert!(matches!(
+        check_zip_bomb(24, 7201, 0, 0, &limits),
+        Err(PackageError::ZipBomb(_))
+    ));
+
+    // Regression #1: stored entry (100 bytes) lying with uncompressed_size=0 in header
+    // must be rejected when max_entry_uncompressed_bytes=10.
+    let payload = vec![b'A'; 100];
+    let mut map = BTreeMap::new();
+    map.insert("x.xml".to_owned(), payload.clone());
+    let mut zip = write_zip_store(&map).unwrap();
+    // Overwrite uncompressed_size (offset 22 in local header, and in CD header at offset 24 after CD sig).
+    zip[22..26].copy_from_slice(&0u32.to_le_bytes());
+    let cd_sig = [0x50u8, 0x4B, 0x01, 0x02];
+    let cd_pos = zip.windows(4).position(|w| w == cd_sig).unwrap();
+    zip[cd_pos + 24..cd_pos + 28].copy_from_slice(&0u32.to_le_bytes());
+
+    let strict = ZipLimits {
+        max_entry_uncompressed_bytes: 10,
+        max_total_uncompressed_bytes: 10,
+        ..ZipLimits::default()
+    };
+    assert!(matches!(
+        read_zip_store(&zip, &strict),
+        Err(PackageError::ZipBomb(_))
+    ));
+}
