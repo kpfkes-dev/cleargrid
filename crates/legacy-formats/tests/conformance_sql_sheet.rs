@@ -614,3 +614,133 @@ fn sql_parquet_preserves_i64_u64_precision_and_tz_offset() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sql_unquoted_cyrillic_and_emoji_do_not_panic() {
+    let tbl = SqlTable::new(
+        "данные",
+        vec!["имя".into(), "статус🚀".into(), "сумма".into()],
+        vec![
+            vec![
+                CellValue::Text("Привет".into()),
+                CellValue::Text("🔥OK".into()),
+                CellValue::Number(10.0),
+            ],
+            vec![
+                CellValue::Text("Мир".into()),
+                CellValue::Text("DONE".into()),
+                CellValue::Number(25.0),
+            ],
+        ],
+    );
+    // Unquoted Cyrillic and emoji tokens must never panic on UTF-8 boundaries.
+    let res = execute_sql(
+        &tbl,
+        "SELECT имя, статус🚀, сумма FROM данные WHERE статус🚀 = 🔥OK ORDER BY сумма DESC LIMIT 1",
+    )
+    .unwrap();
+    assert_eq!(res.row_count(), 1);
+    assert_eq!(res.rows[0][0], CellValue::Text("Привет".into()));
+    assert_eq!(res.rows[0][2], CellValue::Number(10.0));
+
+    // Malformed unquoted Cyrillic/emoji query returns an error, never panics.
+    let _ = execute_sql(&tbl, "SELECT 🚀Привет🔥 FROM данные WHERE имя = мир");
+}
+
+#[test]
+fn sql_blocks_unc_traversal_absolute_and_unscoped_external_files() {
+    let dir = std::env::temp_dir().join(format!("cleargrid_sql_sec_{}", std::process::id()));
+    let outside = std::env::temp_dir().join(format!("cleargrid_sql_out_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&outside);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(dir.join("ok.csv"), "a\n1\n").unwrap();
+    std::fs::write(dir.join("notes.txt"), "secret\n").unwrap();
+    let secret = outside.join("secret.csv");
+    std::fs::write(&secret, "s\n42\n").unwrap();
+
+    // Valid relative file inside base_dir works.
+    let ok = execute_sql_with_base_dir(&[], "SELECT * FROM 'ok.csv'", Some(&dir)).unwrap();
+    assert_eq!(ok.row_count(), 1);
+
+    // No base_dir => external file access disabled.
+    assert!(matches!(
+        execute_sql_with_base_dir(&[], "SELECT * FROM 'ok.csv'", None),
+        Err(SqlError::Io(_))
+    ));
+
+    // Absolute path blocked even when pointing to an existing file.
+    let abs_q = format!("SELECT * FROM '{}'", secret.to_string_lossy());
+    assert!(matches!(
+        execute_sql_with_base_dir(&[], &abs_q, Some(&dir)),
+        Err(SqlError::Io(_))
+    ));
+
+    // Parent traversal blocked.
+    let trav = format!(
+        "SELECT * FROM '../cleargrid_sql_out_{}/secret.csv'",
+        std::process::id()
+    );
+    assert!(matches!(
+        execute_sql_with_base_dir(&[], &trav, Some(&dir)),
+        Err(SqlError::Io(_))
+    ));
+
+    // UNC & network paths blocked.
+    for unc in [
+        r"\\server\share\data.csv",
+        r"\\?\UNC\server\share\data.csv",
+        "//server/share/data.csv",
+    ] {
+        let q = format!("SELECT * FROM '{unc}'");
+        assert!(
+            matches!(execute_sql_with_base_dir(&[], &q, Some(&dir)), Err(SqlError::Io(_))),
+            "expected UNC block for {unc}"
+        );
+    }
+
+    // Non-tabular extension (plain name never hits FS; explicit relative path rejected by extension allowlist).
+    assert!(matches!(
+        execute_sql_with_base_dir(&[], "SELECT * FROM 'notes.txt'", Some(&dir)),
+        Err(SqlError::UnknownTable(_))
+    ));
+    assert!(matches!(
+        execute_sql_with_base_dir(&[], "SELECT * FROM './notes.txt'", Some(&dir)),
+        Err(SqlError::Io(_))
+    ));
+    assert!(matches!(
+        execute_sql_with_base_dir(&[], "SELECT * FROM 'ok.csv:ads'", Some(&dir)),
+        Err(SqlError::UnknownTable(_))
+    ));
+    assert!(matches!(
+        execute_sql_with_base_dir(&[], "SELECT * FROM './ok.csv:ads.csv'", Some(&dir)),
+        Err(SqlError::Io(_))
+    ));
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+#[test]
+fn sql_from_sheet_handles_sparse_far_coordinates_without_oom() {
+    use engine_core::{Col0, Row0};
+    let mut sh = SheetModel::new("Sparse");
+    sh.set_cell(
+        CellCoord::from_zero_based(Row0::new(0).unwrap(), Col0::new(0).unwrap()).unwrap(),
+        CellValue::Text("id".into()),
+        None,
+    );
+    sh.set_cell(
+        CellCoord::from_zero_based(Row0::new(1_048_575).unwrap(), Col0::new(16_383).unwrap())
+            .unwrap(),
+        CellValue::Number(99.0),
+        None,
+    );
+    let tbl = SqlTable::from_sheet(&sh).unwrap();
+    assert_eq!(tbl.columns.len(), 2);
+    assert_eq!(tbl.columns[0], "id");
+    assert_eq!(tbl.columns[1], "col_16384");
+    assert_eq!(tbl.row_count(), 1);
+    assert_eq!(tbl.rows()[0][1], CellValue::Number(99.0));
+}

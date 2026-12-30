@@ -5,8 +5,46 @@ import { optimisticActive, cancelInlineEdit, buildSelectionTsv, normalizeTsv, wr
 import { openFormatCellsModal } from "./format_cells.js";
 import { drawTraceArrows } from "./grid.js";
 import { scrollCellIntoView } from "./canvas_grid.js";
+import { MAX_EXCEL_ROWS, MAX_EXCEL_COLS } from "./canvas_geometry.js";
 
 const render = () => ui.render();
+
+function getHiddenSet(list) {
+  return new Set(Array.isArray(list) ? list : []);
+}
+
+function nextVisibleRow(startRow, delta) {
+  const hidden = getHiddenSet(state.snap && state.snap.hiddenRows);
+  const maxR = MAX_EXCEL_ROWS - 1;
+  let r = startRow + delta;
+  while (r >= 0 && r <= maxR && hidden.has(r)) r += delta;
+  if (r < 0 || r > maxR) return Math.max(0, Math.min(maxR, startRow));
+  return r;
+}
+
+function nextVisibleCol(startCol, delta) {
+  const hidden = getHiddenSet(state.snap && state.snap.hiddenCols);
+  const maxC = MAX_EXCEL_COLS - 1;
+  let c = startCol + delta;
+  while (c >= 0 && c <= maxC && hidden.has(c)) c += delta;
+  if (c < 0 || c > maxC) return Math.max(0, Math.min(maxC, startCol));
+  return c;
+}
+
+function usedSheetBounds() {
+  const cells = (state.snap && state.snap.cells) || [];
+  let maxR = state.snap ? (state.snap.activeRow || 0) : 0;
+  let maxC = state.snap ? (state.snap.activeCol || 0) : 0;
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    if (cell.row > maxR) maxR = cell.row;
+    if (cell.col > maxC) maxC = cell.col;
+  }
+  return {
+    maxR: Math.min(MAX_EXCEL_ROWS - 1, Math.max(0, maxR)),
+    maxC: Math.min(MAX_EXCEL_COLS - 1, Math.max(0, maxC)),
+  };
+}
 
 export function bindGlobalKeyboard() {
   // Global keyboard shortcuts
@@ -29,7 +67,8 @@ export function bindGlobalKeyboard() {
     if ((e.ctrlKey || e.metaKey) && e.key === "1") { e.preventDefault(); openFormatCellsModal("Number"); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
       e.preventDefault();
-      runCmd("cell.select", { row: 0, col: 0, rowEnd: 31, colEnd: 15 }, { silent: true });
+      const { maxR, maxC } = usedSheetBounds();
+      runCmd("cell.select", { row: 0, col: 0, rowEnd: maxR, colEnd: maxC }, { silent: true });
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); runCmd("file.save", {}); return; }
@@ -77,7 +116,9 @@ export function bindGlobalKeyboard() {
     if (e.key === "Delete") { e.preventDefault(); runCmd("home.clear_contents", {}); return; }
     if (e.key === "Enter") {
       e.preventDefault();
-      const nextRow = e.shiftKey ? Math.max(0, state.snap.activeRow - 1) : state.snap.activeRow + 1;
+      const nextRow = e.shiftKey
+        ? nextVisibleRow(state.snap.activeRow, -1)
+        : nextVisibleRow(state.snap.activeRow, 1);
       const nextCol = e.shiftKey ? state.snap.activeCol : (state.tabAnchorCol != null ? state.tabAnchorCol : state.snap.activeCol);
       state.tabAnchorCol = null;
       optimisticActive(nextRow, nextCol);
@@ -88,22 +129,66 @@ export function bindGlobalKeyboard() {
     if (e.key === "Tab") {
       e.preventDefault();
       if (state.tabAnchorCol == null) state.tabAnchorCol = state.snap.activeCol;
-      const nextCol = e.shiftKey ? Math.max(0, state.snap.activeCol - 1) : state.snap.activeCol + 1;
+      const nextCol = e.shiftKey
+        ? nextVisibleCol(state.snap.activeCol, -1)
+        : nextVisibleCol(state.snap.activeCol, 1);
       optimisticActive(state.snap.activeRow, nextCol);
       scrollCellIntoView(state.snap.activeRow, nextCol);
       runCmd("cell.select", { row: state.snap.activeRow, col: nextCol }, { silent: true });
       return;
     }
-    if (e.key === "Home") { e.preventDefault(); state.tabAnchorCol = null; const r = e.ctrlKey ? 0 : state.snap.activeRow; optimisticActive(r, 0); scrollCellIntoView(r, 0); runCmd("cell.select", { row: r, col: 0 }, { silent: true }); return; }
-    if (e.key === "End") { e.preventDefault(); state.tabAnchorCol = null; optimisticActive(state.snap.activeRow, 15); scrollCellIntoView(state.snap.activeRow, 15); runCmd("cell.select", { row: state.snap.activeRow, col: 15 }, { silent: true }); return; }
-    if (e.shiftKey && e.key === "ArrowDown") { e.preventDefault(); const re = Math.min(31, state.snap.selR1 + 1); scrollCellIntoView(re, state.snap.selC1); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: re, colEnd: state.snap.selC1 }, { silent: true }); return; }
-    if (e.shiftKey && e.key === "ArrowUp") { e.preventDefault(); const re = Math.max(0, state.snap.selR1 - 1); scrollCellIntoView(re, state.snap.selC1); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: re, colEnd: state.snap.selC1 }, { silent: true }); return; }
-    if (e.shiftKey && e.key === "ArrowRight") { e.preventDefault(); const ce = Math.min(15, state.snap.selC1 + 1); scrollCellIntoView(state.snap.selR1, ce); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: ce }, { silent: true }); return; }
-    if (e.shiftKey && e.key === "ArrowLeft") { e.preventDefault(); const ce = Math.max(0, state.snap.selC1 - 1); scrollCellIntoView(state.snap.selR1, ce); runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: ce }, { silent: true }); return; }
-    if (e.key === "ArrowDown") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow + 1, c = state.snap.activeCol; optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
-    if (e.key === "ArrowUp") { e.preventDefault(); state.tabAnchorCol = null; const r = Math.max(0, state.snap.activeRow - 1), c = state.snap.activeCol; optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
-    if (e.key === "ArrowRight") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow, c = state.snap.activeCol + 1; optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
-    if (e.key === "ArrowLeft") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow, c = Math.max(0, state.snap.activeCol - 1); optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+    if (e.key === "Home") {
+      e.preventDefault();
+      state.tabAnchorCol = null;
+      const r = e.ctrlKey ? nextVisibleRow(-1, 1) : state.snap.activeRow;
+      const c = nextVisibleCol(-1, 1);
+      optimisticActive(r, c);
+      scrollCellIntoView(r, c);
+      runCmd("cell.select", { row: r, col: c }, { silent: true });
+      return;
+    }
+    if (e.key === "End") {
+      e.preventDefault();
+      state.tabAnchorCol = null;
+      const { maxC } = usedSheetBounds();
+      const targetC = getHiddenSet(state.snap && state.snap.hiddenCols).has(maxC) ? nextVisibleCol(maxC, -1) : maxC;
+      optimisticActive(state.snap.activeRow, targetC);
+      scrollCellIntoView(state.snap.activeRow, targetC);
+      runCmd("cell.select", { row: state.snap.activeRow, col: targetC }, { silent: true });
+      return;
+    }
+    if (e.shiftKey && e.key === "ArrowDown") {
+      e.preventDefault();
+      const re = nextVisibleRow(state.snap.selR1, 1);
+      scrollCellIntoView(re, state.snap.selC1);
+      runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: re, colEnd: state.snap.selC1 }, { silent: true });
+      return;
+    }
+    if (e.shiftKey && e.key === "ArrowUp") {
+      e.preventDefault();
+      const re = nextVisibleRow(state.snap.selR1, -1);
+      scrollCellIntoView(re, state.snap.selC1);
+      runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: re, colEnd: state.snap.selC1 }, { silent: true });
+      return;
+    }
+    if (e.shiftKey && e.key === "ArrowRight") {
+      e.preventDefault();
+      const ce = nextVisibleCol(state.snap.selC1, 1);
+      scrollCellIntoView(state.snap.selR1, ce);
+      runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: ce }, { silent: true });
+      return;
+    }
+    if (e.shiftKey && e.key === "ArrowLeft") {
+      e.preventDefault();
+      const ce = nextVisibleCol(state.snap.selC1, -1);
+      scrollCellIntoView(state.snap.selR1, ce);
+      runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: ce }, { silent: true });
+      return;
+    }
+    if (e.key === "ArrowDown") { e.preventDefault(); state.tabAnchorCol = null; const r = nextVisibleRow(state.snap.activeRow, 1), c = state.snap.activeCol; optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); state.tabAnchorCol = null; const r = nextVisibleRow(state.snap.activeRow, -1), c = state.snap.activeCol; optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+    if (e.key === "ArrowRight") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow, c = nextVisibleCol(state.snap.activeCol, 1); optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
+    if (e.key === "ArrowLeft") { e.preventDefault(); state.tabAnchorCol = null; const r = state.snap.activeRow, c = nextVisibleCol(state.snap.activeCol, -1); optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }
     const altGraph = !!(e.getModifierState && e.getModifierState("AltGraph"));
     if (e.key.length === 1 && ((!e.ctrlKey && !e.metaKey && !e.altKey) || altGraph) && !e.metaKey) {
       e.preventDefault();

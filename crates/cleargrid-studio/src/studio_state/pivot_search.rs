@@ -4,9 +4,25 @@ impl StudioState {
     pub(super) fn apply_to_selection(&mut self, mut f: impl FnMut(&mut CellMeta)) {
         let (r0, c0, r1, c1) = self.selection_bounds();
         let ex = self.active_extra_mut();
-        for r in r0..=r1 {
-            for c in c0..=c1 {
-                let m = ex.meta.entry((r, c)).or_default();
+        let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
+            .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
+        if area <= 100_000 {
+            for r in r0..=r1 {
+                for c in c0..=c1 {
+                    let m = ex.meta.entry((r, c)).or_default();
+                    f(m);
+                }
+            }
+        } else {
+            let keys: BTreeSet<(u32, u32)> = ex
+                .raw_cells
+                .keys()
+                .chain(ex.meta.keys())
+                .copied()
+                .filter(|&(r, c)| r >= r0 && r <= r1 && c >= c0 && c <= c1)
+                .collect();
+            for k in keys {
+                let m = ex.meta.entry(k).or_default();
                 f(m);
             }
         }
@@ -247,35 +263,34 @@ impl StudioState {
         if find.is_empty() {
             return 0;
         }
-        self.push_undo();
         let mut count = 0usize;
+        let mut pushed_undo = false;
         let matches = self.search_cells(find, case_sensitive);
         for m in matches {
             if !all && count >= 1 {
                 break;
             }
             if let Some((r, c)) = parse_a1(&m.addr) {
-                if let Some(ex) = self.extras.get_mut(&m.sheet) {
-                    if let Some(raw) = ex.raw_cells.get_mut(&(r, c)) {
+                let next_opt = self
+                    .extras
+                    .get(&m.sheet)
+                    .and_then(|ex| ex.raw_cells.get(&(r, c)))
+                    .and_then(|raw| {
                         let next = if case_sensitive {
                             raw.replace(find, replace)
                         } else {
-                            let lo = raw.to_lowercase();
-                            let flo = find.to_lowercase();
-                            let mut res = String::new();
-                            let mut i = 0;
-                            while let Some(pos) = lo[i..].find(&flo) {
-                                res.push_str(&raw[i..i + pos]);
-                                res.push_str(replace);
-                                i += pos + flo.len();
-                            }
-                            res.push_str(&raw[i..]);
-                            res
+                            replace_case_insensitive_utf8(raw, find, replace)
                         };
-                        if next != *raw {
-                            *raw = next;
-                            count += 1;
-                        }
+                        (next != *raw).then_some(next)
+                    });
+                if let Some(next) = next_opt {
+                    if !pushed_undo {
+                        self.push_undo();
+                        pushed_undo = true;
+                    }
+                    if let Some(ex) = self.extras.get_mut(&m.sheet) {
+                        ex.raw_cells.insert((r, c), next);
+                        count += 1;
                     }
                 }
             }
@@ -354,4 +369,47 @@ impl StudioState {
         };
         self.pivot.row_count = row_count;
     }
+}
+
+/// UTF-8 safe case-insensitive replacement that tracks original byte spans
+/// so characters whose byte length changes during case folding (e.g. 'İ' -> "i\u{0307}")
+/// never panic or split multibyte code points.
+fn replace_case_insensitive_utf8(raw: &str, find: &str, replace: &str) -> String {
+    let find_chars: Vec<char> = find.chars().flat_map(char::to_lowercase).collect();
+    if find_chars.is_empty() {
+        return raw.to_owned();
+    }
+    let mut folded: Vec<(char, usize, usize)> = Vec::with_capacity(raw.chars().count());
+    for (start, ch) in raw.char_indices() {
+        let end = start + ch.len_utf8();
+        for lc in ch.to_lowercase() {
+            folded.push((lc, start, end));
+        }
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut cursor = 0usize;
+    let mut fi = 0usize;
+    let flen = find_chars.len();
+    while fi + flen <= folded.len() {
+        let matched = folded[fi..fi + flen]
+            .iter()
+            .zip(&find_chars)
+            .all(|((lc, _, _), fc)| lc == fc);
+        if matched {
+            let match_start = folded[fi].1;
+            let match_end = folded[fi + flen - 1].2;
+            let starts_clean = fi == 0 || folded[fi - 1].1 != match_start;
+            let ends_clean = fi + flen == folded.len() || folded[fi + flen].2 != match_end;
+            if starts_clean && ends_clean && match_start >= cursor {
+                out.push_str(&raw[cursor..match_start]);
+                out.push_str(replace);
+                cursor = match_end;
+                fi += flen;
+                continue;
+            }
+        }
+        fi += 1;
+    }
+    out.push_str(&raw[cursor..]);
+    out
 }

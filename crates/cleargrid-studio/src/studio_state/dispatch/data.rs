@@ -86,7 +86,7 @@ impl StudioState {
                 }
                 self.dirty = true;
                 self.recalc_all();
-                msg = format!("Sorted {} {}", col_to_letters(sort_col), if asc { "Aв†’Z" } else { "Zв†’A" });
+                msg = format!("Sorted {} {}", col_to_letters(sort_col), if asc { "A→Z" } else { "Z→A" });
             }
             "data.filter_toggle" => {
                 self.push_undo();
@@ -131,17 +131,27 @@ impl StudioState {
                 self.dirty = true;
             }
             "data.filter_clear" => {
-                self.push_undo();
                 if let Some(col) = payload.get("col").and_then(Value::as_u64).map(|v| v as u32) {
-                    self.active_extra_mut().filter_hidden.remove(&col);
-                    self.active_extra_mut().filter_conditions.remove(&col);
+                    let had = self.active_extra().filter_hidden.contains_key(&col)
+                        || self.active_extra().filter_conditions.contains_key(&col);
+                    if had {
+                        self.push_undo();
+                        self.active_extra_mut().filter_hidden.remove(&col);
+                        self.active_extra_mut().filter_conditions.remove(&col);
+                        self.dirty = true;
+                    }
                     msg = format!("Cleared filter on column {}", col_to_letters(col));
                 } else {
-                    self.active_extra_mut().filter_hidden.clear();
-                    self.active_extra_mut().filter_conditions.clear();
+                    let had = !self.active_extra().filter_hidden.is_empty()
+                        || !self.active_extra().filter_conditions.is_empty();
+                    if had {
+                        self.push_undo();
+                        self.active_extra_mut().filter_hidden.clear();
+                        self.active_extra_mut().filter_conditions.clear();
+                        self.dirty = true;
+                    }
                     msg = "Cleared column filters".to_owned();
                 }
-                self.dirty = true;
             }
             "data.validation_set" => {
                 let (r0, c0, r1, c1) = self.selection_bounds();
@@ -190,11 +200,16 @@ impl StudioState {
                     .map(str::to_owned)
                     .unwrap_or_else(|| range_a1(r0, c0, r1, c1));
                 if let Some((nr0, nc0, nr1, nc1)) = parse_range(&range) {
-                    self.push_undo();
-                    let ex = self.active_extra_mut();
-                    clear_dv_for_bounds(&mut ex.data_validations, nr0, nc0, nr1, nc1);
-                    ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
-                    self.dirty = true;
+                    let mut preview = self.active_extra().data_validations.clone();
+                    let before = preview.len();
+                    clear_dv_for_bounds(&mut preview, nr0, nc0, nr1, nc1);
+                    if preview.len() != before || !self.active_extra().data_validations.is_empty() && preview != self.active_extra().data_validations {
+                        self.push_undo();
+                        let ex = self.active_extra_mut();
+                        ex.data_validations = preview;
+                        ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
+                        self.dirty = true;
+                    }
                     msg = format!("Cleared validation on {}", range_a1(nr0, nc0, nr1, nc1));
                 } else {
                     return Some(Err(format!("Invalid validation range: {}", range)));
@@ -203,7 +218,6 @@ impl StudioState {
             "data.dedupe" => {
                 let (r0, c0, r1, c1) = self.selection_bounds();
                 let bounds = if r0 == r1 && c0 == c1 { self.detect_table_bounds() } else { (r0, c0, r1, c1) };
-                self.push_undo();
                 let mut seen_keys = BTreeSet::new();
                 let mut kept = Vec::new();
                 let mut removed = 0usize;
@@ -220,43 +234,51 @@ impl StudioState {
                         removed += 1;
                     }
                 }
-                for r in bounds.0..=bounds.2 {
-                    for c in bounds.1..=bounds.3 {
-                        self.active_extra_mut().raw_cells.remove(&(r, c));
-                    }
-                }
-                for (i, (vals, metas)) in kept.into_iter().enumerate() {
-                    let r = bounds.0 + i as u32;
-                    for (j, (v, m)) in vals.into_iter().zip(metas).enumerate() {
-                        let c = bounds.1 + j as u32;
-                        if !v.is_empty() {
-                            self.active_extra_mut().raw_cells.insert((r, c), v);
+                if removed > 0 {
+                    self.push_undo();
+                    for r in bounds.0..=bounds.2 {
+                        for c in bounds.1..=bounds.3 {
+                            self.active_extra_mut().raw_cells.remove(&(r, c));
                         }
-                        self.active_extra_mut().meta.insert((r, c), m);
                     }
+                    for (i, (vals, metas)) in kept.into_iter().enumerate() {
+                        let r = bounds.0 + i as u32;
+                        for (j, (v, m)) in vals.into_iter().zip(metas).enumerate() {
+                            let c = bounds.1 + j as u32;
+                            if !v.is_empty() {
+                                self.active_extra_mut().raw_cells.insert((r, c), v);
+                            }
+                            self.active_extra_mut().meta.insert((r, c), m);
+                        }
+                    }
+                    self.dirty = true;
+                    self.recalc_all();
                 }
-                self.dirty = true;
-                self.recalc_all();
                 msg = format!("Removed {} duplicate row(s)", removed);
             }
             "data.text_to_columns" => {
                 let delim = payload.get("delimiter").and_then(Value::as_str).unwrap_or(",");
                 let (r0, c0, r1, _c1) = self.selection_bounds();
-                self.push_undo();
-                let mut split_count = 0usize;
+                let mut updates: Vec<(u32, Vec<String>)> = Vec::new();
                 for r in r0..=r1 {
                     if let Some(raw) = self.active_extra().raw_cells.get(&(r, c0)).cloned() {
-                        let parts: Vec<&str> = raw.split(delim).collect();
+                        let parts: Vec<String> = raw.split(delim).map(|p| p.trim().to_owned()).collect();
                         if parts.len() > 1 {
-                            for (i, part) in parts.iter().enumerate() {
-                                self.active_extra_mut().raw_cells.insert((r, c0 + i as u32), part.trim().to_owned());
-                            }
-                            split_count += 1;
+                            updates.push((r, parts));
                         }
                     }
                 }
-                self.dirty = true;
-                self.recalc_all();
+                let split_count = updates.len();
+                if split_count > 0 {
+                    self.push_undo();
+                    for (r, parts) in updates {
+                        for (i, part) in parts.into_iter().enumerate() {
+                            self.active_extra_mut().raw_cells.insert((r, c0 + i as u32), part);
+                        }
+                    }
+                    self.dirty = true;
+                    self.recalc_all();
+                }
                 msg = format!("Split {} row(s) by '{}'", split_count, delim);
             }
             "data.goal_seek" => {
@@ -283,6 +305,7 @@ impl StudioState {
                     return Some(Err("Invalid cell reference for Goal Seek".to_owned()));
                 };
                 let prev_dirty = self.dirty;
+                let prev_rev = self.edit_rev;
                 let prev_redo = self.redo_stack.clone();
                 self.push_undo();
                 let orig = self.active_extra().raw_cells.get(&c_rc).cloned().unwrap_or_else(|| "0".to_owned());
@@ -308,6 +331,7 @@ impl StudioState {
                         self.active_extra_mut().raw_cells.insert(c_rc, orig);
                         self.undo_stack.pop();
                         self.redo_stack = prev_redo;
+                        self.edit_rev = prev_rev;
                         self.dirty = prev_dirty;
                         self.recalc_all();
                         return Some(Err("Goal Seek failed: non-finite solution".to_owned()));
@@ -316,6 +340,7 @@ impl StudioState {
                         self.active_extra_mut().raw_cells.insert(c_rc, orig);
                         self.undo_stack.pop();
                         self.redo_stack = prev_redo;
+                        self.edit_rev = prev_rev;
                         self.dirty = prev_dirty;
                         self.recalc_all();
                         return Some(Err(format!("Goal Seek failed: {:?}", e)));
@@ -341,12 +366,16 @@ impl StudioState {
                 msg = format!("Inserted Subtotal row {}", sr + 1);
             }
             "data.import_csv" => {
-                let path = payload.get("path").and_then(Value::as_str).map(str::to_owned).or_else(|| {
-                    rfd::FileDialog::new()
+                let path = match payload.get("path").and_then(Value::as_str) {
+                    Some(raw) => match Self::validate_file_path(raw, &["csv", "tsv"]) {
+                        Ok(p) => Some(p),
+                        Err(e) => return Some(Err(e)),
+                    },
+                    None => rfd::FileDialog::new()
                         .add_filter("CSV/TSV", &["csv", "tsv"])
                         .pick_file()
-                        .map(|p| p.to_string_lossy().to_string())
-                });
+                        .map(|p| p.to_string_lossy().to_string()),
+                };
                 let Some(path) = path else {
                     return Some(Ok(CommandResultDto { ok: true, message: "Import cancelled".to_owned(), snapshot: self.snapshot(), data: None }));
                 };
@@ -384,6 +413,7 @@ impl StudioState {
                 let base_dir = self
                     .file_path
                     .as_deref()
+                    .filter(|p| !Self::is_unc_or_network_path(p))
                     .and_then(|p| Path::new(p).parent());
                 let res = match legacy_formats::execute_sql_workbook(&pkg, &query, base_dir) {
                     Ok(v) => v,

@@ -243,7 +243,7 @@ pub struct UndoFrame {
     pub sel_c0: u32,
     pub sel_r1: u32,
     pub sel_c1: u32,
-    pub dirty: bool,
+    pub rev: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -274,6 +274,9 @@ pub struct StudioState {
     pub zoom: u16,
     pub undo_stack: Vec<UndoFrame>,
     pub redo_stack: Vec<UndoFrame>,
+    pub(crate) edit_rev: u64,
+    pub(crate) saved_rev: Option<u64>,
+    pub(crate) rev_seq: u64,
     pub clipboard: Vec<ClipboardCell>,
     pub clip_origin: (u32, u32),
     pub clip_is_cut: bool,
@@ -328,7 +331,7 @@ impl StudioState {
             sel_c0: self.sel_c0,
             sel_r1: self.sel_r1,
             sel_c1: self.sel_c1,
-            dirty: self.dirty,
+            rev: self.edit_rev,
         }
     }
 
@@ -347,7 +350,26 @@ impl StudioState {
         self.sel_c0 = frame.sel_c0;
         self.sel_r1 = frame.sel_r1;
         self.sel_c1 = frame.sel_c1;
-        self.dirty = frame.dirty;
+        self.edit_rev = frame.rev;
+        self.sync_dirty_flag();
+    }
+
+    pub(crate) fn sync_dirty_flag(&mut self) {
+        self.dirty = self.saved_rev != Some(self.edit_rev);
+    }
+
+    pub(crate) fn mark_clean(&mut self) {
+        self.saved_rev = Some(self.edit_rev);
+        self.dirty = false;
+    }
+
+    pub(crate) fn reset_undo_history(&mut self) {
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.rev_seq = 0;
+        self.edit_rev = 0;
+        self.saved_rev = Some(0);
+        self.dirty = false;
     }
 
     fn push_undo(&mut self) {
@@ -357,6 +379,9 @@ impl StudioState {
         let frame = self.capture_undo_frame();
         self.undo_stack.push(frame);
         self.redo_stack.clear();
+        self.rev_seq = self.rev_seq.wrapping_add(1);
+        self.edit_rev = self.rev_seq;
+        self.sync_dirty_flag();
     }
 
     pub fn active_extra(&self) -> &SheetExtra {

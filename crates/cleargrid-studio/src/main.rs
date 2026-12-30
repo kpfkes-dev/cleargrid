@@ -28,7 +28,7 @@ fn dispatch_command(
     payload: Option<Value>,
 ) -> Result<CommandResultDto, String> {
     let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-    guard.dispatch(&cmd, payload.unwrap_or_else(|| serde_json::json!({})))
+    guard.dispatch_ipc(&cmd, payload.unwrap_or_else(|| serde_json::json!({})))
 }
 
 #[tauri::command]
@@ -1872,5 +1872,223 @@ mod tests {
         // Introduce a cycle at layer 50 back to A1.
         st.extras.get_mut(&sh).unwrap().raw_cells.insert((50, 0), "=A1".to_owned());
         assert!(st.detect_cycle_from(&sh, (0, 0)));
+    }
+
+    #[test]
+    fn open_and_new_clear_undo_and_failed_csv_preserves_workbook() {
+        let dir = std::env::temp_dir().join(format!("cleargrid_io_guard_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let xlsx_a = dir.join("a.xlsx").to_string_lossy().to_string();
+        let cgrid_b = dir.join("b.cgrid").to_string_lossy().to_string();
+        let csv_c = dir.join("c.csv").to_string_lossy().to_string();
+        let bad_utf8_csv = dir.join("bad.csv").to_string_lossy().to_string();
+        let missing_csv = dir.join("missing.csv").to_string_lossy().to_string();
+
+        let mut st = StudioState::new_demo();
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "FILE_A" })).unwrap();
+        st.save_path(&xlsx_a).unwrap();
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "FILE_A_EDIT" })).unwrap();
+        assert!(st.dirty);
+        assert!(!st.undo_stack.is_empty());
+
+        // #9: Failed CSV open must preserve currently open workbook untouched.
+        assert!(st.open_path(&missing_csv).is_err());
+        assert_eq!(st.active_extra().raw_cells.get(&(0, 0)).map(String::as_str), Some("FILE_A_EDIT"));
+        assert_eq!(st.file_path.as_deref(), Some(xlsx_a.as_str()));
+        assert!(st.dirty);
+        assert!(!st.undo_stack.is_empty());
+
+        std::fs::write(&bad_utf8_csv, [0xff, 0xfe, 0x80]).unwrap();
+        assert!(st.open_path(&bad_utf8_csv).is_err());
+        assert_eq!(st.active_extra().raw_cells.get(&(0, 0)).map(String::as_str), Some("FILE_A_EDIT"));
+        assert_eq!(st.file_path.as_deref(), Some(xlsx_a.as_str()));
+
+        // #1: Opening another xlsx / cgrid / csv clears undo/redo and dirty.
+        st.save_path(&cgrid_b).unwrap();
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "DIRTY_AGAIN" })).unwrap();
+        assert!(!st.undo_stack.is_empty());
+        st.open_path(&xlsx_a).unwrap();
+        assert!(st.undo_stack.is_empty());
+        assert!(st.redo_stack.is_empty());
+        assert!(!st.dirty);
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(0, 0)).map(String::as_str), Some("FILE_A"));
+
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "TEMP" })).unwrap();
+        st.open_path(&cgrid_b).unwrap();
+        assert!(st.undo_stack.is_empty());
+        assert!(st.redo_stack.is_empty());
+        assert!(!st.dirty);
+
+        std::fs::write(&csv_c, "Name,Val\nAlpha,1\n").unwrap();
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "TEMP2" })).unwrap();
+        st.open_path(&csv_c).unwrap();
+        assert!(st.undo_stack.is_empty());
+        assert!(st.redo_stack.is_empty());
+        assert!(!st.dirty);
+        assert_eq!(st.active_extra().raw_cells.get(&(1, 0)).map(String::as_str), Some("Alpha"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ipc_path_validation_and_sql_safety() {
+        let mut st = StudioState::new_demo();
+        // #4: IPC rejects arbitrary file.open outside recent_files and explicit paths for save/export/import.
+        assert!(st.dispatch_ipc("file.open", json!({ "path": "C:\\tmp\\evil.csv" })).is_err());
+        assert!(st.dispatch_ipc("file.save", json!({ "path": "C:\\tmp\\evil.xlsx" })).is_err());
+        assert!(st.dispatch_ipc("file.export_csv", json!({ "path": "C:\\tmp\\evil.csv" })).is_err());
+        assert!(st.dispatch_ipc("data.import_csv", json!({ "path": "C:\\tmp\\evil.csv" })).is_err());
+        assert!(st.dispatch("file.open", json!({ "path": r"\\host\share\a.xlsx" })).is_err());
+        assert!(st.dispatch("file.open", json!({ "path": "../secret.xlsx" })).is_err());
+        assert!(st.dispatch("file.open", json!({ "path": "C:\\tmp\\notes.txt" })).is_err());
+        assert!(st.dispatch("data.import_csv", json!({ "path": "C:\\tmp\\bad.xlsx" })).is_err());
+
+        // #3: data.sql_run rejects UNC and unscoped external paths.
+        assert!(st.dispatch("data.sql_run", json!({ "query": r"SELECT * FROM '\\host\share\x.csv'" })).is_err());
+        assert!(st.dispatch("data.sql_run", json!({ "query": "SELECT * FROM 'C:\\Windows\\win.ini'" })).is_err());
+        assert!(st.dispatch("data.sql_run", json!({ "query": "SELECT * FROM '../secret.csv'" })).is_err());
+    }
+
+    #[test]
+    fn sparse_csv_export_and_clear_all_avoid_oom() {
+        let dir = std::env::temp_dir().join(format!("cleargrid_sparse_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let csv_path = dir.join("sparse.csv").to_string_lossy().to_string();
+
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        st.active_extra_mut().raw_cells.insert((0, 0), "top".to_owned());
+        st.active_extra_mut().raw_cells.insert((1_048_575, 16_383), "far".to_owned());
+
+        // #5: Export succeeds quickly with populated rows/cols only.
+        st.save_path(&csv_path).unwrap();
+        let text = std::fs::read_to_string(&csv_path).unwrap();
+        assert_eq!(text, "top,\n,far");
+
+        // #5: clear_all over the entire Excel sheet is O(populated).
+        st.dispatch("cell.select", json!({ "row": 0, "col": 0, "rowEnd": 1_048_575, "colEnd": 16_383 })).unwrap();
+        st.dispatch("home.clear_all", json!({})).unwrap();
+        assert!(st.active_extra().raw_cells.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unicode_replace_cyrillic_formula_rewrite_and_fill_down_no_mojibake() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        st.dispatch("sheet.rename", json!({ "oldName": "Sheet1", "newName": "Лист1" })).unwrap();
+
+        // #6: 'İ' changes byte length on to_lowercase() (2 bytes -> 3 bytes).
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "İstanbul İZMİR привет 🚀" })).unwrap();
+        let cnt = st.replace_cells("і", "X", true, false);
+        assert_eq!(cnt, 0);
+        let cnt2 = st.replace_cells("привет", "мир", true, false);
+        assert_eq!(cnt2, 1);
+        assert_eq!(
+            st.active_extra().raw_cells.get(&(0, 0)).map(String::as_str),
+            Some("İstanbul İZMİR мир 🚀")
+        );
+        let cnt3 = st.replace_cells("i\u{0307}stanbul", "City", true, false);
+        assert_eq!(cnt3, 1);
+        assert_eq!(
+            st.active_extra().raw_cells.get(&(0, 0)).map(String::as_str),
+            Some("City İZMİR мир 🚀")
+        );
+
+        // #7: insert_row with Cyrillic sheet name & Cyrillic string literal in formula.
+        st.dispatch("cell.set", json!({ "row": 2, "col": 0, "value": "=Лист1!B5&\"Привет🚀\"" })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 1, "col": 0 })).unwrap();
+        st.dispatch("home.insert_row", json!({})).unwrap();
+        assert_eq!(
+            st.active_extra().raw_cells.get(&(3, 0)).map(String::as_str),
+            Some("=Лист1!B6&\"Привет🚀\"")
+        );
+
+        // #8: fill_down preserves Cyrillic/emoji UTF-8 inside formula & sheet prefix.
+        st.dispatch("cell.set", json!({ "row": 5, "col": 0, "value": "='Лист1'!B6&\"Привет\"" })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 5, "col": 0, "rowEnd": 6, "colEnd": 0 })).unwrap();
+        st.dispatch("home.fill_down", json!({})).unwrap();
+        assert_eq!(
+            st.active_extra().raw_cells.get(&(6, 0)).map(String::as_str),
+            Some("='Лист1'!B7&\"Привет\"")
+        );
+    }
+
+    #[test]
+    fn dirty_revision_invariants_clear_protected_chart_move_and_utf8_messages() {
+        let dir = std::env::temp_dir().join(format!("cleargrid_rev_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("rev.xlsx").to_string_lossy().to_string();
+
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        assert!(!st.dirty);
+
+        // #10-#11, #19-#21: save -> edit -> undo (clean!) -> undo (dirty!) -> redo (clean!) -> branch (dirty!)
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "v1" })).unwrap();
+        st.save_path(&path).unwrap();
+        assert!(!st.dirty);
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "v2" })).unwrap();
+        assert!(st.dirty);
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert!(!st.dirty, "undo back to saved revision must be clean");
+        assert_eq!(st.active_extra().raw_cells.get(&(0, 0)).map(String::as_str), Some("v1"));
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert!(st.dirty, "undo past saved revision must be dirty");
+        assert!(st.active_extra().raw_cells.get(&(0, 0)).is_none());
+        st.dispatch("home.redo", json!({})).unwrap();
+        assert!(!st.dirty, "redo back to saved revision must be clean");
+
+        // No-op commands must not push undo frames or flip dirty.
+        let undo_before = st.undo_stack.len();
+        st.dispatch("cell.select", json!({ "row": 10, "col": 10 })).unwrap();
+        st.dispatch("home.clear_contents", json!({})).unwrap();
+        st.dispatch("home.merge", json!({ "mode": "merge_cells" })).unwrap();
+        st.dispatch("data.filter_clear", json!({})).unwrap();
+        st.dispatch("home.cond_fmt_clear", json!({})).unwrap();
+        st.dispatch("draw.clear", json!({})).unwrap();
+        assert_eq!(st.replace_cells("NONEXISTENT", "X", true, false), 0);
+        assert_eq!(st.undo_stack.len(), undo_before);
+        assert!(!st.dirty);
+
+        // #12: protected sheet blocks clear_all / clear_contents / clear_formats.
+        st.dispatch("review.protect_toggle", json!({})).unwrap();
+        st.dispatch("cell.select", json!({ "row": 0, "col": 0 })).unwrap();
+        assert!(st.dispatch("home.clear_all", json!({})).is_err());
+        assert!(st.dispatch("home.clear_contents", json!({})).is_err());
+        assert!(st.dispatch("home.clear_formats", json!({})).is_err());
+        assert_eq!(st.active_extra().raw_cells.get(&(0, 0)).map(String::as_str), Some("v1"));
+        st.dispatch("review.protect_toggle", json!({})).unwrap();
+
+        // #13: chart_move supports Undo/Redo without deleting the chart.
+        st.dispatch("insert.chart_bar", json!({ "title": "Sales" })).unwrap();
+        let chart_id = st.active_extra().charts[0].id;
+        let orig_x = st.active_extra().charts[0].x;
+        let orig_y = st.active_extra().charts[0].y;
+        st.dispatch("insert.chart_move", json!({ "id": chart_id, "x": 120.0, "y": 80.0 })).unwrap();
+        assert_eq!(st.active_extra().charts[0].x, 120.0);
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert_eq!(st.active_extra().charts.len(), 1, "undo chart_move must not delete chart");
+        assert_eq!(st.active_extra().charts[0].x, orig_x);
+        assert_eq!(st.active_extra().charts[0].y, orig_y);
+        st.dispatch("home.redo", json!({})).unwrap();
+        assert_eq!(st.active_extra().charts[0].x, 120.0);
+        assert_eq!(st.active_extra().charts[0].y, 80.0);
+
+        // #30: dispatch status messages & default symbol are clean UTF-8 (no mojibake).
+        let sort_msg = st.dispatch("data.sort_asc", json!({})).unwrap().message;
+        assert!(sort_msg.contains("A→Z"), "unexpected sort msg: {sort_msg}");
+        let fp_msg = st.dispatch("home.format_painter", json!({})).unwrap().message;
+        assert!(fp_msg.contains("—"), "unexpected format painter msg: {fp_msg}");
+        st.dispatch("cell.select", json!({ "row": 4, "col": 4 })).unwrap();
+        st.dispatch("insert.symbol", json!({})).unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(4, 4)).map(String::as_str), Some("±"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

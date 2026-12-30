@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
-use engine_core::{CellCoord, CellValue, Col0, Row0};
+use engine_core::{CellValue};
 use xlsx_io::{SheetModel, WorkbookPackage};
 
 use crate::csv::{detect_delimiter, infer_csv_value, parse_csv_strict};
@@ -48,6 +48,92 @@ impl std::fmt::Display for SqlError {
 }
 
 impl std::error::Error for SqlError {}
+
+/// Checks whether a path is a UNC or network path (including `\\server\share`,
+/// `\\?\UNC\server\share`, and `//server/share`).
+pub fn is_unc_or_network_path(path: &str) -> bool {
+    let p = path.trim();
+    p.starts_with("\\\\")
+        && (!p.starts_with("\\\\?\\")
+            || p.starts_with("\\\\?\\UNC\\")
+            || p.starts_with("\\\\?\\unc\\"))
+        || p.starts_with("//")
+}
+
+/// Checks whether a SQL `FROM`/`JOIN` external file reference is allowed and resolves it
+/// strictly within `base_dir`. Rejects UNC/network paths, absolute/drive-prefixed paths,
+/// parent traversal (`..`), alternate data streams (`:` in file components), symlinks
+/// escaping `base_dir`, and non-tabular extensions.
+fn resolve_safe_external_path(name: &str, base_dir: Option<&Path>) -> Result<std::path::PathBuf, SqlError> {
+    if name.contains('\0') {
+        return Err(SqlError::Io("invalid path: contains NUL byte".to_owned()));
+    }
+    if is_unc_or_network_path(name) {
+        return Err(SqlError::Io(format!(
+            "blocked UNC/network path in SQL query: '{name}'"
+        )));
+    }
+    let rel = Path::new(name);
+    if rel.is_absolute() {
+        return Err(SqlError::Io(format!(
+            "absolute file paths are not allowed in SQL queries: '{name}'"
+        )));
+    }
+    for comp in rel.components() {
+        match comp {
+            std::path::Component::ParentDir => {
+                return Err(SqlError::Io(format!(
+                    "path traversal ('..') is not allowed in SQL queries: '{name}'"
+                )));
+            }
+            std::path::Component::Prefix(_) | std::path::Component::RootDir => {
+                return Err(SqlError::Io(format!(
+                    "absolute or prefixed paths are not allowed in SQL queries: '{name}'"
+                )));
+            }
+            std::path::Component::Normal(seg) => {
+                if seg.to_string_lossy().contains(':') {
+                    return Err(SqlError::Io(format!(
+                        "invalid path component in SQL query: '{name}'"
+                    )));
+                }
+            }
+            std::path::Component::CurDir => {}
+        }
+    }
+    let ext = rel
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "csv" | "tsv" | "parquet") {
+        return Err(SqlError::Io(format!(
+            "unsupported external file extension in SQL query: '{name}' (allowed: .csv, .tsv, .parquet)"
+        )));
+    }
+    let Some(dir) = base_dir else {
+        return Err(SqlError::Io(format!(
+            "external file access in SQL query requires an explicit safe base directory: '{name}'"
+        )));
+    };
+    let dir_str = dir.to_string_lossy();
+    if is_unc_or_network_path(&dir_str) {
+        return Err(SqlError::Io(
+            "blocked UNC/network base directory for SQL query".to_owned(),
+        ));
+    }
+    let canon_base = std::fs::canonicalize(dir)
+        .map_err(|e| SqlError::Io(format!("invalid SQL base directory: {e}")))?;
+    let joined = dir.join(rel);
+    let canon_target = std::fs::canonicalize(&joined)
+        .map_err(|e| SqlError::Io(format!("cannot open '{name}': {e}")))?;
+    if !canon_target.starts_with(&canon_base) {
+        return Err(SqlError::Io(format!(
+            "external file escapes SQL base directory: '{name}'"
+        )));
+    }
+    Ok(canon_target)
+}
 
 /// Checks whether bytes begin with the Apache Parquet magic header `PAR1`.
 pub fn is_parquet_magic(bytes: &[u8]) -> bool {
@@ -301,6 +387,7 @@ impl SqlTable {
     }
 
     /// Builds a `SqlTable` from a workbook `SheetModel` (row 1 = headers, rows 2..N = data).
+    /// Iterates only populated cells so sparse sheets with far coordinates cannot OOM.
     pub fn from_sheet(sheet: &SheetModel) -> Result<Self, SqlError> {
         if sheet.cells.is_empty() {
             return Ok(Self {
@@ -309,37 +396,45 @@ impl SqlTable {
                 rows: Vec::new(),
             });
         }
-        let mut max_r = 0u32;
-        let mut max_c = 0u32;
-        for coord in sheet.cells.keys() {
-            max_r = max_r.max(coord.row0().get());
-            max_c = max_c.max(coord.col0().get());
-        }
-        let width = (max_c + 1) as usize;
-        let mut columns = Vec::with_capacity(width);
-        for c in 0..width {
-            let raw = cell_to_string(&sheet_cell_value(sheet, 0, c as u32));
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                columns.push(format!("col_{}", c + 1));
-            } else {
-                columns.push(trimmed.to_owned());
-            }
-        }
-        let mut rows = Vec::new();
-        for r in 1..=max_r {
-            let mut row = Vec::with_capacity(width);
-            let mut any_non_empty = false;
-            for c in 0..width {
-                let v = sheet_cell_value(sheet, r, c as u32);
-                if !v.is_empty() {
-                    any_non_empty = true;
+        let mut col_set = std::collections::BTreeSet::new();
+        let mut headers: BTreeMap<u32, String> = BTreeMap::new();
+        let mut data_rows: BTreeMap<u32, BTreeMap<u32, &CellValue>> = BTreeMap::new();
+        for (coord, entry) in &sheet.cells {
+            let r = coord.row0().get();
+            let c = coord.col0().get();
+            col_set.insert(c);
+            if r == 0 {
+                let txt = cell_to_string(&entry.value);
+                let trimmed = txt.trim();
+                if !trimmed.is_empty() {
+                    headers.insert(c, trimmed.to_owned());
                 }
-                row.push(v);
+            } else if !entry.value.is_empty() {
+                data_rows.entry(r).or_default().insert(c, &entry.value);
             }
-            if any_non_empty {
-                rows.push(row);
+        }
+        let col_indices: Vec<u32> = col_set.into_iter().collect();
+        let width = col_indices.len();
+        let columns: Vec<String> = col_indices
+            .iter()
+            .map(|&c| {
+                headers
+                    .remove(&c)
+                    .unwrap_or_else(|| format!("col_{}", c + 1))
+            })
+            .collect();
+        let mut rows = Vec::with_capacity(data_rows.len());
+        for (_, row_map) in data_rows {
+            let mut row = Vec::with_capacity(width);
+            for &c in &col_indices {
+                row.push(
+                    row_map
+                        .get(&c)
+                        .map(|v| (*v).clone())
+                        .unwrap_or(CellValue::Empty),
+                );
             }
+            rows.push(row);
         }
         Ok(Self {
             name: sheet.name.clone(),
@@ -408,23 +503,6 @@ fn read_csv_record(reader: &mut impl BufRead, buf: &mut String) -> Result<bool, 
     let s = String::from_utf8(raw).map_err(|e| SqlError::Io(e.to_string()))?;
     buf.push_str(&s);
     Ok(true)
-}
-
-fn sheet_cell_value(sheet: &SheetModel, r0: u32, c0: u32) -> CellValue {
-    let Ok(row0) = Row0::new(r0) else {
-        return CellValue::Empty;
-    };
-    let Ok(col0) = Col0::new(c0) else {
-        return CellValue::Empty;
-    };
-    let Ok(coord) = CellCoord::from_zero_based(row0, col0) else {
-        return CellValue::Empty;
-    };
-    sheet
-        .cells
-        .get(&coord)
-        .map(|entry| entry.value.clone())
-        .unwrap_or(CellValue::Empty)
 }
 
 #[derive(Debug, Clone)]
@@ -610,7 +688,11 @@ fn execute_sql_internal(
 ) -> Result<SqlResult, SqlError> {
     let q = query.trim().trim_end_matches(';').trim();
     let up = q.to_ascii_uppercase();
-    if !up.starts_with("SELECT ") && !up.starts_with("SELECT\n") && !up.starts_with("SELECT\t") {
+    if !up.starts_with("SELECT ")
+        && !up.starts_with("SELECT\n")
+        && !up.starts_with("SELECT\t")
+        && !up.starts_with("SELECT\r")
+    {
         return Err(SqlError::Syntax("query must start with SELECT".to_owned()));
     }
     let rest = &q[6..];
@@ -897,21 +979,17 @@ fn resolve_table_source(
     if let Some(found) = tables.iter().find(|t| t.name.eq_ignore_ascii_case(name)) {
         return Ok(found.clone());
     }
-    // Check external CSV / TSV / Parquet file paths.
+    // Check external CSV / TSV / Parquet file paths with strict containment checks.
     let lower = name.to_ascii_lowercase();
     let looks_like_file = lower.ends_with(".csv")
         || lower.ends_with(".tsv")
         || lower.ends_with(".parquet")
         || name.contains('/')
-        || name.contains('\\');
-    let candidate = if Path::new(name).is_absolute() {
-        Path::new(name).to_path_buf()
-    } else if let Some(dir) = base_dir {
-        dir.join(name)
-    } else {
-        Path::new(name).to_path_buf()
-    };
-    if looks_like_file || candidate.is_file() {
+        || name.contains('\\')
+        || is_unc_or_network_path(name)
+        || name.contains("..");
+    if looks_like_file {
+        let candidate = resolve_safe_external_path(name, base_dir)?;
         let stem = Path::new(name)
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1472,6 +1550,7 @@ fn find_keyword(haystack: &str, kw: &str) -> Option<usize> {
     let up = haystack.to_ascii_uppercase();
     let ku = kw.to_ascii_uppercase();
     let bytes = up.as_bytes();
+    let kb = ku.as_bytes();
     let mut i = 0usize;
     let mut quote: Option<u8> = None;
     let mut paren = 0i32;
@@ -1503,14 +1582,20 @@ fn find_keyword(haystack: &str, kw: &str) -> Option<usize> {
             i += 1;
             continue;
         }
-        if paren == 0 && up[i..].starts_with(&ku) {
-            let prev_ok = i == 0
-                || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
-            let end = i + ku.len();
-            let next_ok =
-                end >= bytes.len() || !(bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_');
-            if prev_ok && next_ok {
-                return Some(i);
+        if paren == 0 && bytes[i..].starts_with(kb) {
+            let end = i + kb.len();
+            if up.is_char_boundary(i) && up.is_char_boundary(end) {
+                let prev_ok = up[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
+                let next_ok = up[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
+                if prev_ok && next_ok {
+                    return Some(i);
+                }
             }
         }
         i += 1;

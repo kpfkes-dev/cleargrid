@@ -410,12 +410,14 @@ impl StudioState {
             if let Some(b) = parse_range(&rule.range) {
                 let mut mn = f64::INFINITY;
                 let mut mx = f64::NEG_INFINITY;
-                for r in b.0..=b.2 {
-                    for c in b.1..=b.3 {
-                        if let Some(CellValue::Number(n)) = cache.and_then(|m| m.get(&(r, c))) {
-                            if n.is_finite() {
-                                mn = mn.min(*n);
-                                mx = mx.max(*n);
+                if let Some(cm) = cache {
+                    for (&(r, c), val) in cm {
+                        if r >= b.0 && r <= b.2 && c >= b.1 && c <= b.3 {
+                            if let CellValue::Number(n) = val {
+                                if n.is_finite() {
+                                    mn = mn.min(*n);
+                                    mx = mx.max(*n);
+                                }
                             }
                         }
                     }
@@ -507,11 +509,13 @@ impl StudioState {
             let sparkline = m.sparkline_range.as_deref().and_then(|rng| {
                 let (sr0, sc0, sr1, sc1) = parse_range(rng)?;
                 let mut pts = Vec::new();
-                for sr in sr0..=sr1 {
-                    for sc in sc0..=sc1 {
-                        if let Some(CellValue::Number(n)) = cache.and_then(|cm| cm.get(&(sr, sc))) {
-                            if n.is_finite() {
-                                pts.push(*n);
+                if let Some(cm) = cache {
+                    for (&(sr, sc), val) in cm {
+                        if sr >= sr0 && sr <= sr1 && sc >= sc0 && sc <= sc1 {
+                            if let CellValue::Number(n) = val {
+                                if n.is_finite() {
+                                    pts.push(*n);
+                                }
                             }
                         }
                     }

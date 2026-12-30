@@ -86,16 +86,15 @@ impl StudioState {
         if let Some((r0, c0, r1, c1)) = parse_range(trimmed) {
             if let Some(ex) = self.extras.get(sheet) {
                 let mut out = Vec::new();
-                for r in r0..=r1 {
-                    for c in c0..=c1 {
-                        let (disp, _, _, _) = self.format_display(sheet, (r, c));
-                        if !disp.is_empty() {
-                            out.push(disp);
-                        } else if let Some(raw) = ex.raw_cells.get(&(r, c)) {
-                            if !raw.is_empty() {
-                                out.push(raw.clone());
-                            }
-                        }
+                for (&(r, c), raw) in &ex.raw_cells {
+                    if r < r0 || r > r1 || c < c0 || c > c1 {
+                        continue;
+                    }
+                    let (disp, _, _, _) = self.format_display(sheet, (r, c));
+                    if !disp.is_empty() {
+                        out.push(disp);
+                    } else if !raw.is_empty() {
+                        out.push(raw.clone());
                     }
                 }
                 if !out.is_empty() {
