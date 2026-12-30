@@ -7,8 +7,7 @@ impl StudioState {
         payload: &Value,
         _extra_data: &mut Option<Value>,
     ) -> Option<Result<CommandResultDto, String>> {
-        let msg: String;
-        match cmd {
+        let msg: String = match cmd {
             "insert.chart_bar" | "insert.chart_line" | "insert.chart_pie" => {
                 if let Err(e) = self.check_not_protected() {
                     return Some(Err(e));
@@ -47,7 +46,7 @@ impl StudioState {
                     h: 242.0,
                 });
                 self.dirty = true;
-                msg = format!("Inserted {} chart ({})", ctype, range);
+                format!("Inserted {} chart ({})", ctype, range)
             }
             "insert.chart_delete" => {
                 if let Err(e) = self.check_not_protected() {
@@ -59,7 +58,7 @@ impl StudioState {
                     self.active_extra_mut().charts.retain(|c| c.id != id);
                     self.dirty = true;
                 }
-                msg = format!("Deleted chart #{}", id);
+                format!("Deleted chart #{}", id)
             }
             "insert.chart_move" => {
                 if let Err(e) = self.check_not_protected() {
@@ -106,7 +105,7 @@ impl StudioState {
                     }
                     self.dirty = true;
                 }
-                msg = format!("Updated chart #{}", id);
+                format!("Updated chart #{}", id)
             }
             "insert.sparkline" => {
                 if let Err(e) = self.check_not_protected() {
@@ -117,7 +116,7 @@ impl StudioState {
                 self.push_undo();
                 self.active_extra_mut().meta.entry((r, c)).or_default().sparkline_range = Some(rng.clone());
                 self.dirty = true;
-                msg = format!("Inserted sparkline ({}) at {}", rng, addr_a1(r, c));
+                format!("Inserted sparkline ({}) at {}", rng, addr_a1(r, c))
             }
             "insert.checkbox" => {
                 if let Err(e) = self.check_not_protected() {
@@ -140,7 +139,7 @@ impl StudioState {
                 }
                 self.dirty = true;
                 self.recalc_all();
-                msg = format!("Inserted checkbox at {}", range_a1(r0, c0, r1, c1));
+                format!("Inserted checkbox at {}", range_a1(r0, c0, r1, c1))
             }
             "insert.link" => {
                 if let Err(e) = self.check_not_protected() {
@@ -159,7 +158,7 @@ impl StudioState {
                 m.underline = true;
                 self.active_extra_mut().raw_cells.insert((r, c), text);
                 self.dirty = true;
-                msg = format!("Inserted link {}", url);
+                format!("Inserted link {}", url)
             }
             "insert.symbol" => {
                 if let Err(e) = self.check_not_protected() {
@@ -171,7 +170,7 @@ impl StudioState {
                 let cur = self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default();
                 self.active_extra_mut().raw_cells.insert((r, c), format!("{}{}", cur, sym));
                 self.dirty = true;
-                msg = format!("Inserted symbol {}", sym);
+                format!("Inserted symbol {}", sym)
             }
             "insert.header_footer" => {
                 if let Some(h) = payload.get("header").and_then(Value::as_str) {
@@ -180,7 +179,7 @@ impl StudioState {
                 if let Some(f) = payload.get("footer").and_then(Value::as_str) {
                     self.settings.footer_text = f.to_owned();
                 }
-                msg = "Updated header / footer".to_owned();
+                "Updated header / footer".to_owned()
             }
             "insert.sheet" => {
                 self.push_undo();
@@ -201,15 +200,15 @@ impl StudioState {
                 self.sel_r1 = 0;
                 self.sel_c1 = 0;
                 self.dirty = true;
-                msg = format!("Added sheet {}", name);
+                format!("Added sheet {}", name)
             }
             "draw.tool" => {
                 self.draw_tool = payload.get("tool").and_then(Value::as_str).unwrap_or("select").to_owned();
-                msg = format!("Draw tool: {}", self.draw_tool);
+                format!("Draw tool: {}", self.draw_tool)
             }
             "draw.color" => {
                 self.draw_color = payload.get("color").and_then(Value::as_str).unwrap_or("#0F7643").to_owned();
-                msg = format!("Ink color: {}", self.draw_color);
+                format!("Ink color: {}", self.draw_color)
             }
             "draw.stroke_add" => {
                 if let Err(e) = self.check_not_protected() {
@@ -238,7 +237,7 @@ impl StudioState {
                     self.active_extra_mut().strokes.push(DrawingStrokeDto { id, tool, color, width, points: pts });
                     self.dirty = true;
                 }
-                msg = "Added ink stroke".to_owned();
+                "Added ink stroke".to_owned()
             }
             "draw.clear" => {
                 if let Err(e) = self.check_not_protected() {
@@ -249,7 +248,7 @@ impl StudioState {
                     self.active_extra_mut().strokes.clear();
                     self.dirty = true;
                 }
-                msg = "Cleared all ink strokes".to_owned();
+                "Cleared all ink strokes".to_owned()
             }
             "page.orientation" => {
                 let next = payload
@@ -258,15 +257,15 @@ impl StudioState {
                     .map(str::to_owned)
                     .unwrap_or_else(|| if self.settings.page_orientation == "portrait" { "landscape" } else { "portrait" }.to_owned());
                 self.settings.page_orientation = next.clone();
-                msg = format!("Orientation: {}", next);
+                format!("Orientation: {}", next)
             }
             "page.size" => {
                 self.settings.page_size = payload.get("value").and_then(Value::as_str).unwrap_or("A4").to_owned();
-                msg = format!("Paper size: {}", self.settings.page_size);
+                format!("Paper size: {}", self.settings.page_size)
             }
             "page.margins" => {
                 self.settings.page_margins = payload.get("value").and_then(Value::as_str).unwrap_or("normal").to_owned();
-                msg = format!("Margins: {}", self.settings.page_margins);
+                format!("Margins: {}", self.settings.page_margins)
             }
             "page.print_area" => {
                 let rng = payload
@@ -278,32 +277,32 @@ impl StudioState {
                         range_a1(b.0, b.1, b.2, b.3)
                     });
                 self.settings.print_area = rng.clone();
-                msg = format!("Print Area set to {}", rng);
+                format!("Print Area set to {}", rng)
             }
             "page.scale" => {
                 let sc = payload.get("value").and_then(Value::as_u64).unwrap_or(100).clamp(25, 200) as u16;
                 self.settings.page_scale = sc;
-                msg = format!("Print scale {}%", sc);
+                format!("Print scale {}%", sc)
             }
             "view.mode" => {
                 self.settings.view_mode = payload.get("mode").and_then(Value::as_str).unwrap_or("normal").to_owned();
-                msg = format!("View mode: {}", self.settings.view_mode);
+                format!("View mode: {}", self.settings.view_mode)
             }
             "view.gridlines" => {
                 self.settings.show_gridlines = !self.settings.show_gridlines;
-                msg = format!("Gridlines {}", if self.settings.show_gridlines { "ON" } else { "OFF" });
+                format!("Gridlines {}", if self.settings.show_gridlines { "ON" } else { "OFF" })
             }
             "view.headings" => {
                 self.settings.show_headings = !self.settings.show_headings;
-                msg = format!("Headings {}", if self.settings.show_headings { "ON" } else { "OFF" });
+                format!("Headings {}", if self.settings.show_headings { "ON" } else { "OFF" })
             }
             "view.formula_bar" => {
                 self.settings.show_formula_bar = !self.settings.show_formula_bar;
-                msg = format!("Formula bar {}", if self.settings.show_formula_bar { "ON" } else { "OFF" });
+                format!("Formula bar {}", if self.settings.show_formula_bar { "ON" } else { "OFF" })
             }
             "view.ruler" => {
                 self.settings.show_ruler = !self.settings.show_ruler;
-                msg = format!("Ruler {}", if self.settings.show_ruler { "ON" } else { "OFF" });
+                format!("Ruler {}", if self.settings.show_ruler { "ON" } else { "OFF" })
             }
             "view.freeze_top_row" => {
                 if (self.active_extra().freeze_rows, self.active_extra().freeze_cols) != (1, 0) {
@@ -312,7 +311,7 @@ impl StudioState {
                     self.active_extra_mut().freeze_cols = 0;
                     self.dirty = true;
                 }
-                msg = "Froze top row".to_owned();
+                "Froze top row".to_owned()
             }
             "view.freeze_first_col" => {
                 if (self.active_extra().freeze_rows, self.active_extra().freeze_cols) != (0, 1) {
@@ -321,7 +320,7 @@ impl StudioState {
                     self.active_extra_mut().freeze_cols = 1;
                     self.dirty = true;
                 }
-                msg = "Froze first column".to_owned();
+                "Froze first column".to_owned()
             }
             "view.freeze_panes" => {
                 let r = self.active_row;
@@ -332,7 +331,7 @@ impl StudioState {
                     self.active_extra_mut().freeze_cols = c;
                     self.dirty = true;
                 }
-                msg = format!("Froze panes at {}", addr_a1(r, c));
+                format!("Froze panes at {}", addr_a1(r, c))
             }
             "view.unfreeze" => {
                 if (self.active_extra().freeze_rows, self.active_extra().freeze_cols) != (0, 0) {
@@ -341,12 +340,12 @@ impl StudioState {
                     self.active_extra_mut().freeze_cols = 0;
                     self.dirty = true;
                 }
-                msg = "Unfroze panes".to_owned();
+                "Unfroze panes".to_owned()
             }
             "view.zoom" => {
                 let z = payload.get("value").and_then(Value::as_u64).unwrap_or(100).clamp(50, 200) as u16;
                 self.zoom = z;
-                msg = format!("Zoom {}%", z);
+                format!("Zoom {}%", z)
             }
             "view.theme" => {
                 let next = payload
@@ -357,7 +356,7 @@ impl StudioState {
                 let _ = ThemeMode::parse(&next);
                 self.settings.theme = next.clone();
                 self.persist_settings();
-                msg = format!("Theme: {}", next);
+                format!("Theme: {}", next)
             }
             "sheet.select" => {
                 let name = payload.get("name").and_then(Value::as_str).unwrap_or("");
@@ -369,7 +368,7 @@ impl StudioState {
                 self.trace_dependents.clear();
                 self.trace_mode = "none".to_owned();
                 self.sync_pivot_to_active_sheet();
-                msg = format!("Switched to {}", name);
+                format!("Switched to {}", name)
             }
             "sheet.rename" => {
                 let old = payload.get("oldName").and_then(Value::as_str).unwrap_or(&self.active_sheet).to_owned();
@@ -396,7 +395,7 @@ impl StudioState {
                 self.rewrite_sheet_name_refs(&old, &new_name);
                 self.dirty = true;
                 self.recalc_all();
-                msg = format!("Renamed {} to {}", old, new_name);
+                format!("Renamed {} to {}", old, new_name)
             }
             "sheet.delete" => {
                 let name = payload.get("name").and_then(Value::as_str).unwrap_or(&self.active_sheet).to_owned();
@@ -411,7 +410,7 @@ impl StudioState {
                     self.active_sheet = self.sheets_order[0].clone();
                 }
                 self.dirty = true;
-                msg = format!("Deleted sheet {}", name);
+                format!("Deleted sheet {}", name)
             }
             "sheet.move" => {
                 let name = payload.get("name").and_then(Value::as_str).unwrap_or(&self.active_sheet).to_owned();
@@ -425,7 +424,7 @@ impl StudioState {
                         self.dirty = true;
                     }
                 }
-                msg = format!("Moved sheet {}", name);
+                format!("Moved sheet {}", name)
             }
             "settings.save" => {
                 if let Some(v) = payload.get("theme").and_then(Value::as_str) { self.settings.theme = ThemeMode::parse(v).as_str().to_owned(); }
@@ -479,7 +478,7 @@ impl StudioState {
                     self.settings.hidden_qat_items = arr.iter().filter_map(Value::as_str).map(str::to_owned).collect();
                 }
                 self.persist_settings();
-                msg = "Options saved".to_owned();
+                "Options saved".to_owned()
             }
             "settings.language" => {
                 let code = payload.get("code").and_then(Value::as_str).unwrap_or("en");
@@ -488,7 +487,7 @@ impl StudioState {
                 }
                 self.settings.language = code.to_owned();
                 self.persist_settings();
-                msg = format!("Language set to {}", code);
+                format!("Language set to {}", code)
             }
             "settings.reset" => {
                 let prev = self.settings.recorded_steps.clone();
@@ -549,10 +548,10 @@ impl StudioState {
                 };
                 self.settings = fresh.settings;
                 self.persist_settings();
-                msg = "Options reset to defaults".to_owned();
+                "Options reset to defaults".to_owned()
             }
             _ => return None,
-        }
+        };
         Some(self.finish_cmd(msg, None))
     }
 }
