@@ -320,10 +320,24 @@ pub(super) fn parse_chart_xml(
     if validate_xml_safety(xml).is_err() {
         return None;
     }
-    let chart_type = if xml.contains("<c:lineChart>") {
+    let chart_type = if xml.contains("<c:doughnutChart>") {
+        6
+    } else if xml.contains("<c:areaChart>") {
+        5
+    } else if xml.contains("<c:scatterChart>") {
+        7
+    } else if xml.contains("<c:lineChart>") {
         1
     } else if xml.contains("<c:pieChart>") {
         2
+    } else if xml.contains("<c:barChart>") {
+        if xml.contains("<c:barDir val=\"bar\"") {
+            4
+        } else if xml.contains("<c:grouping val=\"stacked\"") || xml.contains("<c:grouping val=\"percentStacked\"") {
+            3
+        } else {
+            0
+        }
     } else {
         0
     };
@@ -1162,6 +1176,29 @@ pub(super) fn build_chart_xml(
         ),
         2 => format!(
             "<c:pieChart><c:varyColors val=\"1\"/>{ser_xml}</c:pieChart>"
+        ),
+        3 => format!(
+            "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"stacked\"/>{ser_xml}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+        ),
+        4 => format!(
+            "<c:barChart><c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/>{ser_xml}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"1\"/></c:valAx>"
+        ),
+        5 => format!(
+            "<c:areaChart><c:grouping val=\"standard\"/>{ser_xml}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:areaChart>\
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+        ),
+        6 => format!(
+            "<c:doughnutChart><c:varyColors val=\"1\"/>{ser_xml}<c:holeSize val=\"50\"/></c:doughnutChart>"
+        ),
+        7 => format!(
+            "<c:scatterChart><c:scatterStyle val=\"lineMarker\"/>{ser_xml}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:scatterChart>\
+<c:valAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:valAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
         ),
         _ => format!(
             "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/>{ser_xml}<c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\

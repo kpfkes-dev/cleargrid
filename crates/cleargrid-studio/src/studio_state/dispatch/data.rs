@@ -10,6 +10,7 @@ impl StudioState {
         let msg: String;
         match cmd {
             "insert.pivot" | "data.pivot_config" => {
+                self.push_undo();
                 if let Some(rf) = payload.get("rowField").and_then(Value::as_str) {
                     self.pivot.row_field = rf.to_owned();
                 }
@@ -260,11 +261,29 @@ impl StudioState {
             }
             "data.goal_seek" => {
                 let target_addr = payload.get("targetCell").and_then(Value::as_str).unwrap_or("C8");
-                let target_val = payload.get("targetValue").and_then(Value::as_f64).unwrap_or(400.0);
+                let target_val = match payload.get("targetValue") {
+                    None => 400.0,
+                    Some(v) => {
+                        let parsed = v
+                            .as_f64()
+                            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<f64>().ok()));
+                        match parsed {
+                            Some(n) if n.is_finite() => n,
+                            _ => {
+                                return Some(Err(
+                                    "Invalid target value for Goal Seek (must be a finite number)"
+                                        .to_owned(),
+                                ));
+                            }
+                        }
+                    }
+                };
                 let changing_addr = payload.get("changingCell").and_then(Value::as_str).unwrap_or("C2");
                 let (Some(t_rc), Some(c_rc)) = (parse_a1(target_addr), parse_a1(changing_addr)) else {
                     return Some(Err("Invalid cell reference for Goal Seek".to_owned()));
                 };
+                let prev_dirty = self.dirty;
+                let prev_redo = self.redo_stack.clone();
                 self.push_undo();
                 let orig = self.active_extra().raw_cells.get(&c_rc).cloned().unwrap_or_else(|| "0".to_owned());
                 let x0 = orig.parse::<f64>().unwrap_or(0.0);
@@ -278,15 +297,26 @@ impl StudioState {
                 };
                 let sol = analytics_solver::goal_seek(|x| eval_at(x), target_val, x0, 1e-6, 100);
                 match sol {
-                    Ok(res) => {
+                    Ok(res) if res.is_finite() => {
                         let rounded = (res * 10000.0).round() / 10000.0;
                         self.active_extra_mut().raw_cells.insert(c_rc, format!("{}", rounded));
                         self.dirty = true;
                         self.recalc_all();
                         msg = format!("Goal Seek converged: {} = {}", changing_addr, rounded);
                     }
+                    Ok(_) => {
+                        self.active_extra_mut().raw_cells.insert(c_rc, orig);
+                        self.undo_stack.pop();
+                        self.redo_stack = prev_redo;
+                        self.dirty = prev_dirty;
+                        self.recalc_all();
+                        return Some(Err("Goal Seek failed: non-finite solution".to_owned()));
+                    }
                     Err(e) => {
                         self.active_extra_mut().raw_cells.insert(c_rc, orig);
+                        self.undo_stack.pop();
+                        self.redo_stack = prev_redo;
+                        self.dirty = prev_dirty;
                         self.recalc_all();
                         return Some(Err(format!("Goal Seek failed: {:?}", e)));
                     }
@@ -452,6 +482,7 @@ impl StudioState {
                 if query.is_empty() {
                     return Some(Err("SQL query text is required.".to_owned()));
                 }
+                self.push_undo();
                 if let Some(existing) = self
                     .sql_queries
                     .iter_mut()
@@ -479,11 +510,11 @@ impl StudioState {
                 if name.is_empty() {
                     return Some(Err("SQL query name is required.".to_owned()));
                 }
-                let before = self.sql_queries.len();
-                self.sql_queries.retain(|q| !q.name.eq_ignore_ascii_case(name));
-                if self.sql_queries.len() == before {
+                if !self.sql_queries.iter().any(|q| q.name.eq_ignore_ascii_case(name)) {
                     return Some(Err(format!("SQL query not found: '{}'", name)));
                 }
+                self.push_undo();
+                self.sql_queries.retain(|q| !q.name.eq_ignore_ascii_case(name));
                 self.dirty = true;
                 msg = format!("Deleted SQL query '{}'", name);
             }

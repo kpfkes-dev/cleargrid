@@ -4,10 +4,13 @@ import { findDvRule } from "./data_validation.js";
 
 export const HEAD_W = 38;
 export const THEAD_H = 22;
+export const MAX_EXCEL_ROWS = 1048576;
+export const MAX_EXCEL_COLS = 16384;
+export const MAX_SIZER_PX = 30000000;
 
 let cachedSnap = null;
 let cachedScale = -1;
-let cachedHeadW = -1;
+let cachedShowHeadings = null;
 let cachedGeo = null;
 let cachedTokensKey = "";
 let cachedTokens = null;
@@ -158,19 +161,26 @@ export function buildRowMetrics(s, hiddenRows, numRows, scale) {
 
 export function buildGeometry(s) {
   const showHeadings = !(s.settings && s.settings.showHeadings === false);
-  const headW = showHeadings ? HEAD_W : 0;
   const theadH = showHeadings ? THEAD_H : 0;
   const scale = Math.max(0.05, (s.zoom || 100) / 100);
   const preview = state.colResizePreview;
 
-  if (!preview && cachedGeo && cachedSnap === s && cachedScale === scale && cachedHeadW === headW) {
+  if (!preview && cachedGeo && cachedSnap === s && cachedScale === scale && cachedShowHeadings === showHeadings) {
     return cachedGeo;
   }
 
   const hiddenRows = new Set(s.hiddenRows || []);
   const hiddenCols = new Set(s.hiddenCols || []);
-  let maxDataRow = s.activeRow || 0;
-  let maxDataCol = s.activeCol || 0;
+  const clampRow = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(MAX_EXCEL_ROWS - 1, Math.floor(n))) : 0;
+  };
+  const clampCol = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(MAX_EXCEL_COLS - 1, Math.floor(n))) : 0;
+  };
+  let maxDataRow = clampRow(s.activeRow || 0);
+  let maxDataCol = clampCol(s.activeCol || 0);
   const cells = s.cells || [];
   const map = new Map();
   const rowHasSubtotal = new Set();
@@ -202,6 +212,9 @@ export function buildGeometry(s) {
 
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i];
+    if (!Number.isInteger(c.row) || !Number.isInteger(c.col) || c.row < 0 || c.col < 0 || c.row >= MAX_EXCEL_ROWS || c.col >= MAX_EXCEL_COLS) {
+      continue;
+    }
     if (c.row > maxDataRow) maxDataRow = c.row;
     if (c.col > maxDataCol) maxDataCol = c.col;
     map.set(`${c.row}:${c.col}`, c);
@@ -212,8 +225,10 @@ export function buildGeometry(s) {
       const rs = Math.max(1, Number(c.mergedSpan[0]) || 1);
       const cs = Math.max(1, Number(c.mergedSpan[1]) || 1);
       if (rs > 1 || cs > 1) {
-        const spanCells = rs * cs;
-        const reg = { r0: c.row, c0: c.col, r1: c.row + rs - 1, c1: c.col + cs - 1, origin: c };
+        const r1 = Math.min(MAX_EXCEL_ROWS - 1, c.row + rs - 1);
+        const c1 = Math.min(MAX_EXCEL_COLS - 1, c.col + cs - 1);
+        const spanCells = (r1 - c.row + 1) * (c1 - c.col + 1);
+        const reg = { r0: c.row, c0: c.col, r1, c1, origin: c };
         mergeOrigins.set(`${c.row}:${c.col}`, reg);
         if (spanCells <= MAX_EXPANDED_MERGE_CELLS) {
           if (reg.r1 > maxDataRow) maxDataRow = reg.r1;
@@ -230,8 +245,10 @@ export function buildGeometry(s) {
     }
   }
 
-  const numRows = Math.max(1000, maxDataRow + 50);
-  const numCols = Math.max(50, maxDataCol + 8);
+  const numRows = Math.min(MAX_EXCEL_ROWS, Math.max(1000, maxDataRow + 50));
+  const numCols = Math.min(MAX_EXCEL_COLS, Math.max(50, maxDataCol + 8));
+  const rowDigits = String(numRows).length;
+  const headW = showHeadings ? Math.max(HEAD_W, Math.round(rowDigits * 7.5 + 14)) : 0;
   const freezeRows = Math.max(0, Math.min(s.freezeRows || 0, numRows));
   const freezeCols = Math.max(0, Math.min(s.freezeCols || 0, numCols));
 
@@ -326,7 +343,7 @@ export function buildGeometry(s) {
   if (!preview) {
     cachedSnap = s;
     cachedScale = scale;
-    cachedHeadW = headW;
+    cachedShowHeadings = showHeadings;
     cachedGeo = geo;
   }
   return geo;

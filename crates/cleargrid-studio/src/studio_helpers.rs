@@ -2,6 +2,9 @@
 
 use engine_core::{CellCoord, CellError, CellValue};
 
+pub const MAX_EXCEL_ROWS: u32 = 1_048_576;
+pub const MAX_EXCEL_COLS: u32 = 16_384;
+
 pub fn col_to_letters(mut col: u32) -> String {
     let mut out = String::new();
     col += 1;
@@ -32,7 +35,7 @@ pub fn letters_to_col(s: &str) -> Option<u32> {
 }
 
 pub fn addr_a1(row: u32, col: u32) -> String {
-    format!("{}{}", col_to_letters(col), row + 1)
+    format!("{}{}", col_to_letters(col), row.saturating_add(1))
 }
 
 pub fn parse_a1(token: &str) -> Option<(u32, u32)> {
@@ -58,6 +61,9 @@ pub fn parse_a1(token: &str) -> Option<(u32, u32)> {
     }
     let col = letters_to_col(&col_part)?;
     let row = row_part.parse::<u32>().ok()?.checked_sub(1)?;
+    if row >= MAX_EXCEL_ROWS || col >= MAX_EXCEL_COLS {
+        return None;
+    }
     Some((row, col))
 }
 
@@ -334,12 +340,21 @@ pub fn format_serial_date_with_system(serial: f64, date1904: bool) -> String {
 }
 
 fn serial_to_ymd_with_system(serial: f64, date1904: bool) -> Option<(i64, u64, u64, usize)> {
-    let raw_days = serial.floor() as i64;
+    const MAX_SERIAL_1900: i64 = 2_958_465; // 9999-12-31
+    if !serial.is_finite() {
+        return None;
+    }
+    let floored = serial.floor();
+    if floored < 0.0 || floored > MAX_SERIAL_1900 as f64 {
+        return None;
+    }
+    let raw_days = floored as i64;
     let days = if date1904 {
-        if raw_days < 0 {
+        let d = raw_days.checked_add(1462)?;
+        if d > MAX_SERIAL_1900 {
             return None;
         }
-        raw_days.checked_add(1462)?
+        d
     } else {
         if raw_days <= 0 {
             return None;

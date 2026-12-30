@@ -1096,7 +1096,7 @@ mod tests {
             Some(&engine_core::CellValue::Number(0.0))
         );
 
-        // Regression #4: giant merge (A1:XFD1048576) is dropped safely without OOM.
+        // Full-sheet merge (A1:XFD1048576) is preserved safely as bounds without expanding cells / OOM.
         let mut pkg = xlsx_io::WorkbookPackage::new(
             xlsx_io::PackageKind::Xlsx,
             engine_core::DateSystem::Date1900,
@@ -1105,7 +1105,7 @@ mod tests {
         sheet.merges.push("A1:XFD1048576".to_owned());
         pkg.sheets.push(sheet);
         st.from_workbook_package(&pkg);
-        assert!(st.extras.get("Big").unwrap().merged.is_empty());
+        assert_eq!(st.extras.get("Big").unwrap().merged, vec![(0, 0, 1_048_575, 16_383)]);
     }
 
     #[test]
@@ -1690,5 +1690,187 @@ mod tests {
             assert!(!title.is_empty(), "empty title for {lang}");
             assert!(body.contains("Budget.xlsx"), "missing file name for {lang}: {body}");
         }
+    }
+
+    #[test]
+    fn coordinate_bounds_reject_out_of_excel_range() {
+        use crate::studio_helpers::{addr_a1, parse_a1};
+        assert!(parse_a1("A1").is_some());
+        assert_eq!(parse_a1("XFD1048576"), Some((1_048_575, 16_383)));
+        assert!(parse_a1("XFE1").is_none());
+        assert!(parse_a1("A1048577").is_none());
+        assert!(parse_a1("A4294967296").is_none());
+        assert_eq!(addr_a1(u32::MAX, 0), format!("A{}", u32::MAX));
+
+        let mut st = StudioState::new_demo();
+        assert!(st.dispatch("cell.select", json!({ "row": 1_048_576, "col": 0 })).is_err());
+        assert!(st.dispatch("cell.select", json!({ "row": 0, "col": 16_384 })).is_err());
+        assert!(st.dispatch("cell.set", json!({ "row": 0, "col": 16_384, "value": "x" })).is_err());
+        assert!(st.dispatch("home.insert_row", json!({ "row": 1_048_576 })).is_err());
+    }
+
+    #[test]
+    fn undo_restores_sql_pivot_strokes_sheet_move_and_dirty() {
+        let mut st = StudioState::new_demo();
+        st.dirty = false;
+        let orig_sheets = st.sheets_order.clone();
+
+        // draw.stroke_add
+        st.dispatch("draw.stroke_add", json!({ "points": [[1.0, 2.0], [10.0, 20.0]] })).unwrap();
+        assert_eq!(st.active_extra().strokes.len(), 1);
+        assert!(st.dirty);
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert!(st.active_extra().strokes.is_empty());
+        assert!(!st.dirty);
+
+        // data.sql_save & data.sql_delete
+        st.dispatch("data.sql_save", json!({ "name": "q1", "targetSheet": "SQL", "query": "SELECT * FROM Sheet1" })).unwrap();
+        assert_eq!(st.sql_queries.len(), 1);
+        st.dispatch("data.sql_delete", json!({ "name": "q1" })).unwrap();
+        assert!(st.sql_queries.is_empty());
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert_eq!(st.sql_queries.len(), 1);
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert!(st.sql_queries.is_empty());
+        assert!(!st.dirty);
+
+        // sheet.move
+        st.dispatch("insert.sheet", json!({})).unwrap();
+        let after_insert = st.sheets_order.clone();
+        let moved_name = after_insert.last().unwrap().clone();
+        st.dispatch("sheet.move", json!({ "name": moved_name, "delta": -1 })).unwrap();
+        assert_ne!(st.sheets_order, after_insert);
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert_eq!(st.sheets_order, after_insert);
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert_eq!(st.sheets_order, orig_sheets);
+
+        // insert.pivot
+        st.dispatch("insert.pivot", json!({ "aggregation": "count" })).unwrap();
+        assert!(st.pivot.open);
+        assert_eq!(st.pivot.aggregation, "count");
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert!(!st.pivot.open);
+    }
+
+    #[test]
+    fn recent_files_skip_exists_probe_on_unc_paths() {
+        let mut probed = Vec::new();
+        let raw = "0\tNet.xlsx\t\\\\nonexistent-host.invalid\\share\\Net.xlsx\n\
+                   1\tLongUnc.xlsx\t\\\\?\\UNC\\server\\share\\LongUnc.xlsx\n\
+                   0\tPosixUnc.xlsx\t//server/share/PosixUnc.xlsx\n\
+                   0\tMissing.xlsx\tC:\\definitely_missing_local.xlsx\n\
+                   0\tPresent.xlsx\tC:\\present_local.xlsx\n";
+        let items = StudioState::parse_recent_files_with_probe(raw, |p| {
+            probed.push(p.to_owned());
+            p.ends_with("present_local.xlsx")
+        });
+        assert_eq!(items.len(), 4);
+        assert_eq!(probed.len(), 2);
+        assert!(probed.iter().all(|p| !p.starts_with("\\\\") && !p.starts_with("//")));
+    }
+
+    #[test]
+    fn large_merge_and_all_chart_types_roundtrip() {
+        use engine_core::{CellRange1, Col1, DateSystem, Row1};
+        use xlsx_io::{PackageKind, SheetChartSpec, SheetModel, WorkbookPackage};
+
+        let mut pkg = WorkbookPackage::new(PackageKind::Xlsx, DateSystem::Date1900);
+        let mut sh = SheetModel::new("Sheet1");
+        sh.merges.push("A1:XFD1048576".to_owned());
+        let chart_range = CellRange1::new(Row1::MIN, Col1::MIN, Row1::new(4).unwrap(), Col1::new(2).unwrap());
+        for (i, t) in (0u8..=7u8).enumerate() {
+            sh.charts.push(SheetChartSpec {
+                title: format!("C{i}"),
+                chart_type: t,
+                range: chart_range,
+                pos_x: 10.0,
+                pos_y: 10.0,
+                width: 300.0,
+                height: 200.0,
+            });
+        }
+        pkg.sheets.push(sh);
+
+        let bytes = xlsx_io::write_package(&pkg).unwrap();
+        let reopened_pkg = xlsx_io::read_package(&bytes, &xlsx_io::ZipLimits::default()).unwrap();
+        let mut st = StudioState::new_demo();
+        st.from_workbook_package(&reopened_pkg);
+
+        // #18: Full-sheet merge survives import & re-export.
+        assert_eq!(st.active_extra().merged, vec![(0, 0, 1_048_575, 16_383)]);
+        let exported = st.to_workbook_package();
+        assert_eq!(exported.sheets[0].merges, vec!["A1:XFD1048576".to_owned()]);
+
+        // #31: All 8 chart types survive round-trip.
+        let types: Vec<&str> = st.active_extra().charts.iter().map(|c| c.chart_type.as_str()).collect();
+        assert_eq!(
+            types,
+            vec!["bar", "line", "pie", "stacked_bar", "hbar", "area", "doughnut", "scatter"]
+        );
+        let re_types: Vec<u8> = exported.sheets[0].charts.iter().map(|c| c.chart_type).collect();
+        assert_eq!(re_types, vec![0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn date_overflow_goal_seek_nan_and_insert_row_shifts_metadata() {
+        use crate::studio_helpers::format_serial_date_with_system;
+        // #27b: Huge serial produces #NUM! instead of overflowing.
+        assert_eq!(format_serial_date_with_system(1e20, false), "#NUM!");
+        assert_eq!(format_serial_date_with_system(1e20, true), "#NUM!");
+
+        // #27c: goal_seek rejects "NaN" before touching undo/redo/dirty.
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        st.dirty = false;
+        st.undo_stack.clear();
+        assert!(st.dispatch("data.goal_seek", json!({ "targetCell": "A1", "targetValue": "NaN", "changingCell": "B1" })).is_err());
+        assert!(st.undo_stack.is_empty());
+        assert!(!st.dirty);
+
+        // #27d: insert_row shifts merged, filter_range, and data_validations.
+        let ex = st.active_extra_mut();
+        ex.merged.push((2, 0, 4, 2));
+        ex.filter_range = Some((2, 0, 6, 2));
+        ex.data_validations.push(crate::dto::DataValidationDto {
+            range: "A3:C5".to_owned(),
+            kind: "list".to_owned(),
+            operator: "between".to_owned(),
+            formula1: "a,b".to_owned(),
+            formula2: String::new(),
+            show_dropdown: true,
+            error_title: String::new(),
+            error_message: String::new(),
+            allow_blank: true,
+        });
+        st.dispatch("home.insert_row", json!({ "row": 1 })).unwrap();
+        let ex = st.active_extra();
+        assert_eq!(ex.merged, vec![(3, 0, 5, 2)]);
+        assert_eq!(ex.filter_range, Some((3, 0, 7, 2)));
+        assert_eq!(ex.data_validations[0].range, "A4:C6");
+    }
+
+    #[test]
+    fn detect_cycle_from_is_linear_on_diamond_dag_and_finds_cycles() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        let sh = st.active_sheet.clone();
+        {
+            let ex = st.extras.get_mut(&sh).unwrap();
+            ex.raw_cells.clear();
+            // 120-layer diamond DAG would be 2^120 paths without O(V+E) 3-color DFS.
+            for r in 0..120u32 {
+                let next = r + 2;
+                ex.raw_cells.insert((r, 0), format!("=A{next}+B{next}"));
+                ex.raw_cells.insert((r, 1), format!("=A{next}+B{next}"));
+            }
+            ex.raw_cells.insert((120, 0), "1".to_owned());
+            ex.raw_cells.insert((120, 1), "2".to_owned());
+        }
+        assert!(!st.detect_cycle_from(&sh, (0, 0)));
+
+        // Introduce a cycle at layer 50 back to A1.
+        st.extras.get_mut(&sh).unwrap().raw_cells.insert((50, 0), "=A1".to_owned());
+        assert!(st.detect_cycle_from(&sh, (0, 0)));
     }
 }

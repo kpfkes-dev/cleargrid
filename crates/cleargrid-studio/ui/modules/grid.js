@@ -1,6 +1,6 @@
 // ClearGrid Studio — Virtualized grid shell, ruler ticks, floating charts, and freeze-clipped trace/copy overlay
-import { state, esc, ic, t, renderChartSvg } from "./state.js";
-import { getGridGeometry, getCellViewportRect } from "./canvas_geometry.js";
+import { state, esc, ic, t, renderChartSvg, safeCssColor } from "./state.js";
+import { MAX_SIZER_PX, getGridGeometry, getCellViewportRect } from "./canvas_geometry.js";
 
 export function computeColWindow(scrollLeft, viewW, colLeft, colWArr, numCols, freezeCols, overscanCols) {
   const fCols = Math.max(0, Math.min(freezeCols || 0, numCols));
@@ -22,8 +22,8 @@ export function computeColWindow(scrollLeft, viewW, colLeft, colWArr, numCols, f
   return { cStart, cEnd, leftSpacerW, rightSpacerW, frozenEndX };
 }
 
-export function buildRulerTicksHtml(s, totalTableW, rowMetrics, scale, scrollLeft, scrollTop, viewW, viewH) {
-  const headW = s.settings.showHeadings ? 38 : 0;
+export function buildRulerTicksHtml(s, totalTableW, rowMetrics, scale, scrollLeft, scrollTop, viewW, viewH, customHeadW) {
+  const headW = s.settings.showHeadings ? (customHeadW != null ? customHeadW : 38) : 0;
   const theadH = s.settings.showHeadings ? 22 : 0;
   const minorStep = 20;
   const majorStep = 100;
@@ -86,7 +86,7 @@ export function renderGrid() {
   state.lastCEnd = cw.cEnd;
   state.virtualMeta = { numRows, numCols, totalTableW, rowH: rowMetrics.baseH, rowMetrics, overscanRows: 0, overscanCols: 0, freezeCols, hiddenCols, colWArr: g.colWArr, colLeft: g.colLeft, scale };
 
-  const rulerTicks = buildRulerTicksHtml(s, totalTableW, rowMetrics, scale, scrollLeft, scrollTop, viewW, viewH);
+  const rulerTicks = buildRulerTicksHtml(s, totalTableW, rowMetrics, scale, scrollLeft, scrollTop, viewW, viewH, g.headW);
   const showRuler = !!s.settings.showRuler;
   const rulerHtml = showRuler ? `<div class="ruler-corner" aria-hidden="true"><span>px</span></div>
     <div class="ruler-top" id="ruler-top"><div class="ruler-inner" id="ruler-top-inner" style="width:${totalTableW}px;transform:translateX(-${scrollLeft}px)">${rulerTicks.top}</div></div>
@@ -114,7 +114,7 @@ export function renderGrid() {
       <div class="chart-body">${renderChartSvg(ch, dark)}
         <div class="chart-legend">${(ch.chartType === "pie" || ch.chartType === "doughnut")
           ? (ch.labels || []).map((lbl, i) => `<span><i class="chart-dot" style="background:${["#0F7643", "#2563EB", "#D97706", "#7C3AED", "#DC2626", "#0D9488"][i % 6]}"></i>${esc(lbl)}</span>`).join("")
-          : (ch.series || []).map((sr) => `<span><i class="chart-dot" style="background:${sr.color}"></i>${esc(sr.name)}</span>`).join("")}</div>
+          : (ch.series || []).map((sr) => `<span><i class="chart-dot" style="background:${esc(safeCssColor(sr.color) || "#0F7643")}"></i>${esc(sr.name)}</span>`).join("")}</div>
       </div>
       <div class="chart-selection" aria-hidden="true"></div>
       ${CHART_HANDLES.map(([dir, cur]) => `<span class="chart-handle ${dir}" data-chart-resize="${ch.id}" data-resize-dir="${dir}" style="cursor:${cur}" aria-hidden="true"></span>`).join("")}
@@ -122,14 +122,16 @@ export function renderGrid() {
 
   const strokes = (s.strokes || []).map((st) => {
     const pts = (st.points || []).map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
-    return `<polyline points="${pts}" fill="none" stroke="${esc(st.color)}" stroke-width="${st.width}" stroke-linecap="round" stroke-linejoin="round" opacity="${st.tool === "highlighter" ? 0.35 : 0.95}"/>`;
+    return `<polyline points="${pts}" fill="none" stroke="${esc(safeCssColor(st.color) || "#0F7643")}" stroke-width="${st.width}" stroke-linecap="round" stroke-linejoin="round" opacity="${st.tool === "highlighter" ? 0.35 : 0.95}"/>`;
   }).join("");
   const drawActive = state.tab === "Draw" && (s.drawTool === "pen" || s.drawTool === "highlighter");
+  const sizerW = Math.min(MAX_SIZER_PX, totalTableW);
+  const sizerH = Math.min(MAX_SIZER_PX, theadH + rowMetrics.totalH);
 
   return `<div class="grid-shell ${showRuler ? "rulers-on" : ""}">
     ${rulerHtml}
     <div class="grid-container ${state.borderDrawMode ? `border-mode-${state.borderDrawMode}` : ""}" id="grid-scroll">
-      <div class="grid-sizer" id="grid-sizer" style="width:${totalTableW}px;height:${theadH + rowMetrics.totalH}px"></div>
+      <div class="grid-sizer" id="grid-sizer" style="width:${sizerW}px;height:${sizerH}px"></div>
       <div class="grid-sticky-layer"><canvas id="grid-canvas" class="grid-canvas"></canvas></div>
       <div class="trace-sticky-layer"><svg class="trace-overlay" id="trace-overlay"></svg></div>
       ${charts}

@@ -452,6 +452,8 @@ pub struct WorkbookSnapshotDto {
     pub fn_count: usize,
     pub draw_tool: String,
     pub draw_color: String,
+    #[serde(default)]
+    pub date1904: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

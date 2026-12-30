@@ -16,7 +16,7 @@ export function renderModal() {
     const cats = Object.keys(FMT_PRESETS);
     const presets = FMT_PRESETS[d.numCat] || ["general"];
     const { hasNum, num, raw } = activeNumericValue();
-    const liveSample = formatLiveSample(hasNum ? num : NaN, raw, d.customFmt || d.numFmt || "general");
+    const liveSample = formatLiveSample(hasNum ? num : NaN, raw, d.customFmt || d.numFmt || "general", Boolean(s && s.date1904));
     const fontSampleDeco = [d.underlineStyle && d.underlineStyle !== "none" ? "underline" : "", d.strikethrough ? "line-through" : ""].filter(Boolean).join(" ") || "none";
     const fontSampleStyle = `font-family:'${esc(safeCssFontFamily(d.fontFamily) || "Inter")}',var(--font-ui);font-size:${Math.min(28, d.fontSize || 11)}px;font-weight:${d.fontStyle === "bold" || d.fontStyle === "bold_italic" ? 700 : 400};font-style:${d.fontStyle === "italic" || d.fontStyle === "bold_italic" ? "italic" : "normal"};text-decoration:${fontSampleDeco};color:${esc(safeCssColor(d.fgColor) || "var(--text)")};${d.superscript ? "vertical-align:super;font-size:0.75em;" : ""}${d.subscript ? "vertical-align:sub;font-size:0.75em;" : ""}`;
     const fillPreviewBg = safeCssColor(d.bgColor) || "var(--grid-bg)";

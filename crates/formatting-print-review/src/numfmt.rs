@@ -429,8 +429,13 @@ fn format_numeric_pattern(mut mag: f64, pattern: &str) -> String {
 
     let decimals = frac_placeholders.len();
 
-    // Round half away from zero at requested decimal places.
+    // Avoid `inf.` overflow and 300+ digit fixed strings for extreme magnitudes.
     let factor = 10_f64.powi(decimals as i32);
+    if !mag.is_finite() || mag >= 1e15 || !(mag * factor).is_finite() {
+        return format!("{prefix}{}{suffix}", format_general(mag));
+    }
+
+    // Round half away from zero at requested decimal places.
     let rounded = ((mag * factor) + 0.5).floor() / factor;
     let formatted = format!("{rounded:.decimals$}");
     let (int_s, frac_s) = match formatted.split_once('.') {
@@ -1074,4 +1079,23 @@ fn serial_1900_to_civil(serial: i64) -> (i32, u32, u32) {
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = y + if m <= 2 { 1 } else { 0 };
     (y as i32, m as u32, d as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extreme_magnitudes_use_scientific_notation_not_inf_or_huge_strings() {
+        let a = format_value(&CellValue::Number(1e308), "0.00").text;
+        assert_eq!(a, "1E+308");
+        assert!(!a.contains("inf"));
+
+        let b = format_value(&CellValue::Number(-1.23e300), "#,##0").text;
+        assert_eq!(b, "-1.23E+300");
+        assert!(b.len() < 20);
+
+        let c = format_value(&CellValue::Number(1e308), "$#,##0.00").text;
+        assert_eq!(c, "$1E+308");
+    }
 }

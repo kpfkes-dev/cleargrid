@@ -67,7 +67,11 @@ impl StudioState {
                     "file.export_tsv" => "tsv",
                     _ => "xlsx",
                 };
-                let stem = self.file_name.split('.').next().unwrap_or("ClearGrid_Workbook");
+                let stem = Path::new(&self.file_name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("ClearGrid_Workbook");
                 let path = payload.get("path").and_then(Value::as_str).map(str::to_owned).or_else(|| {
                     rfd::FileDialog::new()
                         .set_file_name(&format!("{}.{}", stem, ext))
@@ -260,10 +264,13 @@ impl StudioState {
                 }
             }
             "review.pr_reject_all" => {
-                if let Some(br) = self.pr_branch.as_mut() {
-                    for d in &mut br.diffs {
-                        if d.accepted.is_none() {
-                            d.accepted = Some(false);
+                if self.pr_branch.is_some() {
+                    self.push_undo();
+                    if let Some(br) = self.pr_branch.as_mut() {
+                        for d in &mut br.diffs {
+                            if d.accepted.is_none() {
+                                d.accepted = Some(false);
+                            }
                         }
                     }
                     msg = "Rejected all pending agent changes".to_owned();
@@ -278,6 +285,13 @@ impl StudioState {
                     .and_then(Value::as_str)
                     .map(str::to_owned)
                     .unwrap_or_else(|| self.active_sheet.clone());
+                let exists = self
+                    .pr_branch
+                    .as_ref()
+                    .is_some_and(|br| br.diffs.iter().any(|d| d.addr == addr && d.sheet == sheet));
+                if !exists {
+                    return Some(Err(format!("PR diff not found for {}!{}", sheet, addr)));
+                }
                 self.push_undo();
                 let mut applied = None;
                 if let Some(br) = self.pr_branch.as_mut() {
@@ -298,15 +312,23 @@ impl StudioState {
                 }
             }
             "review.pr_reject_cell" => {
-                let addr = payload.get("addr").and_then(Value::as_str).unwrap_or("");
-                let sheet = payload.get("sheet").and_then(Value::as_str).unwrap_or(&self.active_sheet);
-                if let Some(br) = self.pr_branch.as_mut() {
-                    if let Some(d) = br.diffs.iter_mut().find(|d| d.addr == addr && d.sheet == sheet) {
-                        d.accepted = Some(false);
-                        msg = format!("Rejected {}!{}", sheet, addr);
-                    } else {
+                let addr = payload.get("addr").and_then(Value::as_str).unwrap_or("").to_owned();
+                let sheet = payload
+                    .get("sheet")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| self.active_sheet.clone());
+                if let Some(br) = self.pr_branch.as_ref() {
+                    if !br.diffs.iter().any(|d| d.addr == addr && d.sheet == sheet) {
                         return Some(Err(format!("PR diff not found for {}!{}", sheet, addr)));
                     }
+                    self.push_undo();
+                    if let Some(br) = self.pr_branch.as_mut() {
+                        if let Some(d) = br.diffs.iter_mut().find(|d| d.addr == addr && d.sheet == sheet) {
+                            d.accepted = Some(false);
+                        }
+                    }
+                    msg = format!("Rejected {}!{}", sheet, addr);
                 } else {
                     return Some(Err("No active agent PR branch".to_owned()));
                 }

@@ -1,10 +1,11 @@
 // ClearGrid Studio — Event wiring orchestrator (delegates to events_menus, events_canvas, events_keyboard)
-import { state, ui, t, closePopups } from "./state.js";
+import { state, ui, t, closePopups, safeCssColor } from "./state.js";
 import { activeFormulaHighlightText, highlightFormulaHtml, updateRefHighlightsOnGrid, currentFnAc, cancelFnAc, updateFnAutocomplete, renderFnAc, applyFnAutocomplete, cycleRefAbsMode } from "./formula.js";
 import { optimisticActive, trackPendingCommit, commitInlineEdit, cancelInlineEdit, runCmd, openXray } from "./bridge.js";
 import { openFormatCellsModal } from "./format_cells.js";
 import { buildRulerTicksHtml, drawTraceArrows } from "./grid.js";
 import { drawCanvasGrid, scheduleCanvasDraw, hitTestCanvas, scrollCellIntoView } from "./canvas_grid.js";
+import { MAX_EXCEL_ROWS, MAX_EXCEL_COLS } from "./canvas_geometry.js";
 import { bindChartEvents, bindChartGlobalListeners } from "./charts.js";
 import { bindMenusAndDialogs } from "./events_menus.js";
 import { bindCanvasGridHandlers } from "./events_canvas.js";
@@ -141,11 +142,17 @@ export function bindEvents() {
       if (e.key === "Enter") {
         e.preventDefault();
         e.stopPropagation();
-        commitFormulaBar({ row: e.shiftKey ? Math.max(0, target.row - 1) : target.row + 1, col: target.col });
+        commitFormulaBar({
+          row: Math.min(MAX_EXCEL_ROWS - 1, Math.max(0, e.shiftKey ? target.row - 1 : target.row + 1)),
+          col: target.col,
+        });
       } else if (e.key === "Tab") {
         e.preventDefault();
         e.stopPropagation();
-        commitFormulaBar({ row: target.row, col: e.shiftKey ? Math.max(0, target.col - 1) : target.col + 1 });
+        commitFormulaBar({
+          row: target.row,
+          col: Math.min(MAX_EXCEL_COLS - 1, Math.max(0, e.shiftKey ? target.col - 1 : target.col + 1)),
+        });
       } else if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -158,15 +165,26 @@ export function bindEvents() {
   if (q("name-box")) q("name-box").onkeydown = (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
-      const m = q("name-box").value.trim().match(/^([A-Za-z]+)(\d+)$/);
+      const nb = q("name-box");
+      const m = nb.value.trim().match(/^([A-Za-z]+)(\d+)$/);
       if (m) {
         let c = 0;
-        for (const ch of m[1].toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64);
-        const row = Number(m[2]) - 1, col = c - 1;
-        optimisticActive(row, col);
-        scrollCellIntoView(row, col);
-        runCmd("cell.select", { row, col }, { silent: true });
+        let overflow = false;
+        for (const ch of m[1].toUpperCase()) {
+          c = c * 26 + (ch.charCodeAt(0) - 64);
+          if (c > MAX_EXCEL_COLS) { overflow = true; break; }
+        }
+        const rowNum = Number(m[2]);
+        const row = rowNum - 1;
+        const col = c - 1;
+        if (!overflow && Number.isSafeInteger(row) && Number.isSafeInteger(col) && row >= 0 && row < MAX_EXCEL_ROWS && col >= 0 && col < MAX_EXCEL_COLS) {
+          optimisticActive(row, col);
+          scrollCellIntoView(row, col);
+          runCmd("cell.select", { row, col }, { silent: true });
+          return;
+        }
       }
+      if (state.snap && state.snap.activeAddr) nb.value = state.snap.activeAddr;
     }
   };
 
@@ -200,7 +218,7 @@ export function bindEvents() {
         e.preventDefault();
         const { row, col } = edit;
         const nextCol = e.shiftKey ? col : (state.tabAnchorCol != null ? state.tabAnchorCol : col);
-        const nextRow = e.shiftKey ? Math.max(0, row - 1) : row + 1;
+        const nextRow = Math.min(MAX_EXCEL_ROWS - 1, Math.max(0, e.shiftKey ? row - 1 : row + 1));
         state.tabAnchorCol = null;
         scrollCellIntoView(nextRow, nextCol);
         commitInlineEdit({ row: nextRow, col: nextCol }, true);
@@ -208,7 +226,7 @@ export function bindEvents() {
         e.preventDefault();
         const { row, col } = edit;
         if (state.tabAnchorCol == null) state.tabAnchorCol = col;
-        const nextCol = e.shiftKey ? Math.max(0, col - 1) : col + 1;
+        const nextCol = Math.min(MAX_EXCEL_COLS - 1, Math.max(0, e.shiftKey ? col - 1 : col + 1));
         scrollCellIntoView(row, nextCol);
         commitInlineEdit({ row, col: nextCol }, true);
       } else if (e.key === "Escape") {
@@ -312,7 +330,7 @@ export function bindEvents() {
       const pts = [[e.clientX - rect.left, e.clientY - rect.top]];
       const line = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
       line.setAttribute("fill", "none");
-      line.setAttribute("stroke", state.snap.drawColor);
+      line.setAttribute("stroke", safeCssColor(state.snap.drawColor) || "#0F7643");
       line.setAttribute("stroke-width", state.snap.drawTool === "highlighter" ? "10" : "2.4");
       line.setAttribute("opacity", state.snap.drawTool === "highlighter" ? "0.35" : "0.95");
       ov.appendChild(line);

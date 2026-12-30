@@ -285,19 +285,38 @@ function drawTextDecorations(ctx, underlineStyle, strike, x0, x1, yCenter, fontP
 }
 
 function drawWrappedText(ctx, text, x, y, w, h, hAlign, vAlign, fontPx, lineH, underlineStyle, strike, color) {
-  const words = String(text).split(/\s+/);
+  const paragraphs = String(text).replace(/\r\n?/g, "\n").split("\n");
   const lines = [];
-  let cur = "";
-  for (let i = 0; i < words.length; i++) {
-    const wd = words[i];
-    const next = cur ? cur + " " + wd : wd;
-    if (ctx.measureText(next).width <= w || !cur) cur = next;
-    else {
-      lines.push(cur);
-      cur = wd;
+  const pushBrokenWord = (word) => {
+    let chunk = "";
+    for (const ch of word) {
+      const next = chunk + ch;
+      if (ctx.measureText(next).width <= w || !chunk) chunk = next;
+      else {
+        lines.push(chunk);
+        chunk = ch;
+      }
     }
+    return chunk;
+  };
+  for (let p = 0; p < paragraphs.length; p++) {
+    const words = paragraphs[p].split(/[ \t]+/);
+    let cur = "";
+    for (let i = 0; i < words.length; i++) {
+      const wd = words[i];
+      if (!wd) continue;
+      const next = cur ? cur + " " + wd : wd;
+      if (ctx.measureText(next).width <= w) {
+        cur = next;
+      } else if (!cur) {
+        cur = pushBrokenWord(wd);
+      } else {
+        lines.push(cur);
+        cur = ctx.measureText(wd).width <= w ? wd : pushBrokenWord(wd);
+      }
+    }
+    lines.push(cur);
   }
-  if (cur) lines.push(cur);
   const totalH = lines.length * lineH;
   let startY;
   if (vAlign === "top") startY = y + lineH * 0.5;
@@ -459,11 +478,15 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
         const mk = `${reg.r0}:${reg.c0}`;
         if (drawnMerges.has(mk)) continue;
         drawnMerges.add(mk);
-        const mx = g.colLeft[reg.c0] + offX;
-        const my = g.rowMetrics.topOf(reg.r0) + offY;
-        const mw = g.colLeft[reg.c1 + 1] - g.colLeft[reg.c0];
-        const mh = g.rowMetrics.topOf(reg.r1 + 1) - g.rowMetrics.topOf(reg.r0);
-        collectCells.push({ r: reg.r0, c: reg.c0, r1: reg.r1, c1: reg.c1, x: mx, y: my, w: mw, h: mh, cell: reg.origin, isMerge: true });
+        const mr0 = Math.max(0, Math.min(g.numRows - 1, reg.r0));
+        const mc0 = Math.max(0, Math.min(g.numCols - 1, reg.c0));
+        const mr1 = Math.max(mr0, Math.min(g.numRows - 1, reg.r1));
+        const mc1 = Math.max(mc0, Math.min(g.numCols - 1, reg.c1));
+        const mx = g.colLeft[mc0] + offX;
+        const my = g.rowMetrics.topOf(mr0) + offY;
+        const mw = Math.max(0, g.colLeft[mc1 + 1] - g.colLeft[mc0]);
+        const mh = Math.max(0, g.rowMetrics.topOf(mr1 + 1) - g.rowMetrics.topOf(mr0));
+        collectCells.push({ r: mr0, c: mc0, r1: mr1, c1: mc1, x: mx, y: my, w: mw, h: mh, cell: reg.origin, isMerge: true });
       } else {
         collectCells.push({ r, c, r1: r, c1: c, x: cx, y: ry, w: cw, h: rh, cell: g.map.get(`${r}:${c}`) || null, isMerge: false });
       }
@@ -664,11 +687,15 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
         drawBorderEdge(ctx, sp.l, cx, ry, cx, ry + rh, true, tokens);
       }
       if (sp && (sp.dd || sp.du)) {
-        const dx = reg ? g.colLeft[reg.c0] + offX : cx;
-        const dy = reg ? g.rowMetrics.topOf(reg.r0) + offY : ry;
-        const dw = reg ? g.colLeft[reg.c1 + 1] - g.colLeft[reg.c0] : cw;
-        const dh = reg ? g.rowMetrics.topOf(reg.r1 + 1) - g.rowMetrics.topOf(reg.r0) : rh;
-        if (!reg || (r === reg.r0 && c === reg.c0)) {
+        const mr0 = reg ? Math.max(0, Math.min(g.numRows - 1, reg.r0)) : r;
+        const mc0 = reg ? Math.max(0, Math.min(g.numCols - 1, reg.c0)) : c;
+        const mr1 = reg ? Math.max(mr0, Math.min(g.numRows - 1, reg.r1)) : r;
+        const mc1 = reg ? Math.max(mc0, Math.min(g.numCols - 1, reg.c1)) : c;
+        const dx = reg ? g.colLeft[mc0] + offX : cx;
+        const dy = reg ? g.rowMetrics.topOf(mr0) + offY : ry;
+        const dw = reg ? Math.max(0, g.colLeft[mc1 + 1] - g.colLeft[mc0]) : cw;
+        const dh = reg ? Math.max(0, g.rowMetrics.topOf(mr1 + 1) - g.rowMetrics.topOf(mr0)) : rh;
+        if (!reg || (r === mr0 && c === mc0)) {
           if (sp.dd) {
             ctx.save();
             ctx.strokeStyle = resolveBorderColor(sp.dd.color, false, tokens);
@@ -796,7 +823,7 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
         const textRot = Number(cell.textRotation || 0);
         if (textRot !== 0 && Number.isFinite(textRot)) {
           drawRotatedText(ctx, disp, textRot, tx, y, tw, h, hAlign, vAlign, fontPx, underlineStyle, strike, fg);
-        } else if (cell.wrap && disp.includes(" ") && h > fontPx * 1.8) {
+        } else if (cell.wrap && h > fontPx * 1.8 && (disp.includes(" ") || disp.includes("\n") || ctx.measureText(disp).width > tw)) {
           drawWrappedText(ctx, disp, tx, y + 1, tw, h - 2, hAlign, vAlign, fontPx, fontPx * 1.25, underlineStyle, strike, fg);
         } else {
           const line = truncateText(ctx, disp, tw);
