@@ -153,7 +153,7 @@ pub fn handle_grid_interaction(
                         painter.rect_stroke(
                             Rect::from_min_size(Pos2::new(fx, fy), Vec2::new(fw, fh)),
                             0.0,
-                            Stroke::new(1.5, t.accent),
+                            Stroke::new(1.5_f32, t.accent),
                             egui::StrokeKind::Inside,
                         );
                     }
@@ -293,7 +293,7 @@ pub fn draw_context_menu(app: &mut ClearGridApp, ctx: &Context) {
                         // Compact Mini-Toolbar above the context menu
                         Frame::new()
                             .fill(t.bg_card)
-                            .stroke(Stroke::new(1.0, t.border))
+                            .stroke(Stroke::new(1.0_f32, t.border))
                             .corner_radius(6.0)
                             .inner_margin(Margin::symmetric(6, 5))
                             .show(ui, |ui| {
@@ -304,7 +304,7 @@ pub fn draw_context_menu(app: &mut ClearGridApp, ctx: &Context) {
                                         let fsize = if st.font_size == 0 { 12 } else { st.font_size };
                                         Frame::new()
                                             .fill(t.bg_input)
-                                            .stroke(Stroke::new(1.0, t.border))
+                                            .stroke(Stroke::new(1.0_f32, t.border))
                                             .corner_radius(3.0)
                                             .inner_margin(Margin::symmetric(5, 2))
                                             .show(ui, |ui| {
@@ -313,7 +313,7 @@ pub fn draw_context_menu(app: &mut ClearGridApp, ctx: &Context) {
                                             });
                                         Frame::new()
                                             .fill(t.bg_input)
-                                            .stroke(Stroke::new(1.0, t.border))
+                                            .stroke(Stroke::new(1.0_f32, t.border))
                                             .corner_radius(3.0)
                                             .inner_margin(Margin::symmetric(4, 2))
                                             .show(ui, |ui| {
@@ -376,7 +376,7 @@ pub fn draw_context_menu(app: &mut ClearGridApp, ctx: &Context) {
                         // Vertical Context Menu
                         Frame::new()
                             .fill(t.bg_card)
-                            .stroke(Stroke::new(1.0, t.border))
+                            .stroke(Stroke::new(1.0_f32, t.border))
                             .corner_radius(6.0)
                             .inner_margin(Margin::same(5))
                             .show(ui, |ui| {

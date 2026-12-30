@@ -24,21 +24,21 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
         ui.painter().rect_stroke(
             rect,
             8.0,
-            Stroke::new(1.0, if resp.hovered() { tokens.accent } else { tokens.border }),
+            Stroke::new(1.0_f32, if resp.hovered() { tokens.accent } else { tokens.border }),
             egui::StrokeKind::Inside,
         );
         // Mini-grid preview rendered directly via egui::Painter
         let prev = Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.top() + 12.0), Vec2::new(154.0, 82.0));
         ui.painter().rect_filled(prev, 3.0, Color32::WHITE);
-        ui.painter().rect_stroke(prev, 3.0, Stroke::new(1.0, Color32::from_rgb(0xDC, 0xE0, 0xE5)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(prev, 3.0, Stroke::new(1.0_f32, Color32::from_rgb(0xDC, 0xE0, 0xE5)), egui::StrokeKind::Inside);
         let grid_c = Color32::from_rgb(0xE8, 0xEC, 0xF0);
         for r in 1..6 {
             let y = prev.top() + (prev.height() / 6.0) * r as f32;
-            ui.painter().line_segment([Pos2::new(prev.left(), y), Pos2::new(prev.right(), y)], Stroke::new(0.8, grid_c));
+            ui.painter().line_segment([Pos2::new(prev.left(), y), Pos2::new(prev.right(), y)], Stroke::new(0.8_f32, grid_c));
         }
         for c in 1..4 {
             let x = prev.left() + (prev.width() / 4.0) * c as f32;
-            ui.painter().line_segment([Pos2::new(x, prev.top()), Pos2::new(x, prev.bottom())], Stroke::new(0.8, grid_c));
+            ui.painter().line_segment([Pos2::new(x, prev.top()), Pos2::new(x, prev.bottom())], Stroke::new(0.8_f32, grid_c));
         }
         if !bars.is_empty() {
             let hdr = Rect::from_min_size(prev.min, Vec2::new(prev.width(), prev.height() / 6.0));
@@ -241,7 +241,7 @@ use crate::widgets::{self, RibbonItemKind, RibbonItemSpec};
                         ui.add_space(12.0);
                         Frame::new()
                             .fill(t.bg_card)
-                            .stroke(Stroke::new(1.0, t.border))
+                            .stroke(Stroke::new(1.0_f32, t.border))
                             .corner_radius(6.0)
                             .inner_margin(Margin::same(16))
                             .show(ui, |ui| {
@@ -453,7 +453,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                     ui.painter().rect_stroke(
                         sw_r,
                         8.5,
-                        Stroke::new(1.0, if app.autosave { t.accent } else { t.border }),
+                        Stroke::new(1.0_f32, if app.autosave { t.accent } else { t.border }),
                         egui::StrokeKind::Inside,
                     );
                     let thumb_x = if app.autosave { sw_r.right() - 8.5 } else { sw_r.left() + 8.5 };
@@ -517,7 +517,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                                 .color(t.text_secondary),
                         )
                         .fill(t.bg_input)
-                        .stroke(Stroke::new(1.0, t.border))
+                        .stroke(Stroke::new(1.0_f32, t.border))
                         .corner_radius(4.0)
                         .min_size(Vec2::new(112.0, 20.0));
                         if ui.add(search_btn).on_hover_text("Open Command Palette (Ctrl+K)").clicked() {
@@ -591,7 +591,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
             .show(ctx, |ui| {
                 let card = Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), 88.0));
                 ui.painter().rect_filled(card, 10.0, t.bg_ribbon);
-                ui.painter().rect_stroke(card, 10.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(card, 10.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
                 let inner = card.shrink2(Vec2::new(10.0, 6.0));
                 let mut scroll_content_w = inner.width();
                 let mut cur_offset_x = app.ribbon_scroll_x;
@@ -812,7 +812,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                     );
                     let lresp = ui.interact(lr, egui::Id::new("ribbon_overflow_left"), Sense::click());
                     ui.painter().rect_filled(lr, 6.0, if lresp.hovered() { t.bg_hover } else { t.bg_ribbon });
-                    ui.painter().rect_stroke(lr, 6.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(lr, 6.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
                     ui.painter().text(lr.center(), Align2::CENTER_CENTER, "<", cell_font_id(13.0, true, false), t.icon_primary);
                     if lresp.on_hover_text("Scroll ribbon left").clicked() {
                         app.ribbon_scroll_x = (app.ribbon_scroll_x - 180.0).max(0.0);
@@ -825,7 +825,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                     );
                     let rresp = ui.interact(rr, egui::Id::new("ribbon_overflow_right"), Sense::click());
                     ui.painter().rect_filled(rr, 6.0, if rresp.hovered() { t.bg_hover } else { t.bg_ribbon });
-                    ui.painter().rect_stroke(rr, 6.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(rr, 6.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
                     ui.painter().text(rr.center(), Align2::CENTER_CENTER, ">", cell_font_id(13.0, true, false), t.icon_primary);
                     if rresp.on_hover_text("More commands").clicked() {
                         app.ribbon_scroll_x = (app.ribbon_scroll_x + 180.0).min(max_scroll);
@@ -1272,7 +1272,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                 .order(egui::Order::Foreground)
                 .fixed_pos(pos)
                 .show(ctx, |ui| {
-                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(6)).show(ui, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0_f32, t.border)).corner_radius(3.0).inner_margin(Margin::same(6)).show(ui, |ui| {
                         ui.label(egui::RichText::new("Fill Color").size(10.5).color(t.text_secondary));
                         for chunk in SWATCHES.chunks(6) {
                             ui.horizontal(|ui| {
@@ -1280,7 +1280,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                                 for &rgb in chunk {
                                     let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
                                     ui.painter().rect_filled(sr, 2.0, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
-                                    ui.painter().rect_stroke(sr, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                                    ui.painter().rect_stroke(sr, 2.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
                                     if sresp.clicked() {
                                         app.last_fill_rgb = rgb;
                                         apply_bg = Some(Some(rgb));
@@ -1301,7 +1301,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                 .order(egui::Order::Foreground)
                 .fixed_pos(pos)
                 .show(ctx, |ui| {
-                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(6)).show(ui, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0_f32, t.border)).corner_radius(3.0).inner_margin(Margin::same(6)).show(ui, |ui| {
                         ui.label(egui::RichText::new("Font Color").size(10.5).color(t.text_secondary));
                         for chunk in SWATCHES.chunks(6) {
                             ui.horizontal(|ui| {
@@ -1309,7 +1309,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                                 for &rgb in chunk {
                                     let (sr, sresp) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::click());
                                     ui.painter().rect_filled(sr, 2.0, Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
-                                    ui.painter().rect_stroke(sr, 2.0, Stroke::new(1.0, t.border), egui::StrokeKind::Inside);
+                                    ui.painter().rect_stroke(sr, 2.0, Stroke::new(1.0_f32, t.border), egui::StrokeKind::Inside);
                                     if sresp.clicked() {
                                         app.last_fg_rgb = rgb;
                                         apply_fg = Some(Some(rgb));
@@ -1330,7 +1330,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                 .order(egui::Order::Foreground)
                 .fixed_pos(pos)
                 .show(ctx, |ui| {
-                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(4)).show(ui, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0_f32, t.border)).corner_radius(3.0).inner_margin(Margin::same(4)).show(ui, |ui| {
                         ui.set_min_width(130.0);
                         for (lbl, mode) in [
                             ("Paste Values", PasteMode::Values),
@@ -1352,7 +1352,7 @@ pub fn draw_ribbon_and_title(app: &mut ClearGridApp, ctx: &Context) {
                 .order(egui::Order::Foreground)
                 .fixed_pos(pos)
                 .show(ctx, |ui| {
-                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0, t.border)).corner_radius(3.0).inner_margin(Margin::same(4)).show(ui, |ui| {
+                    Frame::new().fill(t.bg_card).stroke(Stroke::new(1.0_f32, t.border)).corner_radius(3.0).inner_margin(Margin::same(4)).show(ui, |ui| {
                         ui.set_min_width(110.0);
                         for fn_name in ["SUM", "AVERAGE", "COUNT", "MIN", "MAX"] {
                             if ui.selectable_label(false, fn_name).clicked() {

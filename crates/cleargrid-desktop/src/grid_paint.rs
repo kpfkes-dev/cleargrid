@@ -96,7 +96,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
             if app.show_gridlines {
                 painter.line_segment(
                     [Pos2::new(rect.left(), ry + rh), Pos2::new(rect.right(), ry + rh)],
-                    Stroke::new(1.0, t.grid_line),
+                    Stroke::new(1.0_f32, t.grid_line),
                 );
             }
             if app.show_headers {
@@ -106,7 +106,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                     painter.rect_filled(hr, 0.0, t.bg_active);
                     painter.line_segment(
                         [Pos2::new(grid_origin.x - 1.0, ry), Pos2::new(grid_origin.x - 1.0, ry + rh)],
-                        Stroke::new(2.0, t.accent),
+                        Stroke::new(2.0_f32, t.accent),
                     );
                 }
                 painter.text(
@@ -145,7 +145,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                         painter.rect_stroke(
                             bar_r,
                             1.0,
-                            Stroke::new(0.8, Color32::from_rgb(br, bg, bb)),
+                            Stroke::new(0.8_f32, Color32::from_rgb(br, bg, bb)),
                             egui::StrokeKind::Inside,
                         );
                     }
@@ -175,16 +175,16 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                 match st.border {
                     BorderPreset::None => {}
                     BorderPreset::All => {
-                        painter.rect_stroke(cell_rect, 0.0, Stroke::new(1.0, Color32::from_rgb(0x88, 0x92, 0xA0)), egui::StrokeKind::Inside);
+                        painter.rect_stroke(cell_rect, 0.0, Stroke::new(1.0_f32, Color32::from_rgb(0x88, 0x92, 0xA0)), egui::StrokeKind::Inside);
                     }
                     BorderPreset::Bottom => {
                         painter.line_segment(
                             [Pos2::new(cx, ry + rh), Pos2::new(cx + cw, ry + rh)],
-                            Stroke::new(1.5, t.text_grid),
+                            Stroke::new(1.5_f32, t.text_grid),
                         );
                     }
                     BorderPreset::ThickBox => {
-                        painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0, t.text_grid), egui::StrokeKind::Inside);
+                        painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0_f32, t.text_grid), egui::StrokeKind::Inside);
                     }
                 }
                 let (disp, fmt_color, val_kind) = if app.show_formulas {
@@ -235,7 +235,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                     if st.underline {
                         cp.line_segment(
                             [Pos2::new(galley.left(), galley.bottom()), Pos2::new(galley.right(), galley.bottom())],
-                            Stroke::new(1.0, fg),
+                            Stroke::new(1.0_f32, fg),
                         );
                     }
                 }
@@ -244,9 +244,9 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                     painter.circle_filled(dot, 2.5, t.danger);
                 }
                 if app.model.trace_precedents.contains(&(row, col)) {
-                    painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0, Color32::from_rgb(0x2F, 0x7A, 0xB8)), egui::StrokeKind::Inside);
+                    painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0_f32, Color32::from_rgb(0x2F, 0x7A, 0xB8)), egui::StrokeKind::Inside);
                 } else if app.model.trace_dependents.contains(&(row, col)) {
-                    painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0, Color32::from_rgb(0xC8, 0x8A, 0x1E)), egui::StrokeKind::Inside);
+                    painter.rect_stroke(cell_rect, 0.0, Stroke::new(2.0_f32, Color32::from_rgb(0xC8, 0x8A, 0x1E)), egui::StrokeKind::Inside);
                 }
                 if app.model.comments.contains_key(&(row, col)) {
                     let tri = vec![
@@ -259,7 +259,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                 if let Some(&checked) = app.model.checkboxes.get(&(row, col)) {
                     let box_r = Rect::from_center_size(cell_rect.center(), Vec2::splat((13.0 * z).clamp(9.0, 18.0)));
                     painter.rect_filled(box_r, 2.0, if checked { t.accent } else { Color32::WHITE });
-                    painter.rect_stroke(box_r, 2.0, Stroke::new(1.2, if checked { t.accent } else { Color32::from_rgb(0x6C, 0x75, 0x82) }), egui::StrokeKind::Inside);
+                    painter.rect_stroke(box_r, 2.0, Stroke::new(1.2_f32, if checked { t.accent } else { Color32::from_rgb(0x6C, 0x75, 0x82) }), egui::StrokeKind::Inside);
                     if checked {
                         painter.line(
                             vec![
@@ -267,7 +267,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                                 Pos2::new(box_r.center().x - 0.5, box_r.bottom() - 3.0),
                                 Pos2::new(box_r.right() - 2.5, box_r.top() + 3.0),
                             ],
-                            Stroke::new(1.6, Color32::WHITE),
+                            Stroke::new(1.6_f32, Color32::WHITE),
                         );
                     }
                 }
@@ -288,7 +288,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                 if app.model.hyperlinks.contains_key(&(row, col)) {
                     painter.line_segment(
                         [Pos2::new(cell_rect.left() + 5.0, cell_rect.bottom() - 4.0), Pos2::new(cell_rect.right() - 5.0, cell_rect.bottom() - 4.0)],
-                        Stroke::new(1.0, Color32::from_rgb(0x2F, 0x7A, 0xB8)),
+                        Stroke::new(1.0_f32, Color32::from_rgb(0x2F, 0x7A, 0xB8)),
                     );
                 }
                 // AutoFilter dropdown chevron in header row 1
@@ -299,7 +299,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                     );
                     let is_filtered = app.model.column_filters.contains_key(&col);
                     painter.rect_filled(fb, 2.0, if is_filtered { t.accent } else { t.bg_header });
-                    painter.rect_stroke(fb, 2.0, Stroke::new(1.0, if is_filtered { t.accent } else { t.border }), egui::StrokeKind::Inside);
+                    painter.rect_stroke(fb, 2.0, Stroke::new(1.0_f32, if is_filtered { t.accent } else { t.border }), egui::StrokeKind::Inside);
                     icons::draw(
                         &painter,
                         Icon::ChevronDown,
@@ -333,7 +333,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
             if app.show_gridlines {
                 painter.line_segment(
                     [Pos2::new(cx + cw, rect.top()), Pos2::new(cx + cw, rect.bottom())],
-                    Stroke::new(1.0, t.grid_line),
+                    Stroke::new(1.0_f32, t.grid_line),
                 );
             }
             if app.show_headers {
@@ -343,7 +343,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                     painter.rect_filled(hc, 0.0, t.bg_active);
                     painter.line_segment(
                         [Pos2::new(cx, grid_origin.y - 1.0), Pos2::new(cx + cw, grid_origin.y - 1.0)],
-                        Stroke::new(2.0, t.accent),
+                        Stroke::new(2.0_f32, t.accent),
                     );
                 }
                 let label = col_index_to_label(col).unwrap_or_default();
@@ -370,11 +370,11 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
 
             painter.line_segment(
                 [Pos2::new(rect.left(), grid_origin.y), Pos2::new(rect.right(), grid_origin.y)],
-                Stroke::new(1.0, t.border),
+                Stroke::new(1.0_f32, t.border),
             );
             painter.line_segment(
                 [Pos2::new(grid_origin.x, rect.top()), Pos2::new(grid_origin.x, rect.bottom())],
-                Stroke::new(1.0, t.border),
+                Stroke::new(1.0_f32, t.border),
             );
         }
 
@@ -387,7 +387,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
         let fill_handle = Rect::from_center_size(Pos2::new(sel_rect.right(), sel_rect.bottom()), Vec2::splat(7.0));
         if sel_rect.right() > grid_origin.x && sel_rect.bottom() > grid_origin.y {
             painter.rect_filled(sel_rect, 0.0, t.accent_soft);
-            painter.rect_stroke(sel_rect, 0.0, Stroke::new(2.0, t.accent), egui::StrokeKind::Inside);
+            painter.rect_stroke(sel_rect, 0.0, Stroke::new(2.0_f32, t.accent), egui::StrokeKind::Inside);
             painter.rect_filled(fill_handle.expand(1.0), 0.0, Color32::WHITE);
             painter.rect_filled(fill_handle, 0.0, t.accent);
         }
@@ -401,7 +401,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
             painter.rect_stroke(
                 Rect::from_min_size(Pos2::new(px, py), Vec2::new(pw, ph)),
                 0.0,
-                Stroke::new(1.5, Color32::from_rgb(0x2F, 0x7A, 0xB8)),
+                Stroke::new(1.5_f32, Color32::from_rgb(0x2F, 0x7A, 0xB8)),
                 egui::StrokeKind::Inside,
             );
         }
@@ -425,7 +425,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                 if cx > rect.right() { break; }
                 let cr = Rect::from_min_size(Pos2::new(cx, grid_origin.y), Vec2::new(cw, fy_h));
                 if app.show_gridlines {
-                    painter.rect_stroke(cr, 0.0, Stroke::new(1.0, t.grid_line), egui::StrokeKind::Inside);
+                    painter.rect_stroke(cr, 0.0, Stroke::new(1.0_f32, t.grid_line), egui::StrokeKind::Inside);
                 }
                 let txt = app.model.display_styled(1, col);
                 if !txt.is_empty() {
@@ -445,7 +445,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
                 if ry < fy - 1.0 || ry > rect.bottom() { continue; }
                 let cr = Rect::from_min_size(Pos2::new(grid_origin.x, ry), Vec2::new(fx_w, rh));
                 if app.show_gridlines {
-                    painter.rect_stroke(cr, 0.0, Stroke::new(1.0, t.grid_line), egui::StrokeKind::Inside);
+                    painter.rect_stroke(cr, 0.0, Stroke::new(1.0_f32, t.grid_line), egui::StrokeKind::Inside);
                 }
                 let txt = app.model.display_styled(row, 1);
                 if !txt.is_empty() {
@@ -462,15 +462,15 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
             let a1_r = Rect::from_min_size(grid_origin, Vec2::new(fx_w, fy_h));
             painter.rect_filled(a1_r, 0.0, t.bg_grid);
             if app.show_gridlines {
-                painter.rect_stroke(a1_r, 0.0, Stroke::new(1.0, t.grid_line), egui::StrokeKind::Inside);
+                painter.rect_stroke(a1_r, 0.0, Stroke::new(1.0_f32, t.grid_line), egui::StrokeKind::Inside);
             }
             let a1_txt = app.model.display_styled(1, 1);
             if !a1_txt.is_empty() {
                 let cp = painter.with_clip_rect(a1_r.shrink2(Vec2::new(4.0, 0.0)));
                 cp.text(Pos2::new(a1_r.left() + 6.0, a1_r.center().y), Align2::LEFT_CENTER, a1_txt, cell_font_id(11.5 * z, true, false), t.text_grid);
             }
-            painter.line_segment([Pos2::new(rect.left(), fy), Pos2::new(rect.right(), fy)], Stroke::new(2.0, Color32::from_rgb(0x4A, 0x54, 0x62)));
-            painter.line_segment([Pos2::new(fx, rect.top()), Pos2::new(fx, rect.bottom())], Stroke::new(2.0, Color32::from_rgb(0x4A, 0x54, 0x62)));
+            painter.line_segment([Pos2::new(rect.left(), fy), Pos2::new(rect.right(), fy)], Stroke::new(2.0_f32, Color32::from_rgb(0x4A, 0x54, 0x62)));
+            painter.line_segment([Pos2::new(fx, rect.top()), Pos2::new(fx, rect.bottom())], Stroke::new(2.0_f32, Color32::from_rgb(0x4A, 0x54, 0x62)));
         }
 
         // Vector Trace Precedents / Dependents arrows
@@ -482,7 +482,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
             };
             let draw_arrow = |from: Pos2, to: Pos2, color: Color32| {
                 painter.circle_filled(from, 3.5, color);
-                painter.line_segment([from, to], Stroke::new(1.8, color));
+                painter.line_segment([from, to], Stroke::new(1.8_f32, color));
                 let dir = to - from;
                 let len = dir.length();
                 if len > 6.0 {
@@ -507,7 +507,7 @@ pub fn numeric_overflow_text(text: &str, text_width: f32, inner_width: f32) -> S
         for stroke_pts in &app.model.ink_strokes {
             if stroke_pts.len() >= 2 {
                 let pts: Vec<Pos2> = stroke_pts.iter().map(|&(dx, dy)| Pos2::new(grid_origin.x + dx, grid_origin.y + dy)).collect();
-                painter.line(pts, Stroke::new(2.2, t.accent));
+                painter.line(pts, Stroke::new(2.2_f32, t.accent));
             }
         }
 

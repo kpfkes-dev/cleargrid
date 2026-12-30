@@ -219,7 +219,7 @@ pub fn split_button(ui: &mut Ui, tokens: &Tokens, icon: Icon, label: &str) -> (R
         ui.painter().rect_filled(drop_rect, 2.0, drop_bg);
         if main_resp.hovered() || drop_resp.hovered() {
             ui.painter()
-                .rect_stroke(outer, 2.0, Stroke::new(1.0, tokens.border), egui::StrokeKind::Inside);
+                .rect_stroke(outer, 2.0, Stroke::new(1.0_f32, tokens.border), egui::StrokeKind::Inside);
         }
         let icon_rect = Rect::from_center_size(
             egui::Pos2::new(main_rect.center().x, main_rect.top() + 22.0),
@@ -297,7 +297,7 @@ fn ribbon_group_inner<R>(
             }
             let c = lr.center();
             let col = if lresp.hovered() { tokens.accent } else { tokens.icon_muted };
-            let st = Stroke::new(1.0, col);
+            let st = Stroke::new(1.0_f32, col);
             ui.painter().line_segment(
                 [egui::Pos2::new(c.x - 3.0, c.y - 3.0), egui::Pos2::new(c.x + 2.5, c.y + 2.5)],
                 st,
@@ -321,7 +321,7 @@ fn ribbon_group_inner<R>(
             egui::Pos2::new(sep_r.center().x, sep_r.top() + 4.0),
             egui::Pos2::new(sep_r.center().x, sep_r.bottom() - 4.0),
         ],
-        Stroke::new(1.0, tokens.border),
+        Stroke::new(1.0_f32, tokens.border),
     );
     (out.expect("group body executed"), launched)
 }
@@ -379,7 +379,7 @@ pub fn ribbon_separator(ui: &mut Ui, tokens: &Tokens) {
                 egui::Pos2::new(rect.center().x, rect.top() + 4.0),
                 egui::Pos2::new(rect.center().x, rect.bottom() - 4.0),
             ],
-            Stroke::new(1.0, tokens.border),
+            Stroke::new(1.0_f32, tokens.border),
         );
     }
 }
