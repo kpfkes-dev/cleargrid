@@ -808,6 +808,7 @@ impl StudioState {
             fn_count: fn_catalog::FUNCTION_CATALOG.len(),
             draw_tool: self.draw_tool.clone(),
             draw_color: self.draw_color.clone(),
+            date1904: self.pkg_date_system == DateSystem::Date1904,
         }
     }
 }

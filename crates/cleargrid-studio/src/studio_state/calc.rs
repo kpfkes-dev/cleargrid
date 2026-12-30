@@ -1190,23 +1190,31 @@ impl StudioState {
         }
     }
 
-    pub(super) fn detect_cycle_from(&self, sheet: &str, start: (u32, u32)) -> bool {
+    pub(crate) fn detect_cycle_from(&self, sheet: &str, start: (u32, u32)) -> bool {
         let Some(ex) = self.extras.get(sheet) else {
             return false;
         };
-        let mut stack: Vec<((u32, u32), Vec<(u32, u32)>)> = vec![(start, vec![start])];
-        let mut visited: BTreeSet<(u32, u32)> = BTreeSet::new();
-        while let Some((cur, path)) = stack.pop() {
+        // Iterative 3-color DFS: 0/absent = unvisited, 1 = on recursion stack, 2 = done.
+        let mut color: BTreeMap<(u32, u32), u8> = BTreeMap::new();
+        let mut stack: Vec<((u32, u32), bool)> = vec![(start, false)];
+        while let Some((cur, exiting)) = stack.pop() {
+            if exiting {
+                color.insert(cur, 2);
+                continue;
+            }
+            let state = color.get(&cur).copied().unwrap_or(0);
+            if state == 2 {
+                continue;
+            }
+            color.insert(cur, 1);
+            stack.push((cur, true));
             if let Some(raw) = ex.raw_cells.get(&cur) {
                 if raw.starts_with('=') {
                     for dep in extract_cell_refs(raw) {
-                        if path.contains(&dep) {
-                            return true;
-                        }
-                        if visited.insert(dep) {
-                            let mut next_path = path.clone();
-                            next_path.push(dep);
-                            stack.push((dep, next_path));
+                        match color.get(&dep).copied().unwrap_or(0) {
+                            1 => return true,
+                            0 => stack.push((dep, false)),
+                            _ => {}
                         }
                     }
                 }

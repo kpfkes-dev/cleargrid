@@ -232,7 +232,7 @@ export function renderBorderPopover() {
     <button class="border-opt ${state.borderDrawMode === "grid" ? "active" : ""}" data-border-mode="grid"><span class="border-opt-left">${ic("pencilGrid")}<span>${esc(t("border_draw_grid"))}</span></span></button>
     <button class="border-opt ${state.borderDrawMode === "eraser" ? "active" : ""}" data-border-mode="eraser"><span class="border-opt-left">${ic("eraser")}<span>${esc(t("border_erase"))}</span></span></button>
     <div class="border-sep"></div>
-    <button class="border-opt ${state.borderSubmenu === "color" ? "active" : ""}" data-border-sub="color"><span class="border-opt-left"><span class="border-color-chip" style="background:${esc(state.borderLineColor)}"></span><span>${esc(t("border_line_color"))}</span></span><span class="sub-arr">▸</span></button>
+    <button class="border-opt ${state.borderSubmenu === "color" ? "active" : ""}" data-border-sub="color"><span class="border-opt-left"><span class="border-color-chip" style="background:${esc(safeCssColor(state.borderLineColor) || "#1E293B")}"></span><span>${esc(t("border_line_color"))}</span></span><span class="sub-arr">▸</span></button>
     <button class="border-opt ${state.borderSubmenu === "style" ? "active" : ""}" data-border-sub="style"><span class="border-opt-left">${ic("borders")}<span>${esc(t("border_line_style"))}</span></span><span class="sub-arr">▸</span></button>
     <button class="border-opt" data-open-fmt="Border" data-close-border="1"><span class="border-opt-left">${ic("format")}<span>${esc(t("border_more"))}</span></span></button>
   </div>${submenuHtml}`;

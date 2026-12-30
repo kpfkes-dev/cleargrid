@@ -55,7 +55,8 @@ pub struct SheetCondRule {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SheetChartSpec {
     pub title: String,
-    /// `0` = Bar, `1` = Line, `2` = Pie.
+    /// `0` = Bar (column), `1` = Line, `2` = Pie, `3` = Stacked Bar (column),
+    /// `4` = Horizontal Bar, `5` = Area, `6` = Doughnut, `7` = Scatter.
     pub chart_type: u8,
     /// 1-based inclusive Excel/OOXML chart data range.
     pub range: CellRange1,
@@ -1369,6 +1370,29 @@ fn build_chart_xml(sheet_name: &str, ch: &SheetChartSpec) -> String {
         2 => format!(
             "<c:pieChart><c:varyColors val=\"1\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>{title_esc}</c:v></c:tx><c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser></c:pieChart>"
         ),
+        3 => format!(
+            "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"stacked\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>{title_esc}</c:v></c:tx><c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser><c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+        ),
+        4 => format!(
+            "<c:barChart><c:barDir val=\"bar\"/><c:grouping val=\"clustered\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>{title_esc}</c:v></c:tx><c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser><c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"1\"/></c:valAx>"
+        ),
+        5 => format!(
+            "<c:areaChart><c:grouping val=\"standard\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>{title_esc}</c:v></c:tx><c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser><c:axId val=\"1\"/><c:axId val=\"2\"/></c:areaChart>\
+<c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+        ),
+        6 => format!(
+            "<c:doughnutChart><c:varyColors val=\"1\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>{title_esc}</c:v></c:tx><c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser><c:holeSize val=\"50\"/></c:doughnutChart>"
+        ),
+        7 => format!(
+            "<c:scatterChart><c:scatterStyle val=\"lineMarker\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>{title_esc}</c:v></c:tx><c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser><c:axId val=\"1\"/><c:axId val=\"2\"/></c:scatterChart>\
+<c:valAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:valAx>\
+<c:valAx><c:axId val=\"2\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:crossAx val=\"1\"/></c:valAx>"
+        ),
         _ => format!(
             "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/><c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>{title_esc}</c:v></c:tx><c:val><c:numRef><c:f>{val_ref}</c:f></c:numRef></c:val></c:ser><c:axId val=\"1\"/><c:axId val=\"2\"/></c:barChart>\
 <c:catAx><c:axId val=\"1\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"2\"/></c:catAx>\
@@ -1486,10 +1510,24 @@ fn parse_drawing_anchors(d_xml: &str) -> Vec<(String, f32, f32, f32, f32)> {
 }
 
 fn parse_chart_xml(xml: &str, pos_x: f32, pos_y: f32, width: f32, height: f32) -> Option<SheetChartSpec> {
-    let chart_type = if xml.contains("<c:lineChart>") {
+    let chart_type = if xml.contains("<c:doughnutChart>") {
+        6
+    } else if xml.contains("<c:areaChart>") {
+        5
+    } else if xml.contains("<c:scatterChart>") {
+        7
+    } else if xml.contains("<c:lineChart>") {
         1
     } else if xml.contains("<c:pieChart>") {
         2
+    } else if xml.contains("<c:barChart>") {
+        if xml.contains("<c:barDir val=\"bar\"") {
+            4
+        } else if xml.contains("<c:grouping val=\"stacked\"") || xml.contains("<c:grouping val=\"percentStacked\"") {
+            3
+        } else {
+            0
+        }
     } else {
         0
     };

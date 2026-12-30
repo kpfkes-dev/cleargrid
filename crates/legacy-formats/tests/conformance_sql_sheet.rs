@@ -459,3 +459,158 @@ fn sql_csv_file_supports_bare_cr_and_rejects_malformed_quotes() {
     ));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn sql_quoted_column_with_parens_unicode_and_null_vs_empty_group() {
+    // #22: Quoted column containing parentheses must not be treated as an aggregate.
+    let prices = SqlTable::new(
+        "prices",
+        vec!["Группа".into(), "Цена (USD)".into()],
+        vec![
+            vec![CellValue::Text("Привет".into()), CellValue::Number(10.0)],
+            vec![CellValue::Text("привет".into()), CellValue::Number(20.0)],
+            vec![CellValue::Empty, CellValue::Number(1.0)],
+            vec![CellValue::Text("".into()), CellValue::Number(2.0)],
+        ],
+    );
+    let tags = SqlTable::new(
+        "tags",
+        vec!["ключ".into(), "метка".into()],
+        vec![vec![CellValue::Text("ПРИВЕТ".into()), CellValue::Text("OK".into())]],
+    );
+
+    let r_col = execute_sql_with_base_dir(
+        &[prices.clone()],
+        r#"SELECT "Цена (USD)" AS usd FROM prices WHERE "Группа" = 'привет' ORDER BY usd ASC"#,
+        None,
+    )
+    .unwrap();
+    assert_eq!(r_col.columns, vec!["usd"]);
+    assert_eq!(r_col.row_count(), 2);
+    assert_eq!(r_col.rows[0], vec![CellValue::Number(10.0)]);
+    assert_eq!(r_col.rows[1], vec![CellValue::Number(20.0)]);
+
+    let r_agg = execute_sql_with_base_dir(
+        &[prices.clone()],
+        r#"SELECT SUM("Цена (USD)") AS total FROM prices WHERE "Группа" LIKE 'прив%'"#,
+        None,
+    )
+    .unwrap();
+    assert_eq!(r_agg.rows, vec![vec![CellValue::Number(30.0)]]);
+
+    // #23: Unicode case-insensitive JOIN on Cyrillic strings.
+    let r_join = execute_sql_with_base_dir(
+        &[prices.clone(), tags],
+        r#"SELECT p."Цена (USD)" AS usd, t."метка" FROM prices AS p INNER JOIN tags AS t ON p."Группа" = t."ключ" ORDER BY usd ASC"#,
+        None,
+    )
+    .unwrap();
+    assert_eq!(r_join.row_count(), 2);
+    assert_eq!(r_join.rows[0][1], CellValue::Text("OK".into()));
+
+    // #24: GROUP BY distinguishes NULL (Empty) from empty string "" (case-sensitive groups).
+    let r_grp = execute_sql_with_base_dir(
+        &[prices],
+        r#"SELECT "Группа", SUM("Цена (USD)") AS s FROM prices GROUP BY "Группа" ORDER BY s ASC"#,
+        None,
+    )
+    .unwrap();
+    assert_eq!(r_grp.row_count(), 4);
+    assert_eq!(r_grp.rows[0], vec![CellValue::Empty, CellValue::Number(1.0)]);
+    assert_eq!(
+        r_grp.rows[1],
+        vec![CellValue::Text("".into()), CellValue::Number(2.0)]
+    );
+    assert_eq!(
+        r_grp.rows[2],
+        vec![CellValue::Text("Привет".into()), CellValue::Number(10.0)]
+    );
+    assert_eq!(
+        r_grp.rows[3],
+        vec![CellValue::Text("привет".into()), CellValue::Number(20.0)]
+    );
+}
+
+#[test]
+fn sql_join_corrupt_parquet_returns_parquet_error_not_csv() {
+    // #29: A .parquet file missing PAR1 magic must fail as Parquet error, not CSV parse.
+    let dir = std::env::temp_dir().join(format!(
+        "cleargrid_corrupt_pq_join_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("broken.parquet"), b"col1,col2\n1,2\n").unwrap();
+
+    let base = SqlTable::new(
+        "base",
+        vec!["col1".into()],
+        vec![vec![CellValue::Number(1.0)]],
+    );
+    let err = execute_sql_with_base_dir(
+        &[base],
+        "SELECT * FROM base INNER JOIN 'broken.parquet' AS b ON base.col1 = b.col1",
+        Some(&dir),
+    )
+    .unwrap_err();
+    #[cfg(not(feature = "parquet"))]
+    assert_eq!(err, SqlError::ParquetRequiresPlugin);
+    #[cfg(feature = "parquet")]
+    assert!(
+        matches!(err, SqlError::Io(ref msg) if msg.to_ascii_lowercase().contains("parquet")),
+        "expected parquet error, got: {err:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(feature = "parquet")]
+#[test]
+fn sql_parquet_preserves_i64_u64_precision_and_tz_offset() {
+    use std::fs::File;
+    use std::sync::Arc;
+    use arrow_array::array::Array;
+    use arrow_array::{Int64Array, RecordBatch, TimestampSecondArray, UInt64Array};
+    use parquet::arrow::ArrowWriter;
+
+    // #26: Values exceeding 2^53 stay exact as Text; non-UTC tz offset is kept.
+    let dir = std::env::temp_dir().join(format!(
+        "cleargrid_pq_i64_tz_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let pq_path = dir.join("precision.parquet");
+
+    let big_i64: i64 = (1_i64 << 53) + 12345;
+    let neg_big_i64: i64 = -((1_i64 << 53) + 7);
+    let big_u64: u64 = (1_u64 << 53) + 99999;
+
+    let cols: Vec<(&str, Arc<dyn Array>)> = vec![
+        ("i64_col", Arc::new(Int64Array::from(vec![42, big_i64, neg_big_i64]))),
+        ("u64_col", Arc::new(UInt64Array::from(vec![7, big_u64, 0]))),
+        (
+            "ts_tz",
+            Arc::new(
+                TimestampSecondArray::from(vec![1_704_067_200, 1_704_067_201, 1_704_067_202])
+                    .with_timezone("+02:00"),
+            ),
+        ),
+    ];
+    let batch = RecordBatch::try_from_iter(cols).unwrap();
+    let file = File::create(&pq_path).unwrap();
+    let mut writer = ArrowWriter::try_new(file, batch.schema(), None).unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+
+    let tbl = SqlTable::from_parquet_file("prec", &pq_path).unwrap();
+    assert_eq!(tbl.rows()[0][0], CellValue::Number(42.0));
+    assert_eq!(tbl.rows()[1][0], CellValue::Text(big_i64.to_string()));
+    assert_eq!(tbl.rows()[2][0], CellValue::Text(neg_big_i64.to_string()));
+    assert_eq!(tbl.rows()[0][1], CellValue::Number(7.0));
+    assert_eq!(tbl.rows()[1][1], CellValue::Text(big_u64.to_string()));
+    assert_eq!(
+        tbl.rows()[0][2],
+        CellValue::Text("2024-01-01T00:00:00+02:00".into())
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

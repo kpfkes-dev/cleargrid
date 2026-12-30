@@ -916,6 +916,9 @@ fn resolve_table_source(
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or(name);
+        if lower.ends_with(".parquet") {
+            return SqlTable::from_parquet_file(stem, &candidate);
+        }
         return SqlTable::from_csv_file(stem, &candidate);
     }
     Err(SqlError::UnknownTable(name.to_owned()))
@@ -925,8 +928,14 @@ fn join_keys_equal(a: &CellValue, b: &CellValue) -> bool {
     match (a, b) {
         (CellValue::Empty, _) | (_, CellValue::Empty) => false,
         (CellValue::Number(x), CellValue::Number(y)) => x == y,
-        _ => cell_to_string(a).eq_ignore_ascii_case(&cell_to_string(b)),
+        _ => cell_to_string(a).to_lowercase() == cell_to_string(b).to_lowercase(),
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum GroupKey {
+    Null,
+    Text(String),
 }
 
 fn eval_grouped(
@@ -935,14 +944,17 @@ fn eval_grouped(
     select_items: &[SelectItem],
     group_cols: &[usize],
 ) -> Result<(Vec<String>, Vec<Vec<CellValue>>), SqlError> {
-    let mut groups: BTreeMap<Vec<String>, Vec<&Vec<CellValue>>> = BTreeMap::new();
+    let mut groups: BTreeMap<Vec<GroupKey>, Vec<&Vec<CellValue>>> = BTreeMap::new();
     if group_cols.is_empty() {
         groups.insert(Vec::new(), rows.to_vec());
     } else {
         for &r in rows {
-            let key: Vec<String> = group_cols
+            let key: Vec<GroupKey> = group_cols
                 .iter()
-                .map(|&ci| cell_to_string(r.get(ci).unwrap_or(&CellValue::Empty)))
+                .map(|&ci| match r.get(ci).unwrap_or(&CellValue::Empty) {
+                    CellValue::Empty => GroupKey::Null,
+                    other => GroupKey::Text(cell_to_string(other)),
+                })
                 .collect();
             groups.entry(key).or_default().push(r);
         }
@@ -1064,26 +1076,23 @@ fn parse_select_list(working: &WorkingTable, part: &str) -> Result<Vec<SelectIte
         } else {
             (t, None)
         };
-        let eu = expr.to_ascii_uppercase();
-        if let Some(lp) = expr.find('(') {
-            if let Some(rp) = expr.rfind(')') {
-                let fn_name = eu[..lp].trim();
-                let arg = expr[lp + 1..rp].trim();
-                let kind = match fn_name {
-                    "COUNT" if arg == "*" => AggKind::CountAll,
-                    "COUNT" => AggKind::CountCol(working.resolve_col(arg)?),
-                    "SUM" => AggKind::Sum(working.resolve_col(arg)?),
-                    "AVG" => AggKind::Avg(working.resolve_col(arg)?),
-                    "MIN" => AggKind::Min(working.resolve_col(arg)?),
-                    "MAX" => AggKind::Max(working.resolve_col(arg)?),
-                    _ => return Err(SqlError::Syntax(format!("unsupported aggregate: {fn_name}"))),
-                };
-                items.push(SelectItem::Agg {
-                    kind,
-                    alias: alias_opt.unwrap_or_else(|| expr.to_owned()),
-                });
-                continue;
-            }
+        if let Some((lp, rp)) = find_unquoted_agg_parens(expr) {
+            let fn_name = expr[..lp].trim().to_ascii_uppercase();
+            let arg = expr[lp + 1..rp].trim();
+            let kind = match fn_name.as_str() {
+                "COUNT" if arg == "*" => AggKind::CountAll,
+                "COUNT" => AggKind::CountCol(working.resolve_col(arg)?),
+                "SUM" => AggKind::Sum(working.resolve_col(arg)?),
+                "AVG" => AggKind::Avg(working.resolve_col(arg)?),
+                "MIN" => AggKind::Min(working.resolve_col(arg)?),
+                "MAX" => AggKind::Max(working.resolve_col(arg)?),
+                _ => return Err(SqlError::Syntax(format!("unsupported aggregate: {fn_name}"))),
+            };
+            items.push(SelectItem::Agg {
+                kind,
+                alias: alias_opt.unwrap_or_else(|| expr.to_owned()),
+            });
+            continue;
         }
         let idx = working.resolve_col(expr)?;
         items.push(SelectItem::Column {
@@ -1165,8 +1174,8 @@ fn eval_predicate(row: &[CellValue], p: &Predicate) -> bool {
             CmpOp::Like => false,
         };
     }
-    let ls = cell_to_string(cell).to_ascii_lowercase();
-    let rs = p.rhs.to_ascii_lowercase();
+    let ls = cell_to_string(cell).to_lowercase();
+    let rs = p.rhs.to_lowercase();
     match p.op {
         CmpOp::Eq => ls == rs,
         CmpOp::Ne => ls != rs,
@@ -1179,8 +1188,8 @@ fn eval_predicate(row: &[CellValue], p: &Predicate) -> bool {
 }
 
 fn sql_like(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.chars().map(|c| c.to_ascii_lowercase()).collect();
-    let t: Vec<char> = text.chars().map(|c| c.to_ascii_lowercase()).collect();
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let t: Vec<char> = text.to_lowercase().chars().collect();
     let (mut pi, mut ti) = (0usize, 0usize);
     let (mut star_pi, mut star_ti) = (None, 0usize);
     while ti < t.len() {
@@ -1209,8 +1218,43 @@ fn cmp_cell(a: &CellValue, b: &CellValue) -> Ordering {
     match (a, b) {
         (CellValue::Number(x), CellValue::Number(y)) => x.total_cmp(y),
         _ => cell_to_string(a)
-            .to_ascii_lowercase()
-            .cmp(&cell_to_string(b).to_ascii_lowercase()),
+            .to_lowercase()
+            .cmp(&cell_to_string(b).to_lowercase()),
+    }
+}
+
+fn find_unquoted_agg_parens(expr: &str) -> Option<(usize, usize)> {
+    let bytes = expr.as_bytes();
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut lp = None;
+    let mut rp = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if let Some(q) = quote {
+            if b == q {
+                if bytes.get(i + 1) == Some(&q) {
+                    i += 2;
+                    continue;
+                }
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'\'' | b'"' | b'`' => quote = Some(b),
+            b'(' if lp.is_none() => lp = Some(i),
+            b')' => rp = Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    let (l, r) = (lp?, rp?);
+    if l < r && expr[r + 1..].trim().is_empty() {
+        Some((l, r))
+    } else {
+        None
     }
 }
 
@@ -1556,7 +1600,13 @@ mod parquet_reader {
             return CellValue::number(a.value(row) as f64);
         }
         if let Some(a) = any.downcast_ref::<Int64Array>() {
-            return CellValue::number(a.value(row) as f64);
+            const MAX_SAFE_INT: u64 = 1_u64 << 53;
+            let v = a.value(row);
+            return if v.unsigned_abs() > MAX_SAFE_INT {
+                CellValue::Text(v.to_string())
+            } else {
+                CellValue::number(v as f64)
+            };
         }
         if let Some(a) = any.downcast_ref::<UInt8Array>() {
             return CellValue::number(a.value(row) as f64);
@@ -1568,7 +1618,13 @@ mod parquet_reader {
             return CellValue::number(a.value(row) as f64);
         }
         if let Some(a) = any.downcast_ref::<UInt64Array>() {
-            return CellValue::number(a.value(row) as f64);
+            const MAX_SAFE_INT: u64 = 1_u64 << 53;
+            let v = a.value(row);
+            return if v > MAX_SAFE_INT {
+                CellValue::Text(v.to_string())
+            } else {
+                CellValue::number(v as f64)
+            };
         }
         if let Some(a) = any.downcast_ref::<Float32Array>() {
             return CellValue::number(a.value(row) as f64);
@@ -1670,8 +1726,17 @@ mod parquet_reader {
         let second = sec_of_day % 60;
         let (y, m, d) = civil_from_days(days);
         let suffix = match tz {
-            Some(t) if t.eq_ignore_ascii_case("UTC") || t == "+00:00" => "Z",
-            _ => "",
+            Some(t) if t.eq_ignore_ascii_case("UTC") || t == "+00:00" || t == "-00:00" => {
+                "Z".to_owned()
+            }
+            Some(t) if !t.is_empty() => {
+                if t.starts_with('+') || t.starts_with('-') {
+                    t.to_owned()
+                } else {
+                    format!(" {t}")
+                }
+            }
+            _ => String::new(),
         };
         if frac == 0 || frac_width == 0 {
             format!("{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}{suffix}")

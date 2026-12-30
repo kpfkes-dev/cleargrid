@@ -140,7 +140,7 @@ impl StudioState {
         Ok(())
     }
 
-    pub(super) fn to_workbook_package(&self) -> WorkbookPackage {
+    pub(crate) fn to_workbook_package(&self) -> WorkbookPackage {
         let mut sheets = Vec::new();
         for (s_idx, s_name) in self.sheets_order.iter().enumerate() {
             let ex = self.extras.get(s_name).cloned().unwrap_or_default();
@@ -197,6 +197,11 @@ impl StudioState {
                         chart_type: match ch.chart_type.as_str() {
                             "line" => 1,
                             "pie" => 2,
+                            "stacked_bar" => 3,
+                            "hbar" => 4,
+                            "area" => 5,
+                            "doughnut" => 6,
+                            "scatter" => 7,
                             _ => 0,
                         },
                         range: CellRange1::new(sr, sc, er, ec),
@@ -468,6 +473,11 @@ impl StudioState {
                 let ctype = match ch.chart_type {
                     1 => "line",
                     2 => "pie",
+                    3 => "stacked_bar",
+                    4 => "hbar",
+                    5 => "area",
+                    6 => "doughnut",
+                    7 => "scatter",
                     _ => "bar",
                 };
                 let (sr0, er0) = ch.range.row_bounds_0_inclusive();
@@ -509,10 +519,6 @@ impl StudioState {
                         Col0::new(c1).and_then(Col1::try_from),
                     ) {
                         let range = CellRange1::new(sr, sc, er, ec);
-                        let span_cells = u64::from(range.row_count()).saturating_mul(u64::from(range.col_count()));
-                        if span_cells > 100_000 {
-                            continue;
-                        }
                         let (nr0, nr1) = range.row_bounds_0_inclusive();
                         let (nc0, nc1) = range.col_bounds_0_inclusive();
                         let bounds = (nr0.get(), nc0.get(), nr1.get(), nc1.get());
@@ -635,6 +641,59 @@ impl StudioState {
         }
     }
 
+    pub(super) fn is_unc_or_network_path(path: &str) -> bool {
+        let p = path.trim();
+        p.starts_with("\\\\")
+            && (!p.starts_with("\\\\?\\") || p.starts_with("\\\\?\\UNC\\") || p.starts_with("\\\\?\\unc\\"))
+            || p.starts_with("//")
+    }
+
+    #[cfg(not(test))]
+    pub(super) fn parse_recent_files_raw(raw: &str) -> Vec<RecentFileDto> {
+        Self::parse_recent_files_with_probe(raw, |path| {
+            !Self::is_unc_or_network_path(path) && Path::new(path).exists()
+        })
+    }
+
+    pub(crate) fn parse_recent_files_with_probe(
+        raw: &str,
+        mut local_exists: impl FnMut(&str) -> bool,
+    ) -> Vec<RecentFileDto> {
+        raw.lines()
+            .filter_map(|line| {
+                let mut parts = line.splitn(3, '\t');
+                let pinned = parts.next()? == "1";
+                let name = parts.next()?.to_owned();
+                let path = parts.next()?.to_owned();
+                if path.is_empty() {
+                    return None;
+                }
+                let is_unc = Self::is_unc_or_network_path(&path);
+                if !is_unc && !local_exists(&path) {
+                    return None;
+                }
+                let ext = Path::new(&path)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("xlsx")
+                    .to_ascii_lowercase();
+                let folder = Path::new(&path)
+                    .parent()
+                    .and_then(|d| d.to_str())
+                    .unwrap_or("Local")
+                    .to_owned();
+                Some(RecentFileDto {
+                    name,
+                    path,
+                    folder,
+                    ext,
+                    modified: if is_unc { "Network" } else { "Local" }.to_owned(),
+                    pinned,
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn load_recent_files() -> Vec<RecentFileDto> {
         #[cfg(test)]
         {
@@ -643,28 +702,11 @@ impl StudioState {
         #[cfg(not(test))]
         {
             let Some(p) = Self::recent_file_path() else { return Vec::new() };
+            if Self::is_unc_or_network_path(&p.to_string_lossy()) {
+                return Vec::new();
+            }
             let Ok(raw) = std::fs::read_to_string(p) else { return Vec::new() };
-            raw.lines()
-                .filter_map(|line| {
-                    let mut parts = line.splitn(3, '\t');
-                    let pinned = parts.next()? == "1";
-                    let name = parts.next()?.to_owned();
-                    let path = parts.next()?.to_owned();
-                    if path.is_empty() || !Path::new(&path).exists() {
-                        return None;
-                    }
-                    let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or("xlsx").to_ascii_lowercase();
-                    let folder = Path::new(&path).parent().and_then(|d| d.to_str()).unwrap_or("Local").to_owned();
-                    Some(RecentFileDto {
-                        name,
-                        path,
-                        folder,
-                        ext,
-                        modified: "Local".to_owned(),
-                        pinned,
-                    })
-                })
-                .collect()
+            Self::parse_recent_files_raw(&raw)
         }
     }
 
@@ -676,15 +718,20 @@ impl StudioState {
         #[cfg(not(test))]
         {
             let Some(p) = Self::recent_file_path() else { return };
-            if let Some(dir) = p.parent() {
-                let _ = std::fs::create_dir_all(dir);
+            if Self::is_unc_or_network_path(&p.to_string_lossy()) {
+                return;
             }
             let body: String = self
                 .recent_files
                 .iter()
                 .map(|r| format!("{}\t{}\t{}\n", if r.pinned { "1" } else { "0" }, r.name.replace('\t', " "), r.path.replace('\t', " ")))
                 .collect();
-            let _ = xlsx_io::write_file_atomic(&p, body.as_bytes());
+            std::thread::spawn(move || {
+                if let Some(dir) = p.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = xlsx_io::write_file_atomic(&p, body.as_bytes());
+            });
         }
     }
 }

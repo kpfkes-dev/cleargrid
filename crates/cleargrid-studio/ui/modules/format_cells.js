@@ -200,10 +200,14 @@ export function formatThousandsJs(v, dec) {
   return (neg ? "-" : "") + parts.join(".");
 }
 
-export function serialToDateParts(serial) {
-  const days = Math.floor(serial);
-  if (days <= 0) return null;
-  const adj = days >= 60 ? days - 1 : days;
+export function serialToDateParts(serial, date1904 = false) {
+  if (!Number.isFinite(serial)) return null;
+  const rawDays = Math.floor(serial);
+  if (rawDays < 0 || rawDays > 2958465) return null;
+  const days = date1904 ? rawDays + 1462 : rawDays;
+  if (days <= 0 || days > 2958465) return null;
+  if (days === 60) return { y: 1900, m: 2, d: 29, wd: 3 };
+  const adj = days > 60 ? days - 1 : days;
   const z = adj + 719468 - 25568;
   const era = Math.floor((z >= 0 ? z : z - 146096) / 146097);
   const doe = z - era * 146097;
@@ -240,36 +244,92 @@ export function formatFractionJs(v) {
   return whole === 0 ? `${sign}${bestN}/${bestD}` : `${sign}${whole} ${bestN}/${bestD}`;
 }
 
-export function formatLiveSample(numVal, rawText, fmtId) {
+function formatCustomPreview(v, fmt, date1904) {
+  const s = String(fmt || "").split(";")[0];
+  const unquoted = s.replace(/"[^"]*"/g, "");
+  if (/[yYdDhHsS]|m{2,}/.test(unquoted) && !/[#0?]/.test(unquoted)) {
+    const minSerial = date1904 ? 0 : 1;
+    const maxSerial = date1904 ? 2957004 : 2958466;
+    const serial = v >= minSerial && v < maxSerial ? v : (date1904 ? 44196 : 45658);
+    const dp = serialToDateParts(serial, date1904);
+    if (!dp) return "#NUM!";
+    const frac = Math.abs(serial - Math.floor(serial));
+    const totalSec = Math.round(frac * 86400);
+    const hh = Math.floor(totalSec / 3600) % 24;
+    const mm = Math.floor((totalSec % 3600) / 60);
+    const ss = totalSec % 60;
+    const monsShort = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const monsLong = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const daysLong = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const daysShort = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    return s.replace(/"([^"]*)"|yyyy|yy|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|ss/gi, (tok, lit) => {
+      if (lit != null) return lit;
+      const low = tok.toLowerCase();
+      if (low === "yyyy") return String(dp.y);
+      if (low === "yy") return String(dp.y % 100).padStart(2, "0");
+      if (low === "mmmm") return monsLong[dp.m - 1];
+      if (low === "mmm") return monsShort[dp.m - 1];
+      if (low === "mm") return /h/i.test(unquoted) ? String(mm).padStart(2, "0") : String(dp.m).padStart(2, "0");
+      if (low === "m") return String(dp.m);
+      if (low === "dddd") return daysLong[dp.wd];
+      if (low === "ddd") return daysShort[dp.wd];
+      if (low === "dd") return String(dp.d).padStart(2, "0");
+      if (low === "d") return String(dp.d);
+      if (low === "hh") return String(hh).padStart(2, "0");
+      if (low === "ss") return String(ss).padStart(2, "0");
+      return tok;
+    });
+  }
+  if (!Number.isFinite(v)) return "#NUM!";
+  if (Math.abs(v) >= 1e15) return v.toExponential(2).replace("e+", "E+").replace("e-", "E-");
+  const isPct = unquoted.includes("%");
+  const scaled = isPct ? v * 100 : v;
+  const decMatch = unquoted.match(/\.([0#?]+)/);
+  const dec = decMatch ? decMatch[1].length : 0;
+  const useGroup = /,/.test(unquoted.replace(/,+$/, ""));
+  const core = useGroup ? formatThousandsJs(scaled, dec) : scaled.toFixed(dec);
+  const prefMatch = s.match(/^(?:"([^"]*)"|([$€£¥₽]))/);
+  const prefix = prefMatch ? (prefMatch[1] || prefMatch[2] || "") : "";
+  const suffMatch = s.match(/(?:"([^"]*)"|(%))$/);
+  const suffix = suffMatch ? (suffMatch[1] || suffMatch[2] || "") : (isPct ? "%" : "");
+  return scaled < 0 && prefix ? `-${prefix}${core.slice(1)}${suffix}` : `${prefix}${core}${suffix}`;
+}
+
+export function formatLiveSample(numVal, rawText, fmtId, date1904 = false) {
   const hasNum = Number.isFinite(numVal);
   const v = hasNum ? (numVal === 0 ? 0 : numVal) : 1234.56;
-  if (fmtId === "text") return hasNum ? String(numVal) : String(rawText || "1234.56");
-  if (fmtId === "general") {
+  const isDate1904 = Boolean(date1904);
+  if (fmtId === "text" || fmtId === "@") return hasNum ? String(numVal) : String(rawText || "1234.56");
+  if (fmtId === "general" || fmtId === "General") {
     if (!hasNum) return String(rawText || "General");
     if (Math.abs(v - Math.round(v)) < 1e-10 && Math.abs(v) < 1e12) return String(Math.round(v));
     return Number(v.toPrecision(12)).toString();
   }
-  if (fmtId === "number2") return formatThousandsJs(v, 2);
-  if (fmtId === "currency") return v < 0 ? `-$${formatThousandsJs(-v, 2)}` : `$${formatThousandsJs(v, 2)}`;
+  if (fmtId === "number2" || fmtId === "#,##0.00") return Math.abs(v) >= 1e15 ? v.toExponential(2).replace("e+", "E+").replace("e-", "E-") : formatThousandsJs(v, 2);
+  if (fmtId === "currency" || fmtId === "$#,##0.00") return v < 0 ? `-$${formatThousandsJs(-v, 2)}` : `$${formatThousandsJs(v, 2)}`;
   if (fmtId === "accounting") {
     if (Math.abs(v) < 1e-12) return "$ -";
     return v < 0 ? `$ (${formatThousandsJs(-v, 2)})` : `$ ${formatThousandsJs(v, 2)}`;
   }
-  if (fmtId === "short_date" || fmtId === "date") {
-    const serial = v >= 1 && v < 2958466 ? v : 45658;
-    const dp = serialToDateParts(serial);
-    if (!dp) return "1/1/2025";
+  if (fmtId === "short_date" || fmtId === "date" || fmtId === "m/d/yyyy") {
+    const minSerial = isDate1904 ? 0 : 1;
+    const maxSerial = isDate1904 ? 2957004 : 2958466;
+    const serial = v >= minSerial && v < maxSerial ? v : (isDate1904 ? 44196 : 45658);
+    const dp = serialToDateParts(serial, isDate1904);
+    if (!dp) return isDate1904 ? "1/1/1904" : "1/1/2025";
     return `${dp.m}/${dp.d}/${dp.y}`;
   }
-  if (fmtId === "long_date") {
-    const serial = v >= 1 && v < 2958466 ? v : 45658;
-    const dp = serialToDateParts(serial);
+  if (fmtId === "long_date" || fmtId === "dddd, mmmm d, yyyy") {
+    const minSerial = isDate1904 ? 0 : 1;
+    const maxSerial = isDate1904 ? 2957004 : 2958466;
+    const serial = v >= minSerial && v < maxSerial ? v : (isDate1904 ? 44196 : 45658);
+    const dp = serialToDateParts(serial, isDate1904);
     const days = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     const mons = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    if (!dp) return "Wednesday, January 1, 2025";
+    if (!dp) return isDate1904 ? "Friday, January 1, 1904" : "Wednesday, January 1, 2025";
     return `${days[dp.wd]}, ${mons[dp.m - 1]} ${dp.d}, ${dp.y}`;
   }
-  if (fmtId === "time") {
+  if (fmtId === "time" || fmtId === "hh:mm") {
     const frac = Math.abs(v - Math.floor(v));
     const totalMin = Math.round(frac * 1440);
     const hh = String(Math.floor(totalMin / 60) % 24).padStart(2, "0");
@@ -277,9 +337,9 @@ export function formatLiveSample(numVal, rawText, fmtId) {
     return `${hh}:${mm}`;
   }
   if (fmtId === "percent") return `${(v * 100).toFixed(2)}%`;
-  if (fmtId === "fraction") return formatFractionJs(v);
-  if (fmtId === "scientific") return v.toExponential(2).replace("e+", "E+").replace("e-", "E-");
-  return String(v);
+  if (fmtId === "fraction" || fmtId === "# ?/?") return formatFractionJs(v);
+  if (fmtId === "scientific" || fmtId === "0.00E+00") return v.toExponential(2).replace("e+", "E+").replace("e-", "E-");
+  return formatCustomPreview(v, fmtId, isDate1904);
 }
 
 export function bindFormatCellsEvents(q) {

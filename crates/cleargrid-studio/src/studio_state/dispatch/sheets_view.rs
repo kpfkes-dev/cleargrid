@@ -181,6 +181,7 @@ impl StudioState {
                     })
                     .unwrap_or_default();
                 if pts.len() >= 2 {
+                    self.push_undo();
                     let id = self.next_id;
                     self.next_id += 1;
                     let width = payload.get("width").and_then(Value::as_f64).unwrap_or(2.2) as f32;
@@ -343,13 +344,16 @@ impl StudioState {
                 msg = format!("Deleted sheet {}", name);
             }
             "sheet.move" => {
-                let name = payload.get("name").and_then(Value::as_str).unwrap_or(&self.active_sheet);
+                let name = payload.get("name").and_then(Value::as_str).unwrap_or(&self.active_sheet).to_owned();
                 let delta = payload.get("delta").and_then(Value::as_i64).unwrap_or(0);
-                if let Some(pos) = self.sheets_order.iter().position(|s| s == name) {
+                if let Some(pos) = self.sheets_order.iter().position(|s| s == &name) {
                     let next = (pos as i64 + delta).clamp(0, (self.sheets_order.len() - 1) as i64) as usize;
-                    let item = self.sheets_order.remove(pos);
-                    self.sheets_order.insert(next, item);
-                    self.dirty = true;
+                    if next != pos {
+                        self.push_undo();
+                        let item = self.sheets_order.remove(pos);
+                        self.sheets_order.insert(next, item);
+                        self.dirty = true;
+                    }
                 }
                 msg = format!("Moved sheet {}", name);
             }

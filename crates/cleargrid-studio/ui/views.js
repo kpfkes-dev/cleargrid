@@ -136,9 +136,14 @@ window.CG_VIEWS = (function () {
     let body = "";
     const n = Math.max(1, labels.length);
     const slotW = pw / n;
+    const safeCol = (val, fb) => {
+      const s = String(val == null ? "" : val).trim();
+      const ok = /^(?:#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\(\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*,\s*\d{1,3}%?\s*(?:,\s*(?:0|1|0?\.\d+)\s*)?\)|hsla?\(\s*\d{1,3}(?:deg)?\s*,\s*\d{1,3}%\s*,\s*\d{1,3}%\s*(?:,\s*(?:0|1|0?\.\d+)\s*)?\)|[a-zA-Z]{3,20})$/.test(s);
+      return ok ? s : fb;
+    };
     if (ch.chartType === "line" || ch.chartType === "area") {
       series.forEach((s, si) => {
-        const col = s.color || pal[si % pal.length];
+        const col = safeCol(s.color, pal[si % pal.length]);
         const coords = (s.values || []).map((v, i) => [
           padL + slotW * i + slotW / 2,
           padT + ph - (Math.max(0, v) / maxV) * ph,
@@ -158,7 +163,7 @@ window.CG_VIEWS = (function () {
       });
     } else if (ch.chartType === "scatter") {
       series.forEach((s, si) => {
-        const col = s.color || pal[si % pal.length];
+        const col = safeCol(s.color, pal[si % pal.length]);
         (s.values || []).forEach((v, i) => {
           const x = padL + (n > 1 ? (pw * i) / (n - 1) : pw / 2);
           const y = padT + ph - (Math.max(0, v) / maxV) * ph;
@@ -176,7 +181,7 @@ window.CG_VIEWS = (function () {
           const y = padT + ph - ((acc + v) / maxV) * ph;
           acc += v;
           if (bh > 0.5) {
-            body += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="${s.color || pal[si % pal.length]}"><title>${esc(s.name)} (${esc(labels[i])}): ${v}</title></rect>`;
+            body += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="${safeCol(s.color, pal[si % pal.length])}"><title>${esc(s.name)} (${esc(labels[i])}): ${v}</title></rect>`;
           }
         });
       }

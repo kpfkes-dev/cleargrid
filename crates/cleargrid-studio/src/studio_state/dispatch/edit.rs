@@ -1,5 +1,119 @@
 use super::super::*;
 
+fn parse_bounded_coord(val: Option<&Value>, fallback: u32, limit: u32, label: &str) -> Result<u32, String> {
+    let Some(v) = val else {
+        return Ok(fallback);
+    };
+    if v.is_null() {
+        return Ok(fallback);
+    }
+    let raw = v
+        .as_u64()
+        .ok_or_else(|| format!("Invalid {label} coordinate"))?;
+    if raw >= limit as u64 {
+        return Err(format!("{label} coordinate {raw} out of Excel bounds (0..{limit})"));
+    }
+    Ok(raw as u32)
+}
+
+fn shift_bounds_structural(
+    b: (u32, u32, u32, u32),
+    is_row: bool,
+    at: u32,
+    delta: i64,
+) -> Option<(u32, u32, u32, u32)> {
+    let (r0, c0, r1, c1) = b;
+    if is_row {
+        let lo = r0.min(r1);
+        let hi = r0.max(r1);
+        let (nlo, nhi) = if delta > 0 {
+            let d = delta as u32;
+            let max_r = MAX_EXCEL_ROWS - 1;
+            if at <= lo {
+                let nl = lo.checked_add(d)?;
+                if nl > max_r {
+                    return None;
+                }
+                (nl, hi.saturating_add(d).min(max_r))
+            } else if at <= hi {
+                (lo, hi.saturating_add(d).min(max_r))
+            } else {
+                (lo, hi)
+            }
+        } else {
+            let d = (-delta) as u32;
+            if at < lo {
+                (lo.saturating_sub(d), hi.saturating_sub(d))
+            } else if at <= hi {
+                if lo == hi {
+                    return None;
+                }
+                (lo, hi.saturating_sub(d).max(lo))
+            } else {
+                (lo, hi)
+            }
+        };
+        Some((nlo, c0, nhi, c1))
+    } else {
+        let lo = c0.min(c1);
+        let hi = c0.max(c1);
+        let (nlo, nhi) = if delta > 0 {
+            let d = delta as u32;
+            let max_c = MAX_EXCEL_COLS - 1;
+            if at <= lo {
+                let nl = lo.checked_add(d)?;
+                if nl > max_c {
+                    return None;
+                }
+                (nl, hi.saturating_add(d).min(max_c))
+            } else if at <= hi {
+                (lo, hi.saturating_add(d).min(max_c))
+            } else {
+                (lo, hi)
+            }
+        } else {
+            let d = (-delta) as u32;
+            if at < lo {
+                (lo.saturating_sub(d), hi.saturating_sub(d))
+            } else if at <= hi {
+                if lo == hi {
+                    return None;
+                }
+                (lo, hi.saturating_sub(d).max(lo))
+            } else {
+                (lo, hi)
+            }
+        };
+        Some((r0, nlo, r1, nhi))
+    }
+}
+
+fn shift_sheet_metadata_structural(ex: &mut SheetExtra, is_row: bool, at: u32, delta: i64) {
+    ex.merged = std::mem::take(&mut ex.merged)
+        .into_iter()
+        .filter_map(|b| shift_bounds_structural(b, is_row, at, delta))
+        .collect();
+    ex.filter_range = ex
+        .filter_range
+        .and_then(|b| shift_bounds_structural(b, is_row, at, delta));
+    let mut dv_changed = false;
+    ex.data_validations = std::mem::take(&mut ex.data_validations)
+        .into_iter()
+        .filter_map(|mut dv| {
+            let Some(b) = parse_range(&dv.range) else {
+                return Some(dv);
+            };
+            dv_changed = true;
+            let nb = shift_bounds_structural(b, is_row, at, delta)?;
+            dv.range = range_a1(nb.0, nb.1, nb.2, nb.3);
+            Some(dv)
+        })
+        .collect();
+    if dv_changed {
+        ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
+    }
+}
+
 impl StudioState {
     pub(super) fn dispatch_edit(
         &mut self,
@@ -10,15 +124,27 @@ impl StudioState {
         let msg: String;
         match cmd {
             "cell.select" => {
-                let r = payload.get("row").and_then(Value::as_u64).unwrap_or(self.active_row as u64) as u32;
-                let c = payload.get("col").and_then(Value::as_u64).unwrap_or(self.active_col as u64) as u32;
+                let r = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let c = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 if let Some(sh) = payload.get("sheet").and_then(Value::as_str) {
                     if self.sheets_order.iter().any(|s| s == sh) {
                         self.active_sheet = sh.to_owned();
                     }
                 }
-                let r2 = payload.get("rowEnd").and_then(Value::as_u64).unwrap_or(r as u64) as u32;
-                let c2 = payload.get("colEnd").and_then(Value::as_u64).unwrap_or(c as u64) as u32;
+                let r2 = match parse_bounded_coord(payload.get("rowEnd"), r, MAX_EXCEL_ROWS, "rowEnd") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let c2 = match parse_bounded_coord(payload.get("colEnd"), c, MAX_EXCEL_COLS, "colEnd") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 self.active_row = r;
                 self.active_col = c;
                 self.sel_r0 = r.min(r2);
@@ -28,8 +154,14 @@ impl StudioState {
                 msg = format!("Selected {}", range_a1(self.sel_r0, self.sel_c0, self.sel_r1, self.sel_c1));
             }
             "cell.set" => {
-                let r = payload.get("row").and_then(Value::as_u64).unwrap_or(self.active_row as u64) as u32;
-                let c = payload.get("col").and_then(Value::as_u64).unwrap_or(self.active_col as u64) as u32;
+                let r = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let c = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 let is_locked = self.active_extra().meta.get(&(r, c)).map(|m| m.locked).unwrap_or(true);
                 if self.active_extra().protected && is_locked {
                     return Some(Err("Sheet is protected. Unprotect before editing.".to_owned()));
@@ -78,8 +210,14 @@ impl StudioState {
                 if self.active_extra().protected {
                     return Some(Err("Sheet is protected.".to_owned()));
                 }
-                let r = payload.get("row").and_then(Value::as_u64).unwrap_or(self.active_row as u64) as u32;
-                let c = payload.get("col").and_then(Value::as_u64).unwrap_or(self.active_col as u64) as u32;
+                let r = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let c = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 self.push_undo();
                 let m = self.active_extra_mut().meta.entry((r, c)).or_default();
                 let next = !m.checkbox.unwrap_or(false);
@@ -93,36 +231,20 @@ impl StudioState {
                 let Some(frame) = self.undo_stack.pop() else {
                     return Some(Ok(CommandResultDto { ok: true, message: "Nothing to undo".to_owned(), snapshot: self.snapshot(), data: None }));
                 };
-                self.redo_stack.push(UndoFrame {
-                    sheets_order: self.sheets_order.clone(),
-                    active_sheet: self.active_sheet.clone(),
-                    extras: self.extras.clone(),
-                    named_ranges: self.named_ranges.clone(),
-                });
-                self.sheets_order = frame.sheets_order;
-                self.active_sheet = frame.active_sheet;
-                self.extras = frame.extras;
-                self.named_ranges = frame.named_ranges;
+                let redo_frame = self.capture_undo_frame();
+                self.redo_stack.push(redo_frame);
+                self.restore_undo_frame(frame);
                 self.recalc_all();
-                self.dirty = true;
                 msg = "Undid last action".to_owned();
             }
             "home.redo" => {
                 let Some(frame) = self.redo_stack.pop() else {
                     return Some(Ok(CommandResultDto { ok: true, message: "Nothing to redo".to_owned(), snapshot: self.snapshot(), data: None }));
                 };
-                self.undo_stack.push(UndoFrame {
-                    sheets_order: self.sheets_order.clone(),
-                    active_sheet: self.active_sheet.clone(),
-                    extras: self.extras.clone(),
-                    named_ranges: self.named_ranges.clone(),
-                });
-                self.sheets_order = frame.sheets_order;
-                self.active_sheet = frame.active_sheet;
-                self.extras = frame.extras;
-                self.named_ranges = frame.named_ranges;
+                let undo_frame = self.capture_undo_frame();
+                self.undo_stack.push(undo_frame);
+                self.restore_undo_frame(frame);
                 self.recalc_all();
-                self.dirty = true;
                 msg = "Redid action".to_owned();
             }
             "home.copy" | "home.cut" => {
@@ -445,28 +567,41 @@ impl StudioState {
                 }
             }
             "home.insert_row" => {
+                let at = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 self.push_undo();
-                let at = payload.get("row").and_then(Value::as_u64).unwrap_or(self.active_row as u64) as u32;
                 let active = self.active_sheet.clone();
                 let ex = self.active_extra_mut();
                 let moved_raw: BTreeMap<_, _> = std::mem::take(&mut ex.raw_cells)
                     .into_iter()
-                    .map(|((r, c), v)| ((if r >= at { r + 1 } else { r }, c), v))
+                    .filter_map(|((r, c), v)| {
+                        let nr = if r >= at { r.checked_add(1)? } else { r };
+                        (nr < MAX_EXCEL_ROWS).then_some(((nr, c), v))
+                    })
                     .collect();
                 let moved_meta: BTreeMap<_, _> = std::mem::take(&mut ex.meta)
                     .into_iter()
-                    .map(|((r, c), v)| ((if r >= at { r + 1 } else { r }, c), v))
+                    .filter_map(|((r, c), v)| {
+                        let nr = if r >= at { r.checked_add(1)? } else { r };
+                        (nr < MAX_EXCEL_ROWS).then_some(((nr, c), v))
+                    })
                     .collect();
                 ex.raw_cells = moved_raw;
                 ex.meta = moved_meta;
+                shift_sheet_metadata_structural(ex, true, at, 1);
                 self.rewrite_formulas_structural(&active, true, at, 1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Inserted row {}", at + 1);
             }
             "home.delete_row" => {
+                let at = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 self.push_undo();
-                let at = payload.get("row").and_then(Value::as_u64).unwrap_or(self.active_row as u64) as u32;
                 let active = self.active_sheet.clone();
                 let ex = self.active_extra_mut();
                 let moved_raw: BTreeMap<_, _> = std::mem::take(&mut ex.raw_cells)
@@ -481,34 +616,48 @@ impl StudioState {
                     .collect();
                 ex.raw_cells = moved_raw;
                 ex.meta = moved_meta;
+                shift_sheet_metadata_structural(ex, true, at, -1);
                 self.rewrite_formulas_structural(&active, true, at, -1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Deleted row {}", at + 1);
             }
             "home.insert_col" => {
+                let at = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 self.push_undo();
-                let at = payload.get("col").and_then(Value::as_u64).unwrap_or(self.active_col as u64) as u32;
                 let active = self.active_sheet.clone();
                 let ex = self.active_extra_mut();
                 let moved_raw: BTreeMap<_, _> = std::mem::take(&mut ex.raw_cells)
                     .into_iter()
-                    .map(|((r, c), v)| ((r, if c >= at { c + 1 } else { c }), v))
+                    .filter_map(|((r, c), v)| {
+                        let nc = if c >= at { c.checked_add(1)? } else { c };
+                        (nc < MAX_EXCEL_COLS).then_some(((r, nc), v))
+                    })
                     .collect();
                 let moved_meta: BTreeMap<_, _> = std::mem::take(&mut ex.meta)
                     .into_iter()
-                    .map(|((r, c), v)| ((r, if c >= at { c + 1 } else { c }), v))
+                    .filter_map(|((r, c), v)| {
+                        let nc = if c >= at { c.checked_add(1)? } else { c };
+                        (nc < MAX_EXCEL_COLS).then_some(((r, nc), v))
+                    })
                     .collect();
                 ex.raw_cells = moved_raw;
                 ex.meta = moved_meta;
+                shift_sheet_metadata_structural(ex, false, at, 1);
                 self.rewrite_formulas_structural(&active, false, at, 1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Inserted column {}", col_to_letters(at));
             }
             "home.delete_col" => {
+                let at = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 self.push_undo();
-                let at = payload.get("col").and_then(Value::as_u64).unwrap_or(self.active_col as u64) as u32;
                 let active = self.active_sheet.clone();
                 let ex = self.active_extra_mut();
                 let moved_raw: BTreeMap<_, _> = std::mem::take(&mut ex.raw_cells)
@@ -523,6 +672,7 @@ impl StudioState {
                     .collect();
                 ex.raw_cells = moved_raw;
                 ex.meta = moved_meta;
+                shift_sheet_metadata_structural(ex, false, at, -1);
                 self.rewrite_formulas_structural(&active, false, at, -1);
                 self.dirty = true;
                 self.recalc_all();
@@ -551,12 +701,30 @@ impl StudioState {
                 msg = format!("Cleared {}", range_a1(r0, c0, r1, c1));
             }
             "home.fill_series" => {
-                let sr0 = payload.get("sr0").and_then(Value::as_u64).unwrap_or(self.sel_r0 as u64) as u32;
-                let sc0 = payload.get("sc0").and_then(Value::as_u64).unwrap_or(self.sel_c0 as u64) as u32;
-                let sr1 = payload.get("sr1").and_then(Value::as_u64).unwrap_or(self.sel_r1 as u64) as u32;
-                let sc1 = payload.get("sc1").and_then(Value::as_u64).unwrap_or(self.sel_c1 as u64) as u32;
-                let tr1 = payload.get("tr1").and_then(Value::as_u64).unwrap_or(sr1 as u64) as u32;
-                let tc1 = payload.get("tc1").and_then(Value::as_u64).unwrap_or(sc1 as u64) as u32;
+                let sr0 = match parse_bounded_coord(payload.get("sr0"), self.sel_r0, MAX_EXCEL_ROWS, "sr0") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let sc0 = match parse_bounded_coord(payload.get("sc0"), self.sel_c0, MAX_EXCEL_COLS, "sc0") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let sr1 = match parse_bounded_coord(payload.get("sr1"), self.sel_r1, MAX_EXCEL_ROWS, "sr1") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let sc1 = match parse_bounded_coord(payload.get("sc1"), self.sel_c1, MAX_EXCEL_COLS, "sc1") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let tr1 = match parse_bounded_coord(payload.get("tr1"), sr1, MAX_EXCEL_ROWS, "tr1") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let tc1 = match parse_bounded_coord(payload.get("tc1"), sc1, MAX_EXCEL_COLS, "tc1") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 if tr1 > sr1 {
                     self.push_undo();
                     for c in sc0..=sc1 {
@@ -673,7 +841,10 @@ impl StudioState {
                 msg = format!("Inserted {} in {}", formula, addr_a1(tr, tc));
             }
             "home.autofit_col" => {
-                let col = payload.get("col").and_then(Value::as_u64).unwrap_or(self.active_col as u64) as u32;
+                let col = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 let sheet = self.active_sheet.clone();
                 let rows: Vec<u32> = self.active_extra().raw_cells.keys().filter(|(_, c)| *c == col).map(|(r, _)| *r).collect();
                 let mut max_len = 6usize;
@@ -688,7 +859,10 @@ impl StudioState {
                 msg = format!("AutoFit column {} to {}px", col_to_letters(col), width);
             }
             "home.set_col_width" => {
-                let col = payload.get("col").and_then(Value::as_u64).unwrap_or(self.active_col as u64) as u32;
+                let col = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 let w = payload.get("width").and_then(Value::as_u64).unwrap_or(DEFAULT_COL_W as u64).clamp(40, 480) as u32;
                 self.push_undo();
                 self.active_extra_mut().col_widths.insert(col, w);
@@ -696,7 +870,10 @@ impl StudioState {
                 msg = format!("Column {} width {}px", col_to_letters(col), w);
             }
             "home.set_row_height" => {
-                let row = payload.get("row").and_then(Value::as_u64).unwrap_or(self.active_row as u64) as u32;
+                let row = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 let h = payload.get("height").and_then(Value::as_u64).unwrap_or(DEFAULT_ROW_H as u64).clamp(16, 160) as u32;
                 self.push_undo();
                 self.active_extra_mut().row_heights.insert(row, h);
@@ -704,7 +881,10 @@ impl StudioState {
                 msg = format!("Row {} height {}px", row + 1, h);
             }
             "home.hide_row" => {
-                let row = payload.get("row").and_then(Value::as_u64).unwrap_or(self.active_row as u64) as u32;
+                let row = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 self.push_undo();
                 self.active_extra_mut().hidden_rows.insert(row);
                 self.dirty = true;
@@ -712,7 +892,10 @@ impl StudioState {
                 msg = format!("Row {} hidden", row + 1);
             }
             "home.hide_col" => {
-                let col = payload.get("col").and_then(Value::as_u64).unwrap_or(self.active_col as u64) as u32;
+                let col = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 self.push_undo();
                 self.active_extra_mut().hidden_cols.insert(col);
                 self.dirty = true;

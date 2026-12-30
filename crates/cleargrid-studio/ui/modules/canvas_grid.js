@@ -2,6 +2,7 @@
 import { state } from "./state.js";
 import { activeFormulaHighlightText, extractFormulaRefRanges } from "./formula.js";
 import {
+  MAX_SIZER_PX,
   readThemeTokens,
   invalidateCanvasCache,
   buildGeometry,
@@ -73,8 +74,8 @@ export function drawCanvasGrid() {
 
   const sizer = document.getElementById("grid-sizer");
   if (sizer) {
-    const sw = `${g.totalTableW}px`;
-    const sh = `${g.theadH + g.rowMetrics.totalH}px`;
+    const sw = `${Math.min(MAX_SIZER_PX, g.totalTableW)}px`;
+    const sh = `${Math.min(MAX_SIZER_PX, g.theadH + g.rowMetrics.totalH)}px`;
     if (sizer.style.width !== sw) sizer.style.width = sw;
     if (sizer.style.height !== sh) sizer.style.height = sh;
   }

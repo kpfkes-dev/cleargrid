@@ -233,6 +233,17 @@ pub struct UndoFrame {
     pub active_sheet: String,
     pub extras: BTreeMap<String, SheetExtra>,
     pub named_ranges: Vec<NamedRangeDto>,
+    pub sql_queries: Vec<SavedSqlQuery>,
+    pub pr_branch: Option<PrBranchInternal>,
+    pub pivot: PivotConfigDto,
+    pub pkg_date_system: DateSystem,
+    pub active_row: u32,
+    pub active_col: u32,
+    pub sel_r0: u32,
+    pub sel_c0: u32,
+    pub sel_r1: u32,
+    pub sel_c1: u32,
+    pub dirty: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -301,16 +312,50 @@ impl Default for StudioState {
 }
 
 impl StudioState {
-    fn push_undo(&mut self) {
-        if self.undo_stack.len() >= 100 {
-            self.undo_stack.remove(0);
-        }
-        self.undo_stack.push(UndoFrame {
+    fn capture_undo_frame(&self) -> UndoFrame {
+        UndoFrame {
             sheets_order: self.sheets_order.clone(),
             active_sheet: self.active_sheet.clone(),
             extras: self.extras.clone(),
             named_ranges: self.named_ranges.clone(),
-        });
+            sql_queries: self.sql_queries.clone(),
+            pr_branch: self.pr_branch.clone(),
+            pivot: self.pivot.clone(),
+            pkg_date_system: self.pkg_date_system,
+            active_row: self.active_row,
+            active_col: self.active_col,
+            sel_r0: self.sel_r0,
+            sel_c0: self.sel_c0,
+            sel_r1: self.sel_r1,
+            sel_c1: self.sel_c1,
+            dirty: self.dirty,
+        }
+    }
+
+    fn restore_undo_frame(&mut self, frame: UndoFrame) {
+        self.sheets_order = frame.sheets_order;
+        self.active_sheet = frame.active_sheet;
+        self.extras = frame.extras;
+        self.named_ranges = frame.named_ranges;
+        self.sql_queries = frame.sql_queries;
+        self.pr_branch = frame.pr_branch;
+        self.pivot = frame.pivot;
+        self.pkg_date_system = frame.pkg_date_system;
+        self.active_row = frame.active_row;
+        self.active_col = frame.active_col;
+        self.sel_r0 = frame.sel_r0;
+        self.sel_c0 = frame.sel_c0;
+        self.sel_r1 = frame.sel_r1;
+        self.sel_c1 = frame.sel_c1;
+        self.dirty = frame.dirty;
+    }
+
+    fn push_undo(&mut self) {
+        if self.undo_stack.len() >= 100 {
+            self.undo_stack.remove(0);
+        }
+        let frame = self.capture_undo_frame();
+        self.undo_stack.push(frame);
         self.redo_stack.clear();
     }
 
