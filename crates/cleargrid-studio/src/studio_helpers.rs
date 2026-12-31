@@ -650,12 +650,14 @@ fn decode_utf16(bytes: &[u8], little_endian: bool) -> Result<String, String> {
         return Err("Invalid UTF-16 CSV: odd byte length.".to_owned());
     }
     let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| {
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| {
             if little_endian {
-                u16::from_le_bytes([c[0], c[1]])
+                u16::from_le_bytes(c)
             } else {
-                u16::from_be_bytes([c[0], c[1]])
+                u16::from_be_bytes(c)
             }
         })
         .collect();
