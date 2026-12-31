@@ -47,7 +47,10 @@ jobs:
 
       - name: Check Studio JS syntax
         run: |
-          for f in crates/cleargrid-studio/ui/*.js crates/cleargrid-studio/ui/modules/*.js; do
+          for f in crates/cleargrid-studio/ui/*.js crates/cleargrid-studio/ui/modules/*.js crates/cleargrid-studio/ui/tests/*.mjs; do
             echo "node --check $f"
             node --check "$f"
           done
+
+      - name: Test Studio selection handlers
+        run: node --test crates/cleargrid-studio/ui/tests/selection_persistence.test.mjs

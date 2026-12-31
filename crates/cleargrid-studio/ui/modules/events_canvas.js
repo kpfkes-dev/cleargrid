@@ -219,6 +219,14 @@ export function bindCanvasGridHandlers(q) {
     });
 
     canvas.addEventListener("click", (e) => {
+      if (state.suppressGridClick) {
+        state.suppressGridClick = false;
+        if (state.suppressGridClickTimer) {
+          clearTimeout(state.suppressGridClickTimer);
+          state.suppressGridClickTimer = null;
+        }
+        return;
+      }
       if (suppressNextClick) { suppressNextClick = false; return; }
       const hit = hitTestCanvas(e.clientX, e.clientY);
       if (!hit || hit.kind !== "cell") return;
@@ -277,8 +285,13 @@ export function bindCanvasGridHandlers(q) {
       e.preventDefault();
       const { row: r, col: c } = hit;
       const snap = state.snap;
-      const insideSel = snap && r >= snap.selR0 && r <= snap.selR1 && c >= snap.selC0 && c <= snap.selC1;
+      const selR0 = snap ? Math.min(snap.selR0, snap.selR1) : 0;
+      const selR1 = snap ? Math.max(snap.selR0, snap.selR1) : -1;
+      const selC0 = snap ? Math.min(snap.selC0, snap.selC1) : 0;
+      const selC1 = snap ? Math.max(snap.selC0, snap.selC1) : -1;
+      const insideSel = !!snap && r >= selR0 && r <= selR1 && c >= selC0 && c <= selC1;
       if (insideSel) {
+        // Keep the current multi-cell selection intact for context-menu actions.
         state.ctxMenu = { x: e.clientX, y: e.clientY };
         render();
         return;
