@@ -12,6 +12,28 @@ impl StudioState {
 
     fn compute_stats(&self) -> SelectionStatsDto {
         let (r0, c0, r1, c1) = self.selection_bounds();
+        let key = StatsCacheKey {
+            generation: self.content_generation,
+            sheet: self.active_sheet.clone(),
+            r0,
+            c0,
+            r1,
+            c1,
+        };
+        if let Some(entry) = self.stats_cache.borrow().as_ref()
+            && entry.key == key
+        {
+            return entry.stats.clone();
+        }
+        let stats = self.compute_stats_uncached(r0, c0, r1, c1);
+        *self.stats_cache.borrow_mut() = Some(StatsCacheEntry {
+            key,
+            stats: stats.clone(),
+        });
+        stats
+    }
+
+    fn compute_stats_uncached(&self, r0: u32, c0: u32, r1: u32, c1: u32) -> SelectionStatsDto {
         let mut count = 0usize;
         let mut num_count = 0usize;
         let mut sum = 0.0f64;
@@ -43,7 +65,23 @@ impl StudioState {
         }
     }
 
-    pub(super) fn compute_risk_findings(&self) -> (u32, String, Vec<RiskFindingDto>) {
+    pub(super) fn compute_risk_findings(&self) -> Arc<(u32, String, Vec<RiskFindingDto>)> {
+        if let Some(entry) = self.risk_cache.borrow().as_ref()
+            && entry.generation == self.content_generation
+            && entry.sheet == self.active_sheet
+        {
+            return Arc::clone(&entry.value);
+        }
+        let value = Arc::new(self.compute_risk_findings_uncached());
+        *self.risk_cache.borrow_mut() = Some(RiskCacheEntry {
+            generation: self.content_generation,
+            sheet: self.active_sheet.clone(),
+            value: Arc::clone(&value),
+        });
+        value
+    }
+
+    fn compute_risk_findings_uncached(&self) -> (u32, String, Vec<RiskFindingDto>) {
         let mut inputs = Vec::new();
         let mut eval_errors: Vec<(String, String, String)> = Vec::new();
         for s_name in &self.sheets_order {
@@ -232,6 +270,22 @@ impl StudioState {
         map
     }
 
+    /// Returns the merged UI string table, rebuilding it only when the active
+    /// language changes.
+    fn cached_ui_strings(&self, loc: &LocaleSpec) -> Arc<BTreeMap<String, String>> {
+        if let Some(entry) = self.ui_strings_cache.borrow().as_ref()
+            && entry.language == self.settings.language
+        {
+            return Arc::clone(&entry.map);
+        }
+        let map = Arc::new(self.ui_strings(loc));
+        *self.ui_strings_cache.borrow_mut() = Some(UiStringsCacheEntry {
+            language: self.settings.language.clone(),
+            map: Arc::clone(&map),
+        });
+        map
+    }
+
     pub fn build_xray_report(&self) -> XRayReportDto {
         let sheet_name = self.active_sheet.clone();
         let target = format!("{}!{}", sheet_name, addr_a1(self.active_row, self.active_col));
@@ -363,7 +417,7 @@ impl StudioState {
             }
         }
 
-        let (risk_score, risk_label, findings) = self.compute_risk_findings();
+        let risk = self.compute_risk_findings();
 
         // Heatmap: top slowest formula cells
         let mut heatmap = Vec::new();
@@ -400,9 +454,9 @@ impl StudioState {
             precedents,
             dependents,
             steps,
-            risk_score,
-            risk_label,
-            findings,
+            risk_score: risk.0,
+            risk_label: risk.1.clone(),
+            findings: risk.2.clone(),
             heatmap,
         }
     }
@@ -437,9 +491,10 @@ impl StudioState {
             }
         }
 
-        let (risk_score, risk_label, risk_findings) = self.compute_risk_findings();
+        let risk = self.compute_risk_findings();
+        let (risk_score, risk_label, risk_findings) = (&risk.0, &risk.1, &risk.2);
         let mut risk_map: BTreeMap<String, String> = BTreeMap::new();
-        for f in &risk_findings {
+        for f in risk_findings.iter() {
             if f.sheet == sheet_name {
                 risk_map.insert(f.cell.clone(), f.severity.clone());
             }
@@ -750,7 +805,7 @@ impl StudioState {
             .iter()
             .map(|code| Self::build_locale_dto(&locale_spec(code)))
             .collect();
-        let ui_strings = self.ui_strings(&loc);
+        let ui_strings = self.cached_ui_strings(&loc);
 
         WorkbookSnapshotDto {
             file_name: self.file_name.clone(),
@@ -799,9 +854,9 @@ impl StudioState {
             can_undo: !self.undo_stack.is_empty(),
             can_redo: !self.redo_stack.is_empty(),
             stats: self.compute_stats(),
-            risk_score,
+            risk_score: *risk_score,
             risk_count: risk_findings.len(),
-            risk_label,
+            risk_label: risk_label.clone(),
             pr_branch,
             pivot: self.pivot.clone(),
             recent_files: self.recent_files.clone(),

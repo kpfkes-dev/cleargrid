@@ -500,6 +500,7 @@ impl StudioState {
     }
 
     pub fn recalc_all(&mut self) {
+        self.bump_content_generation();
         // Seed non-formula values into cache first
         let mut next_cache: BTreeMap<String, BTreeMap<(u32, u32), CellValue>> = BTreeMap::new();
         for name in &self.sheets_order {

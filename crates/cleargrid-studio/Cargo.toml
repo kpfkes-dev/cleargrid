@@ -27,7 +27,7 @@ agent-bridge = { path = "../agent-bridge" }
 settings-engine = { path = "../settings-engine" }
 i18n-locales = { path = "../i18n-locales" }
 tauri = { version = "2", features = [] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 rfd = "0.15"
 

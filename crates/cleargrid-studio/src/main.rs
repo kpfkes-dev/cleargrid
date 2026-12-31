@@ -2207,9 +2207,9 @@ mod tests {
         let c_a3 = engine_core::CellCoord::new(3, 1).unwrap();
         {
             let ex = st5.active_extra_mut();
-            ex.pkg_formula_xml.insert(c_a2, "<f t=\"array\" ref=\"A2:A4\">A2:A4</f>".to_owned());
-            ex.pkg_rich_strings.insert(c_a2, "<si><r><t>Rich</t></r></si>".to_owned());
-            ex.pkg_cell_cm.insert(c_a2, "1".to_owned());
+            std::sync::Arc::make_mut(&mut ex.pkg_formula_xml).insert(c_a2, "<f t=\"array\" ref=\"A2:A4\">A2:A4</f>".to_owned());
+            std::sync::Arc::make_mut(&mut ex.pkg_rich_strings).insert(c_a2, "<si><r><t>Rich</t></r></si>".to_owned());
+            std::sync::Arc::make_mut(&mut ex.pkg_cell_cm).insert(c_a2, "1".to_owned());
             ex.hidden_rows.insert(1);
             ex.row_heights.insert(1, 30);
             ex.cond_rules.push(crate::dto::CondRuleDto { id: 99, range: "A2:B5".to_owned(), preset: "data_bar_blue".to_owned(), threshold: "0".to_owned() });
@@ -2528,7 +2528,7 @@ mod tests {
         let mut st_prot = StudioState::new_demo();
         let original_xml = "<sheetProtection sheet=\"1\" algorithmName=\"SHA-512\" hashValue=\"abc\" saltValue=\"def\" spinCount=\"100000\"/>";
         st_prot.active_extra_mut().protected = true;
-        st_prot.active_extra_mut().pkg_sheet_protection_xml = Some(original_xml.to_owned());
+        st_prot.active_extra_mut().pkg_sheet_protection_xml = Some(std::sync::Arc::new(original_xml.to_owned()));
         st_prot.dispatch("review.protect_toggle", json!({})).unwrap();
         assert!(!st_prot.active_extra().protected);
         let off_xml = st_prot

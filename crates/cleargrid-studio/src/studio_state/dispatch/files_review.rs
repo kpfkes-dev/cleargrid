@@ -418,17 +418,18 @@ impl StudioState {
                 let prot = ex.protected;
                 let existing = ex.pkg_sheet_protection_xml.take();
                 ex.pkg_sheet_protection_xml = match existing {
-                    Some(xml) => Some(set_sheet_protection_xml_flag(&xml, prot)),
-                    None if prot => Some(
+                    Some(xml) => Some(Arc::new(set_sheet_protection_xml_flag(&xml, prot))),
+                    None if prot => Some(Arc::new(
                         "<sheetProtection sheet=\"1\" objects=\"1\" scenarios=\"1\"/>".to_owned(),
-                    ),
+                    )),
                     None => None,
                 };
                 self.dirty = true;
                 msg = format!("Sheet {} {}", sh_name, if prot { "protected" } else { "unprotected" });
             }
             "review.risk_audit" => {
-                let (score, label, findings) = self.compute_risk_findings();
+                let risk = self.compute_risk_findings();
+                let (score, label, findings) = (&risk.0, &risk.1, &risk.2);
                 *extra_data = Some(json!({ "score": score, "label": label, "findings": findings }));
                 msg = format!("Risk Audit complete: {} findings ({})", findings.len(), label);
             }

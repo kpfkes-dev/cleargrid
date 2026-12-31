@@ -270,7 +270,7 @@ impl StudioState {
                         error_message,
                         allow_blank,
                     });
-                    ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
+                    ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations).map(Arc::new);
                     self.dirty = true;
                     msg = format!("Set {} validation on {}", kind, range_a1(nr0, nc0, nr1, nc1));
                 } else {
@@ -296,7 +296,7 @@ impl StudioState {
                         self.push_undo();
                         let ex = self.active_extra_mut();
                         ex.data_validations = preview;
-                        ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
+                        ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations).map(Arc::new);
                         self.dirty = true;
                     }
                     msg = format!("Cleared validation on {}", range_a1(nr0, nc0, nr1, nc1));
@@ -493,7 +493,7 @@ impl StudioState {
                     }
                     Ok(_) => {
                         self.active_extra_mut().raw_cells.insert(c_rc, orig);
-                        self.undo_stack.pop();
+                        self.undo_stack.pop_back();
                         self.redo_stack = prev_redo;
                         self.edit_rev = prev_rev;
                         self.dirty = prev_dirty;
@@ -502,7 +502,7 @@ impl StudioState {
                     }
                     Err(e) => {
                         self.active_extra_mut().raw_cells.insert(c_rc, orig);
-                        self.undo_stack.pop();
+                        self.undo_stack.pop_back();
                         self.redo_stack = prev_redo;
                         self.edit_rev = prev_rev;
                         self.dirty = prev_dirty;

@@ -230,15 +230,15 @@ fn shift_sheet_metadata_structural(ex: &mut SheetExtra, is_row: bool, at: u32, d
         })
         .collect();
     if dv_changed {
-        ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
+        ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations).map(Arc::new);
     }
 
     // Shift OOXML coordinate-keyed metadata
-    shift_coord_map(&mut ex.pkg_formula_xml, is_row, at, delta, |xml| {
+    shift_coord_map(Arc::make_mut(&mut ex.pkg_formula_xml), is_row, at, delta, |xml| {
         shift_xml_ref_attr(&xml, is_row, at, delta)
     });
-    shift_coord_map(&mut ex.pkg_rich_strings, is_row, at, delta, |v| v);
-    shift_coord_map(&mut ex.pkg_cell_cm, is_row, at, delta, |v| v);
+    shift_coord_map(Arc::make_mut(&mut ex.pkg_rich_strings), is_row, at, delta, |v| v);
+    shift_coord_map(Arc::make_mut(&mut ex.pkg_cell_cm), is_row, at, delta, |v| v);
 
     // Shift row / column properties
     if is_row {
@@ -406,21 +406,21 @@ impl StudioState {
                 msg = format!("Checkbox {} = {}", addr_a1(r, c), next);
             }
             "home.undo" => {
-                let Some(frame) = self.undo_stack.pop() else {
+                let Some(frame) = self.undo_stack.pop_back() else {
                     return Some(Ok(CommandResultDto { ok: true, message: "Nothing to undo".to_owned(), snapshot: self.snapshot(), data: None }));
                 };
                 let redo_frame = self.capture_undo_frame();
-                self.redo_stack.push(redo_frame);
+                self.redo_stack.push_back(redo_frame);
                 self.restore_undo_frame(frame);
                 self.recalc_all();
                 msg = "Undid last action".to_owned();
             }
             "home.redo" => {
-                let Some(frame) = self.redo_stack.pop() else {
+                let Some(frame) = self.redo_stack.pop_back() else {
                     return Some(Ok(CommandResultDto { ok: true, message: "Nothing to redo".to_owned(), snapshot: self.snapshot(), data: None }));
                 };
                 let undo_frame = self.capture_undo_frame();
-                self.undo_stack.push(undo_frame);
+                self.undo_stack.push_back(undo_frame);
                 self.restore_undo_frame(frame);
                 self.recalc_all();
                 msg = "Redid action".to_owned();
@@ -928,7 +928,7 @@ impl StudioState {
                     }
                     if let Some(dv) = next_dv {
                         ex.data_validations = dv;
-                        ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations);
+                        ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations).map(Arc::new);
                     }
                     self.dirty = true;
                     if has_raw {
