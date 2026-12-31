@@ -1,5 +1,44 @@
 use super::super::*;
 
+/// Updates the `sheet` attribute of a `<sheetProtection .../>` element in place,
+/// preserving all other attributes (algorithm, hashValue, saltValue, etc.).
+fn set_sheet_protection_xml_flag(xml: &str, enabled: bool) -> String {
+    let flag = if enabled { "1" } else { "0" };
+    let Some(start) = xml.find("<sheetProtection") else {
+        return if enabled {
+            "<sheetProtection sheet=\"1\" objects=\"1\" scenarios=\"1\"/>".to_owned()
+        } else {
+            format!("<sheetProtection sheet=\"{flag}\"/>")
+        };
+    };
+    let Some(rel_end) = xml[start..].find('>') else {
+        return xml.to_owned();
+    };
+    let tag_end = start + rel_end + 1;
+    let tag = &xml[start..tag_end];
+    let new_tag = if let Some(pos) = tag.find("sheet=") {
+        let after = &tag[pos + 6..];
+        let quote = after.chars().next().unwrap_or('"');
+        if quote == '"' || quote == '\'' {
+            if let Some(close) = after[1..].find(quote) {
+                let val_end = pos + 6 + 1 + close;
+                format!("{}{quote}{flag}{quote}{}", &tag[..pos + 6], &tag[val_end + 1..])
+            } else {
+                tag.to_owned()
+            }
+        } else {
+            let end = after
+                .find(|c: char| c.is_whitespace() || c == '/' || c == '>')
+                .unwrap_or(after.len());
+            format!("{}{flag}{}", &tag[..pos + 6], &after[end..])
+        }
+    } else {
+        const TAG: &str = "<sheetProtection";
+        format!("{} sheet=\"{flag}\"{}", &tag[..TAG.len()], &tag[TAG.len()..])
+    };
+    format!("{}{}{}", &xml[..start], new_tag, &xml[tag_end..])
+}
+
 impl StudioState {
     pub(super) fn dispatch_files_review(
         &mut self,
@@ -10,10 +49,36 @@ impl StudioState {
         let msg: String;
         match cmd {
             "file.new_blank" | "file.new_budget" | "file.new_tracker" | "file.new_schedule" => {
+                if self.dirty && !payload.get("force").and_then(Value::as_bool).unwrap_or(false) {
+                    return Some(Ok(CommandResultDto {
+                        ok: false,
+                        message: "Unsaved changes. Pass force: true to create a new workbook and discard them."
+                            .to_owned(),
+                        snapshot: self.snapshot(),
+                        data: Some(json!({
+                            "needsConfirmation": true,
+                            "reason": "unsaved_changes",
+                            "command": cmd,
+                        })),
+                    }));
+                }
                 self.create_from_template(cmd);
                 msg = format!("Created {}", self.file_name);
             }
             "file.open" => {
+                if self.dirty && !payload.get("force").and_then(Value::as_bool).unwrap_or(false) {
+                    return Some(Ok(CommandResultDto {
+                        ok: false,
+                        message: "Unsaved changes. Pass force: true to open another workbook and discard them."
+                            .to_owned(),
+                        snapshot: self.snapshot(),
+                        data: Some(json!({
+                            "needsConfirmation": true,
+                            "reason": "unsaved_changes",
+                            "command": cmd,
+                        })),
+                    }));
+                }
                 let path = match payload.get("path").and_then(Value::as_str) {
                     Some(raw) => match Self::validate_file_path(raw, &["xlsx", "xltx", "cgrid", "csv", "tsv"]) {
                         Ok(p) => Some(p),
@@ -65,7 +130,39 @@ impl StudioState {
                 }
                 msg = format!("Saved {}", self.file_name);
             }
-            "file.save_as" | "file.export_xlsx" | "file.export_cgrid" | "file.export_csv" | "file.export_tsv" => {
+            "file.save_as" => {
+                let ext = "xlsx";
+                let stem = Path::new(&self.file_name)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("ClearGrid_Workbook");
+                let path = match payload.get("path").and_then(Value::as_str) {
+                    Some(raw) => match Self::validate_file_path(raw, &[ext]) {
+                        Ok(p) => Some(p),
+                        Err(e) => return Some(Err(e)),
+                    },
+                    None => rfd::FileDialog::new()
+                        .set_file_name(format!("{}.{}", stem, ext))
+                        .add_filter("Excel Workbook", &["xlsx"])
+                        .add_filter("ClearGrid Native", &["cgrid"])
+                        .save_file()
+                        .map(|p| p.to_string_lossy().to_string()),
+                };
+                let Some(path) = path else {
+                    return Some(Ok(CommandResultDto {
+                        ok: true,
+                        message: "Save cancelled".to_owned(),
+                        snapshot: self.snapshot(),
+                        data: None,
+                    }));
+                };
+                if let Err(e) = self.save_path(&path) {
+                    return Some(Err(e));
+                }
+                msg = format!("Saved {}", self.file_name);
+            }
+            "file.export_xlsx" | "file.export_cgrid" | "file.export_csv" | "file.export_tsv" => {
                 let ext = match cmd {
                     "file.export_cgrid" => "cgrid",
                     "file.export_csv" => "csv",
@@ -96,11 +193,55 @@ impl StudioState {
                         data: None,
                     }));
                 };
-                if let Err(e) = self.save_path(&path) {
+                if let Err(e) = self.export_copy(&path, ext) {
                     return Some(Err(e));
                 }
-                *extra_data = Some(json!({ "path": path }));
-                msg = format!("Exported {}", path);
+                if ext == "cgrid" {
+                    let mut omitted: Vec<&str> = Vec::new();
+                    if self.extras.values().any(|e| !e.meta.is_empty()) {
+                        omitted.push("styles");
+                    }
+                    if self.extras.values().any(|e| !e.cond_rules.is_empty()) {
+                        omitted.push("conditional formatting");
+                    }
+                    if self
+                        .extras
+                        .values()
+                        .any(|e| !e.data_validations.is_empty() || e.pkg_data_validations_xml.is_some())
+                    {
+                        omitted.push("data validation");
+                    }
+                    if self
+                        .extras
+                        .values()
+                        .any(|e| e.protected || e.pkg_sheet_protection_xml.is_some())
+                    {
+                        omitted.push("sheet protection");
+                    }
+                    let lossy = if omitted.is_empty() {
+                        String::new()
+                    } else {
+                        format!("; omitted: {}", omitted.join(", "))
+                    };
+                    msg = format!(
+                        "Exported {} (.cgrid data only; source workbook preserved{lossy})",
+                        path
+                    );
+                    *extra_data = Some(json!({
+                        "path": path,
+                        "exportOnly": true,
+                        "sourcePreserved": true,
+                        "lossy": !omitted.is_empty(),
+                        "omitted": omitted,
+                    }));
+                } else {
+                    msg = format!("Exported {}", path);
+                    *extra_data = Some(json!({
+                        "path": path,
+                        "exportOnly": true,
+                        "sourcePreserved": true,
+                    }));
+                }
             }
             "file.print" => {
                 *extra_data = Some(json!({
@@ -275,22 +416,14 @@ impl StudioState {
                 let ex = self.active_extra_mut();
                 ex.protected = !ex.protected;
                 let prot = ex.protected;
-                if prot {
-                    if ex.pkg_sheet_protection_xml.is_none() {
-                        ex.pkg_sheet_protection_xml = Some(
-                            "<sheetProtection sheet=\"1\" objects=\"1\" scenarios=\"1\"/>".to_owned(),
-                        );
-                    } else if let Some(xml) = ex.pkg_sheet_protection_xml.as_mut()
-                        && !xml.contains("sheet=\"1\"") {
-                            if xml.contains("sheet=\"0\"") {
-                                *xml = xml.replace("sheet=\"0\"", "sheet=\"1\"");
-                            } else {
-                                *xml = xml.replace("<sheetProtection", "<sheetProtection sheet=\"1\"");
-                            }
-                        }
-                } else {
-                    ex.pkg_sheet_protection_xml = None;
-                }
+                let existing = ex.pkg_sheet_protection_xml.take();
+                ex.pkg_sheet_protection_xml = match existing {
+                    Some(xml) => Some(set_sheet_protection_xml_flag(&xml, prot)),
+                    None if prot => Some(
+                        "<sheetProtection sheet=\"1\" objects=\"1\" scenarios=\"1\"/>".to_owned(),
+                    ),
+                    None => None,
+                };
                 self.dirty = true;
                 msg = format!("Sheet {} {}", sh_name, if prot { "protected" } else { "unprotected" });
             }

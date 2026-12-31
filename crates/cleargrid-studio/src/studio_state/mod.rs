@@ -390,8 +390,59 @@ impl StudioState {
     }
 
     pub(super) fn check_not_protected(&self) -> Result<(), String> {
+        let ex = self.active_extra();
+        if !ex.protected {
+            return Ok(());
+        }
+        // On a protected sheet, cells explicitly marked `locked = false` remain editable.
+        let (r0, c0, r1, c1) = self.selection_bounds();
+        let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
+            .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
+        if area > 0 {
+            let unlocked = ex
+                .meta
+                .iter()
+                .filter(|(rc, m)| {
+                    let (r, c) = **rc;
+                    r >= r0 && r <= r1 && c >= c0 && c <= c1 && !m.locked
+                })
+                .count() as u64;
+            if unlocked == area {
+                return Ok(());
+            }
+        }
+        Err("Sheet is protected. Unprotect before editing.".to_owned())
+    }
+
+    pub(super) fn check_sheet_protected(&self) -> Result<(), String> {
         if self.active_extra().protected {
             return Err("Sheet is protected. Unprotect before editing.".to_owned());
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_sheet_name(&self, name: &str, ignore: Option<&str>) -> Result<(), String> {
+        if name.is_empty() {
+            return Err("Sheet name cannot be empty.".to_owned());
+        }
+        if name.chars().count() > 31 {
+            return Err("Sheet name cannot exceed 31 characters.".to_owned());
+        }
+        if let Some(bad) = name
+            .chars()
+            .find(|c| matches!(c, '[' | ']' | ':' | '*' | '?' | '/' | '\\'))
+        {
+            return Err(format!("Sheet name cannot contain '{bad}'."));
+        }
+        if name.eq_ignore_ascii_case("History") {
+            return Err("Sheet name 'History' is reserved.".to_owned());
+        }
+        let lower = name.to_lowercase();
+        if self.sheets_order.iter().any(|s| {
+            ignore.is_none_or(|ig| !s.eq_ignore_ascii_case(ig))
+                && s.to_lowercase() == lower
+        }) {
+            return Err(format!("A sheet named '{name}' already exists."));
         }
         Ok(())
     }

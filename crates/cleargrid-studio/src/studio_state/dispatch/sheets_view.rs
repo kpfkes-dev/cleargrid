@@ -372,9 +372,15 @@ impl StudioState {
             }
             "sheet.rename" => {
                 let old = payload.get("oldName").and_then(Value::as_str).unwrap_or(&self.active_sheet).to_owned();
+                if self.extras.get(&old).is_some_and(|e| e.protected) {
+                    return Some(Err(format!(
+                        "Sheet '{}' is protected. Unprotect before renaming.",
+                        old
+                    )));
+                }
                 let new_name = payload.get("newName").and_then(Value::as_str).unwrap_or("").trim().to_owned();
-                if new_name.is_empty() || self.sheets_order.contains(&new_name) {
-                    return Some(Err("Invalid or duplicate sheet name".to_owned()));
+                if let Err(e) = self.validate_sheet_name(&new_name, Some(&old)) {
+                    return Some(Err(e));
                 }
                 self.push_undo();
                 if let Some(pos) = self.sheets_order.iter().position(|s| s == &old) {
@@ -402,14 +408,22 @@ impl StudioState {
                 if self.sheets_order.len() <= 1 {
                     return Some(Err("Cannot delete the last sheet".to_owned()));
                 }
+                if self.extras.get(&name).is_some_and(|e| e.protected) {
+                    return Some(Err(format!(
+                        "Sheet '{}' is protected. Unprotect before deleting.",
+                        name
+                    )));
+                }
                 self.push_undo();
                 self.sheets_order.retain(|s| s != &name);
                 self.extras.remove(&name);
                 self.calc_cache.remove(&name);
+                self.rewrite_deleted_sheet_refs(&name);
                 if self.active_sheet == name {
                     self.active_sheet = self.sheets_order[0].clone();
                 }
                 self.dirty = true;
+                self.recalc_all();
                 format!("Deleted sheet {}", name)
             }
             "sheet.move" => {

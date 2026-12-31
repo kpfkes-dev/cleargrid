@@ -466,10 +466,72 @@ pub fn cell_value_to_string(v: &CellValue) -> String {
     }
 }
 
+/// Parses a localized numeric string without blindly stripping commas:
+/// supports decimal commas (`1,5`) and thousands separators (`1,234.56`, `1,234,567`).
+fn parse_localized_number(input: &str) -> Option<f64> {
+    let s = input.trim().trim_start_matches('$');
+    if s.is_empty() || !s.is_ascii() {
+        return None;
+    }
+    let (sign, body) = if let Some(rest) = s.strip_prefix('-') {
+        ("-", rest)
+    } else if let Some(rest) = s.strip_prefix('+') {
+        ("+", rest)
+    } else {
+        ("", s)
+    };
+    if body.is_empty() {
+        return None;
+    }
+    let has_dot = body.contains('.');
+    let has_comma = body.contains(',');
+    let normalized = if has_dot && has_comma {
+        let (int_part, frac_part) = body.split_once('.')?;
+        let groups: Vec<&str> = int_part.split(',').collect();
+        if groups.len() < 2
+            || groups[0].is_empty()
+            || groups[0].len() > 3
+            || !groups[0].chars().all(|c| c.is_ascii_digit())
+            || !groups[1..]
+                .iter()
+                .all(|g| g.len() == 3 && g.chars().all(|c| c.is_ascii_digit()))
+            || frac_part.is_empty()
+            || !frac_part.chars().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        format!("{sign}{}.{}", groups.join(""), frac_part)
+    } else if has_comma {
+        let parts: Vec<&str> = body.split(',').collect();
+        if parts.iter().any(|p| p.is_empty() || !p.chars().all(|c| c.is_ascii_digit())) {
+            return None;
+        }
+        if parts.len() == 2 {
+            // Single comma and no dot: decimal comma (`1,5`, `12,75`).
+            format!("{sign}{}.{}", parts[0], parts[1])
+        } else if parts.len() > 2 && parts[0].len() <= 3 && parts[1..].iter().all(|p| p.len() == 3) {
+            // Repeated 3-digit groups: thousands separators (`1,234,567`).
+            format!("{sign}{}", parts.join(""))
+        } else {
+            return None;
+        }
+    } else {
+        if !body.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            return None;
+        }
+        format!("{sign}{body}")
+    };
+    normalized.parse::<f64>().ok().filter(|n| n.is_finite())
+}
+
 pub fn parse_raw_to_cell_value(raw: &str) -> CellValue {
     let t = raw.trim();
     if t.is_empty() {
         return CellValue::Empty;
+    }
+    // Leading apostrophe forces explicit text; the apostrophe prefix is not stored.
+    if let Some(text) = t.strip_prefix('\'') {
+        return CellValue::Text(text.to_owned());
     }
     if t.eq_ignore_ascii_case("TRUE") {
         return CellValue::Bool(true);
@@ -480,15 +542,14 @@ pub fn parse_raw_to_cell_value(raw: &str) -> CellValue {
     if let Some(err) = parse_error(t) {
         return CellValue::Error(err);
     }
-    let clean = t.trim_start_matches('$').replace(',', "");
-    if let Some(pct) = clean.strip_suffix('%')
-        && let Ok(n) = pct.trim().parse::<f64>() {
+    let numeric = t.trim_start_matches('$');
+    if let Some(pct) = numeric.strip_suffix('%')
+        && let Some(n) = parse_localized_number(pct) {
             return CellValue::Number(n / 100.0);
         }
-    if let Ok(n) = clean.parse::<f64>()
-        && n.is_finite() {
-            return CellValue::Number(if n == 0.0 { 0.0 } else { n });
-        }
+    if let Some(n) = parse_localized_number(numeric) {
+        return CellValue::Number(if n == 0.0 { 0.0 } else { n });
+    }
     CellValue::Text(raw.to_owned())
 }
 
@@ -558,12 +619,88 @@ pub fn csv_escape(s: &str, sep: char) -> String {
     }
 }
 
+/// Windows-1251 byte to Unicode code point (used for legacy Excel CSV exports).
+fn cp1251_to_char(b: u8) -> char {
+    if b < 0x80 {
+        return char::from(b);
+    }
+    const HIGH_TABLE: [char; 128] = [
+        '\u{0402}', '\u{0403}', '\u{201A}', '\u{0453}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+        '\u{20AC}', '\u{2030}', '\u{0409}', '\u{2039}', '\u{040A}', '\u{040C}', '\u{040B}', '\u{040F}',
+        '\u{0452}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+        '\u{FFFD}', '\u{2122}', '\u{0459}', '\u{203A}', '\u{045A}', '\u{045C}', '\u{045B}', '\u{045F}',
+        '\u{00A0}', '\u{040E}', '\u{045E}', '\u{0408}', '\u{00A4}', '\u{0490}', '\u{00A6}', '\u{00A7}',
+        '\u{0401}', '\u{00A9}', '\u{0404}', '\u{00AB}', '\u{00AC}', '\u{00AD}', '\u{00AE}', '\u{0407}',
+        '\u{00B0}', '\u{00B1}', '\u{0406}', '\u{0456}', '\u{0491}', '\u{00B5}', '\u{00B6}', '\u{00B7}',
+        '\u{0451}', '\u{2116}', '\u{0454}', '\u{00BB}', '\u{0458}', '\u{0405}', '\u{0455}', '\u{0457}',
+        '\u{0410}', '\u{0411}', '\u{0412}', '\u{0413}', '\u{0414}', '\u{0415}', '\u{0416}', '\u{0417}',
+        '\u{0418}', '\u{0419}', '\u{041A}', '\u{041B}', '\u{041C}', '\u{041D}', '\u{041E}', '\u{041F}',
+        '\u{0420}', '\u{0421}', '\u{0422}', '\u{0423}', '\u{0424}', '\u{0425}', '\u{0426}', '\u{0427}',
+        '\u{0428}', '\u{0429}', '\u{042A}', '\u{042B}', '\u{042C}', '\u{042D}', '\u{042E}', '\u{042F}',
+        '\u{0430}', '\u{0431}', '\u{0432}', '\u{0433}', '\u{0434}', '\u{0435}', '\u{0436}', '\u{0437}',
+        '\u{0438}', '\u{0439}', '\u{043A}', '\u{043B}', '\u{043C}', '\u{043D}', '\u{043E}', '\u{043F}',
+        '\u{0440}', '\u{0441}', '\u{0442}', '\u{0443}', '\u{0444}', '\u{0445}', '\u{0446}', '\u{0447}',
+        '\u{0448}', '\u{0449}', '\u{044A}', '\u{044B}', '\u{044C}', '\u{044D}', '\u{044E}', '\u{044F}',
+    ];
+    HIGH_TABLE[(b - 0x80) as usize]
+}
+
+fn decode_utf16(bytes: &[u8], little_endian: bool) -> Result<String, String> {
+    if !bytes.len().is_multiple_of(2) {
+        return Err("Invalid UTF-16 CSV: odd byte length.".to_owned());
+    }
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|c| {
+            if little_endian {
+                u16::from_le_bytes([c[0], c[1]])
+            } else {
+                u16::from_be_bytes([c[0], c[1]])
+            }
+        })
+        .collect();
+    String::from_utf16(&units).map_err(|_| "Invalid UTF-16 CSV data.".to_owned())
+}
+
+/// Decodes CSV/TSV bytes using `legacy_formats::csv::detect_encoding`:
+/// UTF-8 (with/without BOM), UTF-16 LE/BE, and Windows-1251 legacy 8-bit.
+pub fn decode_csv_text(bytes: &[u8]) -> Result<String, String> {
+    match legacy_formats::detect_encoding(bytes) {
+        legacy_formats::DetectedEncoding::Utf8Bom => {
+            std::str::from_utf8(&bytes[3..])
+                .map(str::to_owned)
+                .map_err(|_| "Invalid UTF-8 CSV data.".to_owned())
+        }
+        legacy_formats::DetectedEncoding::Utf8 => {
+            std::str::from_utf8(bytes)
+                .map(str::to_owned)
+                .map_err(|_| "Invalid UTF-8 CSV data.".to_owned())
+        }
+        legacy_formats::DetectedEncoding::Utf16Le => decode_utf16(&bytes[2..], true),
+        legacy_formats::DetectedEncoding::Utf16Be => decode_utf16(&bytes[2..], false),
+        legacy_formats::DetectedEncoding::Legacy8Bit => {
+            Ok(bytes.iter().map(|&b| cp1251_to_char(b)).collect())
+        }
+    }
+}
+
+/// Converts an imported CSV field into a safe internal raw cell value.
+/// Formula-looking fields (leading `=`) are stored as explicit text instead of being evaluated.
+pub fn csv_field_to_raw(value: &str) -> String {
+    if value.starts_with('=') {
+        format!("'{value}")
+    } else {
+        value.to_owned()
+    }
+}
+
 pub fn parse_delimited(text: &str, sep: char) -> Vec<Vec<String>> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut field = String::new();
     let mut in_quotes = false;
+    let mut at_field_start = true;
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
         if in_quotes {
@@ -573,19 +710,24 @@ pub fn parse_delimited(text: &str, sep: char) -> Vec<Vec<String>> {
                     field.push('"');
                 } else {
                     in_quotes = false;
+                    at_field_start = false;
                 }
             } else {
                 field.push(ch);
             }
-        } else if ch == '"' {
+        } else if ch == '"' && at_field_start {
             in_quotes = true;
+            at_field_start = false;
         } else if ch == sep {
             row.push(std::mem::take(&mut field));
+            at_field_start = true;
         } else if ch == '\n' {
             row.push(std::mem::take(&mut field));
             rows.push(std::mem::take(&mut row));
+            at_field_start = true;
         } else if ch != '\r' {
             field.push(ch);
+            at_field_start = false;
         }
     }
     if !field.is_empty() || !row.is_empty() {
@@ -609,5 +751,16 @@ mod tests {
 
         let plain = parse_delimited("Name,Value\n", ',');
         assert_eq!(plain[0][0], "Name");
+    }
+
+    #[test]
+    fn parse_delimited_quotes_only_open_at_field_start_and_unescape_doubled_quotes() {
+        // A quote inside an unquoted field is literal; it must not swallow the delimiter.
+        let rows = parse_delimited("foo\"bar;42\n", ';');
+        assert_eq!(rows, vec![vec!["foo\"bar".to_owned(), "42".to_owned()]]);
+
+        // A field that starts with a quote supports doubled-quote escaping.
+        let quoted = parse_delimited("\"a\"\"b\";\"c;d\"\n", ';');
+        assert_eq!(quoted, vec![vec!["a\"b".to_owned(), "c;d".to_owned()]]);
     }
 }

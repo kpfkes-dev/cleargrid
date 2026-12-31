@@ -426,8 +426,18 @@ impl StudioState {
                 msg = "Redid action".to_owned();
             }
             "home.copy" | "home.cut" => {
+                const MAX_CLIPBOARD_CELLS: u64 = 250_000;
                 let (r0, c0, r1, c1) = self.selection_bounds();
                 let is_cut = cmd == "home.cut";
+                let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
+                    .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
+                if area > MAX_CLIPBOARD_CELLS {
+                    return Some(Err(format!(
+                        "Selection too large to {} ({area} cells; max {}).",
+                        if is_cut { "cut" } else { "copy" },
+                        MAX_CLIPBOARD_CELLS
+                    )));
+                }
                 if is_cut {
                     if let Err(e) = self.check_not_protected() {
                         return Some(Err(e));
@@ -437,53 +447,9 @@ impl StudioState {
                 let mut buf = Vec::new();
                 let mut tsv_lines = Vec::new();
                 let sheet = self.active_sheet.clone();
-                let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
-                    .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
-                if area <= 100_000 {
-                    for r in r0..=r1 {
-                        let mut row_cols = Vec::new();
-                        for c in c0..=c1 {
-                            let raw = self.extras.get(&sheet).and_then(|e| e.raw_cells.get(&(r, c))).cloned().unwrap_or_default();
-                            let (display, _, _, _) = self.format_display(&sheet, (r, c));
-                            let num_val = match self.calc_cache.get(&sheet).and_then(|m| m.get(&(r, c))) {
-                                Some(CellValue::Number(n)) if n.is_finite() => Some(*n),
-                                _ => None,
-                            };
-                            let source_col_w = self.extras.get(&sheet).and_then(|e| e.col_widths.get(&c).copied());
-                            let meta = self.extras.get(&sheet).and_then(|e| e.meta.get(&(r, c))).cloned().unwrap_or_default();
-                            row_cols.push(display.replace(['\t', '\r', '\n'], " "));
-                            buf.push(ClipboardCell {
-                                dr: r - r0,
-                                dc: c - c0,
-                                raw,
-                                display,
-                                num_val,
-                                source_sheet: sheet.clone(),
-                                source_r: r,
-                                source_c: c,
-                                source_col_w,
-                                meta,
-                            });
-                            if is_cut {
-                                self.active_extra_mut().raw_cells.remove(&(r, c));
-                            }
-                        }
-                        tsv_lines.push(row_cols.join("\t"));
-                    }
-                } else {
-                    let keys: Vec<(u32, u32)> = self
-                        .extras
-                        .get(&sheet)
-                        .map(|e| {
-                            e.raw_cells
-                                .keys()
-                                .copied()
-                                .filter(|&(r, c)| r >= r0 && r <= r1 && c >= c0 && c <= c1)
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let mut by_row: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-                    for (r, c) in keys {
+                for r in r0..=r1 {
+                    let mut row_cols = Vec::with_capacity((c1 - c0 + 1) as usize);
+                    for c in c0..=c1 {
                         let raw = self.extras.get(&sheet).and_then(|e| e.raw_cells.get(&(r, c))).cloned().unwrap_or_default();
                         let (display, _, _, _) = self.format_display(&sheet, (r, c));
                         let num_val = match self.calc_cache.get(&sheet).and_then(|m| m.get(&(r, c))) {
@@ -492,7 +458,7 @@ impl StudioState {
                         };
                         let source_col_w = self.extras.get(&sheet).and_then(|e| e.col_widths.get(&c).copied());
                         let meta = self.extras.get(&sheet).and_then(|e| e.meta.get(&(r, c))).cloned().unwrap_or_default();
-                        by_row.entry(r).or_default().push(display.replace(['\t', '\r', '\n'], " "));
+                        row_cols.push(display.replace(['\t', '\r', '\n'], " "));
                         buf.push(ClipboardCell {
                             dr: r - r0,
                             dc: c - c0,
@@ -506,12 +472,12 @@ impl StudioState {
                             meta,
                         });
                         if is_cut {
-                            self.active_extra_mut().raw_cells.remove(&(r, c));
+                            let ex = self.active_extra_mut();
+                            ex.raw_cells.remove(&(r, c));
+                            ex.meta.remove(&(r, c));
                         }
                     }
-                    for (_, cols) in by_row {
-                        tsv_lines.push(cols.join("\t"));
-                    }
+                    tsv_lines.push(row_cols.join("\t"));
                 }
                 let tsv = tsv_lines.join("\n");
                 self.clipboard = buf;
@@ -811,7 +777,7 @@ impl StudioState {
                 }
             }
             "home.insert_row" => {
-                if let Err(e) = self.check_not_protected() {
+                if let Err(e) = self.check_sheet_protected() {
                     return Some(Err(e));
                 }
                 let at = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
@@ -844,7 +810,7 @@ impl StudioState {
                 msg = format!("Inserted row {}", at + 1);
             }
             "home.delete_row" => {
-                if let Err(e) = self.check_not_protected() {
+                if let Err(e) = self.check_sheet_protected() {
                     return Some(Err(e));
                 }
                 let at = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
@@ -873,7 +839,7 @@ impl StudioState {
                 msg = format!("Deleted row {}", at + 1);
             }
             "home.insert_col" => {
-                if let Err(e) = self.check_not_protected() {
+                if let Err(e) = self.check_sheet_protected() {
                     return Some(Err(e));
                 }
                 let at = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
@@ -906,7 +872,7 @@ impl StudioState {
                 msg = format!("Inserted column {}", col_to_letters(at));
             }
             "home.delete_col" => {
-                if let Err(e) = self.check_not_protected() {
+                if let Err(e) = self.check_sheet_protected() {
                     return Some(Err(e));
                 }
                 let at = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {

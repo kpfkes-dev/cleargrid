@@ -65,6 +65,129 @@ impl StudioState {
             nr.refers_to = rewrite_sheet_prefix_in_formula(&nr.refers_to, &old_lo, &new_prefix);
         }
     }
+
+    pub(super) fn rewrite_deleted_sheet_refs(&mut self, deleted_sheet: &str) {
+        let deleted_lo = deleted_sheet.to_lowercase();
+        let sheets: Vec<String> = self.sheets_order.clone();
+        for sh in sheets {
+            let Some(ex) = self.extras.get_mut(&sh) else { continue };
+            let keys: Vec<(u32, u32)> = ex
+                .raw_cells
+                .iter()
+                .filter(|(_, v)| v.starts_with('='))
+                .map(|(&k, _)| k)
+                .collect();
+            for k in keys {
+                if let Some(raw) = ex.raw_cells.get(&k).cloned() {
+                    let updated = rewrite_deleted_sheet_refs_in_formula(&raw, &deleted_lo);
+                    if updated != raw {
+                        ex.raw_cells.insert(k, updated);
+                    }
+                }
+            }
+        }
+        for nr in &mut self.named_ranges {
+            nr.refers_to = rewrite_deleted_sheet_refs_in_formula(&nr.refers_to, &deleted_lo);
+        }
+        for nr in &mut self.pkg_defined_names {
+            nr.refers_to = rewrite_deleted_sheet_refs_in_formula(&nr.refers_to, &deleted_lo);
+        }
+    }
+}
+
+fn rewrite_deleted_sheet_refs_in_formula(formula: &str, target_lo: &str) -> String {
+    let bytes = formula.as_bytes();
+    let mut out = String::with_capacity(formula.len() + 8);
+    let mut i = 0usize;
+    let mut in_str = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            in_str = !in_str;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if in_str {
+            let ch = formula[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        let after_bang = if b == b'\'' {
+            let mut j = i + 1;
+            let mut raw = String::new();
+            let mut closed = false;
+            while j < bytes.len() {
+                if bytes[j] == b'\'' {
+                    if bytes.get(j + 1) == Some(&b'\'') {
+                        raw.push('\'');
+                        j += 2;
+                        continue;
+                    }
+                    j += 1;
+                    closed = true;
+                    break;
+                }
+                let ch = formula[j..].chars().next().unwrap();
+                raw.push(ch);
+                j += ch.len_utf8();
+            }
+            if closed && bytes.get(j) == Some(&b'!') && raw.to_lowercase() == target_lo {
+                j + 1
+            } else {
+                out.push_str(&formula[i..j]);
+                i = j;
+                continue;
+            }
+        } else {
+            let ch = formula[i..].chars().next().unwrap();
+            if ch.is_alphanumeric() || ch == '_' {
+                let mut j = i;
+                while let Some(c) = formula[j..].chars().next() {
+                    if c.is_alphanumeric() || c == '_' || c == '.' {
+                        j += c.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                let prev_ok = i == 0
+                    || formula[..i]
+                        .chars()
+                        .next_back()
+                        .is_none_or(|pc| !pc.is_alphanumeric() && pc != '_' && pc != ']');
+                if bytes.get(j) == Some(&b'!')
+                    && prev_ok
+                    && formula[i..j].to_lowercase() == target_lo
+                {
+                    j + 1
+                } else {
+                    out.push_str(&formula[i..j]);
+                    i = j;
+                    continue;
+                }
+            } else {
+                out.push(ch);
+                i += ch.len_utf8();
+                continue;
+            }
+        };
+        out.push_str("#REF!");
+        let mut k = after_bang;
+        if let Some((_, _, _, _, len1)) = parse_single_ref(&formula[k..]) {
+            k += len1;
+            if bytes.get(k) == Some(&b':')
+                && let Some((_, _, _, _, len2)) = parse_single_ref(&formula[k + 1..])
+            {
+                k += 1 + len2;
+            }
+        } else if formula[k..].starts_with("#REF!") {
+            k += 5;
+        }
+        i = k;
+    }
+    out
 }
 
 fn rewrite_sheet_prefix_in_formula(formula: &str, old_lo: &str, new_prefix: &str) -> String {
