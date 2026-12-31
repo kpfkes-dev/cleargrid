@@ -3,16 +3,26 @@ import { state, ui, t, showToast, closePopups } from "./state.js";
 import { updateRefHighlightsOnGrid, cancelFnAc } from "./formula.js";
 import { optimisticActive, commitInlineEdit, runCmd } from "./bridge.js";
 import { findDvRule, resolveDvItems } from "./data_validation.js";
-import { scheduleCanvasDraw, hitTestCanvas, getGridGeometry } from "./canvas_grid.js";
+import { scheduleCanvasDraw, hitTestCanvas } from "./canvas_grid.js";
 
 const render = () => ui.render();
+
+function sheetSelectionBounds() {
+  const s = state.snap;
+  let maxR = s ? (s.activeRow || 0) : 0;
+  let maxC = s ? (s.activeCol || 0) : 0;
+  const cells = (s && s.cells) || [];
+  for (const cell of cells) {
+    if (cell.row > maxR) maxR = cell.row;
+    if (cell.col > maxC) maxC = cell.col;
+  }
+  return { maxR: Math.max(0, maxR), maxC: Math.max(0, maxC) };
+}
 
 export function bindCanvasGridHandlers(q) {
     const canvas = q("grid-canvas");
     if (!canvas || canvas.dataset.delegated === "1") return;
     canvas.dataset.delegated = "1";
-    let suppressNextClick = false;
-    let lastColResizeClick = { col: -1, ts: 0 };
 
     canvas.addEventListener("mousemove", (e) => {
       if (state.draggingSel || state.borderDrawDrag || state.fillPreviewRange || state.colResizePreview) return;
@@ -34,13 +44,13 @@ export function bindCanvasGridHandlers(q) {
         e.preventDefault();
         const col = hit.col;
         const now = Date.now();
-        if (lastColResizeClick.col === col && now - lastColResizeClick.ts < 350) {
-          lastColResizeClick = { col: -1, ts: 0 };
-          suppressNextClick = true;
+        if (state.lastColResizeClick.col === col && now - state.lastColResizeClick.ts < 350) {
+          state.lastColResizeClick = { col: -1, ts: 0 };
+          state.suppressNextClick = true;
           runCmd("home.autofit_col", { col });
           return;
         }
-        lastColResizeClick = { col, ts: now };
+        state.lastColResizeClick = { col, ts: now };
         const startX = e.clientX;
         const scale = Math.max(0.05, (state.snap.zoom || 100) / 100);
         const startW = (state.snap.colWidths && state.snap.colWidths[col]) || 92;
@@ -62,7 +72,7 @@ export function bindCanvasGridHandlers(q) {
         };
         window.addEventListener("mousemove", mv);
         window.addEventListener("mouseup", up);
-        suppressNextClick = true;
+        state.suppressNextClick = true;
         return;
       }
 
@@ -71,35 +81,38 @@ export function bindCanvasGridHandlers(q) {
         e.preventDefault();
         const sr0 = state.snap.selR0, sc0 = state.snap.selC0;
         const sr1 = state.snap.selR1, sc1 = state.snap.selC1;
-        let tr1 = sr1, tc1 = sc1;
+        let tr0 = sr0, tc0 = sc0, tr1 = sr1, tc1 = sc1;
         state.fillPreviewRange = { r0: sr0, c0: sc0, r1: sr1, c1: sc1 };
         const mv = (ev) => {
           const ch = hitTestCanvas(ev.clientX, ev.clientY);
           if (!ch || (ch.kind !== "cell" && ch.kind !== "filter_arrow" && ch.kind !== "checkbox")) return;
+          // Allow extending the fill in all four directions from the seed selection.
+          tr0 = Math.min(sr0, ch.row);
           tr1 = Math.max(sr1, ch.row);
+          tc0 = Math.min(sc0, ch.col);
           tc1 = Math.max(sc1, ch.col);
-          state.fillPreviewRange = { r0: sr0, c0: sc0, r1: tr1, c1: tc1 };
+          state.fillPreviewRange = { r0: tr0, c0: tc0, r1: tr1, c1: tc1 };
           scheduleCanvasDraw();
         };
         const up = () => {
           window.removeEventListener("mousemove", mv);
           window.removeEventListener("mouseup", up);
           state.fillPreviewRange = null;
-          if (tr1 > sr1 || tc1 > sc1) {
-            runCmd("home.fill_series", { sr0, sc0, sr1, sc1, tr1, tc1 });
+          if (tr0 < sr0 || tr1 > sr1 || tc0 < sc0 || tc1 > sc1) {
+            runCmd("home.fill_series", { sr0, sc0, sr1, sc1, tr0, tc0, tr1, tc1 });
           } else {
             scheduleCanvasDraw();
           }
         };
         window.addEventListener("mousemove", mv);
         window.addEventListener("mouseup", up);
-        suppressNextClick = true;
+        state.suppressNextClick = true;
         return;
       }
 
       if (hit.kind === "filter_arrow") {
         e.stopPropagation();
-        suppressNextClick = true;
+        state.suppressNextClick = true;
         const col = hit.col;
         const colDef = (state.snap.filterColumns || []).find((f) => f.col === col);
         closePopups();
@@ -112,7 +125,7 @@ export function bindCanvasGridHandlers(q) {
 
       if (hit.kind === "dv_arrow") {
         e.stopPropagation();
-        suppressNextClick = true;
+        state.suppressNextClick = true;
         const rule = findDvRule(state.snap, hit.row, hit.col);
         if (!rule) return;
         const items = resolveDvItems(state.snap, rule);
@@ -125,26 +138,24 @@ export function bindCanvasGridHandlers(q) {
 
       if (hit.kind === "checkbox") {
         e.stopPropagation();
-        suppressNextClick = true;
+        state.suppressNextClick = true;
         runCmd("cell.toggle_checkbox", { row: hit.row, col: hit.col });
         return;
       }
 
       if (hit.kind === "col_hdr") {
-        const g = getGridGeometry(state.snap);
-        const maxR = g ? Math.max(31, g.numRows - 1) : 31;
+        const { maxR } = sheetSelectionBounds();
         closePopups();
-        suppressNextClick = true;
-        runCmd("cell.select", { row: 0, col: hit.col, rowEnd: Math.min(maxR, 999), colEnd: hit.col }, { silent: true });
+        state.suppressNextClick = true;
+        runCmd("cell.select", { row: 0, col: hit.col, rowEnd: maxR, colEnd: hit.col }, { silent: true });
         return;
       }
 
       if (hit.kind === "row_hdr") {
-        const g = getGridGeometry(state.snap);
-        const maxC = g ? Math.max(15, g.numCols - 1) : 15;
+        const { maxC } = sheetSelectionBounds();
         closePopups();
-        suppressNextClick = true;
-        runCmd("cell.select", { row: hit.row, col: 0, rowEnd: hit.row, colEnd: Math.min(maxC, 49) }, { silent: true });
+        state.suppressNextClick = true;
+        runCmd("cell.select", { row: hit.row, col: 0, rowEnd: hit.row, colEnd: maxC }, { silent: true });
         return;
       }
 
@@ -157,7 +168,7 @@ export function bindCanvasGridHandlers(q) {
           const mn = Math.min(edgeDist.t, edgeDist.b, edgeDist.l, edgeDist.r);
           if (mn <= 8) {
             const edge = mn === edgeDist.t ? "t" : mn === edgeDist.b ? "b" : mn === edgeDist.l ? "l" : "r";
-            suppressNextClick = true;
+            state.suppressNextClick = true;
             runCmd("home.border_edge", {
               row: r, col: c, edge,
               erase: state.borderDrawMode === "eraser",
@@ -183,13 +194,13 @@ export function bindCanvasGridHandlers(q) {
         };
         window.addEventListener("mousemove", mvBorder);
         window.addEventListener("mouseup", upBorder);
-        suppressNextClick = true;
+        state.suppressNextClick = true;
         return;
       }
 
       closePopups();
       if (e.shiftKey) {
-        suppressNextClick = true;
+        state.suppressNextClick = true;
         runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: r, colEnd: c }, { silent: true });
         return;
       }
@@ -227,7 +238,7 @@ export function bindCanvasGridHandlers(q) {
         }
         return;
       }
-      if (suppressNextClick) { suppressNextClick = false; return; }
+      if (state.suppressNextClick) { state.suppressNextClick = false; return; }
       const hit = hitTestCanvas(e.clientX, e.clientY);
       if (!hit || hit.kind !== "cell") return;
       if (state.borderDrawMode) return;
@@ -255,7 +266,7 @@ export function bindCanvasGridHandlers(q) {
       }
       optimisticActive(r, c);
       state.tabAnchorCol = null;
-      state.editing = { row: r, col: c, text: cell ? cell.raw : "" };
+      state.editing = { sheet: state.snap.activeSheet, row: r, col: c, text: cell ? cell.raw : "" };
       cancelFnAc();
       render();
       const ed = q("inline-editor");

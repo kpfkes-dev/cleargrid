@@ -80,7 +80,7 @@ function render() {
         <button class="view-mode-btn ${s.settings.viewMode === "break" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="break" title="${esc(t("view_break"))}">${ic("pageBreak")}</button>
         <button class="view-mode-btn ${s.settings.viewMode === "layout" ? "active" : ""}" data-cmd="view.mode" data-arg-mode="layout" title="${esc(t("view_layout"))}">${ic("pageLayout")}</button>
         <input type="range" class="zoom-slider" id="zoom-slider" min="50" max="200" step="10" value="${s.zoom}">
-        <span style="min-width:34px;text-align:right">${s.zoom}%</span>
+        <span id="zoom-value" style="min-width:34px;text-align:right">${s.zoom}%</span>
       </div>
     </footer>
     ${state.backstage ? renderBackstage(state) : ""}

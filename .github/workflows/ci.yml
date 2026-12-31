@@ -52,5 +52,5 @@ jobs:
             node --check "$f"
           done
 
-      - name: Test Studio selection handlers
-        run: node --test crates/cleargrid-studio/ui/tests/selection_persistence.test.mjs
+      - name: Test Studio UI handlers
+        run: node --test crates/cleargrid-studio/ui/tests/*.test.mjs

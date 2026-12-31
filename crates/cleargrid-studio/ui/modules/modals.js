@@ -5,10 +5,49 @@ import { findDvRule } from "./data_validation.js";
 import { initFmtDraft, buildPatternDefSvg, buildOrientationDialSvg, buildBorderPreviewSvg, formatLiveSample } from "./format_cells.js";
 import { renderColorPaletteHtml, renderLineStyleListHtml } from "./popovers.js";
 
+export function fnSelectedEntry() {
+  return state.fnResults.find((f) => f.name === state.fnSelected) || state.fnResults[0];
+}
+
+export function renderFnListHtml() {
+  const sel = fnSelectedEntry();
+  return state.fnResults.map((f) => `<button class="fn-item ${sel && sel.name === f.name ? "active" : ""}" data-fn-pick="${esc(f.name)}"><b>${esc(f.name)}</b><span style="color:var(--text-muted);font-size:11px;text-align:right">${esc(f.category)} · ${esc(f.description.slice(0, 56))}</span></button>`).join("") || `<div style="padding:12px;color:var(--text-muted)">${esc(t("mod_fn_none"))}</div>`;
+}
+
+export function renderFnDocHtml(sel) {
+  return sel ? `<div class="fn-sig">${esc(sel.signature)}</div><div style="font-size:11.5px;margin-top:4px">${esc(sel.description)}</div>` : "";
+}
+
+// Update the open Functions modal in place (no full render(), keeps input focus/caret).
+export function updateFnModalLive() {
+  const list = document.getElementById("fn-list");
+  const doc = document.getElementById("fn-doc");
+  const btn = document.getElementById("btn-insert-fn");
+  const sel = fnSelectedEntry();
+  if (list) list.innerHTML = renderFnListHtml();
+  if (doc) {
+    doc.innerHTML = renderFnDocHtml(sel);
+    doc.style.display = sel ? "" : "none";
+  }
+  if (btn) btn.disabled = !sel;
+}
+
 export function renderModal() {
   if (!state.modal) return "";
   const s = state.snap;
   const ac = activeCell() || {};
+  if (state.modal === "input") {
+    const p = state.inputPrompt || {};
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:380px">
+      <div class="modal-head"><span>${esc(p.title || "")}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+      <div class="modal-body">
+        <label style="font-size:11px;font-weight:600;display:flex;flex-direction:column;gap:4px">${esc(p.label || p.title || "")}
+          <input class="field-input" id="input-modal-inp" autocomplete="off" value="${esc(p.value == null ? "" : p.value)}">
+        </label>
+      </div>
+      <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button><button class="btn-primary" id="btn-input-modal-ok">${esc(t("opt_ok"))}</button></div>
+    </div></div>`;
+  }
   if (state.modal === "format") {
     if (!state.fmtDraft) initFmtDraft();
     const d = state.fmtDraft;
@@ -127,7 +166,7 @@ export function renderModal() {
             </div>
             <div style="display:flex;flex-direction:column;gap:8px">
               <label style="font-size:11px;font-weight:600">${esc(t("fmt_pattern_style"))}<select class="field-input" id="fmt-pattern-type" style="margin-top:3px">${PATTERN_STYLES.map(([v, lk]) => `<option value="${v}" ${d.patternType === v ? "selected" : ""}>${esc(t(lk))}</option>`).join("")}</select></label>
-              <label style="font-size:11px;font-weight:600">${esc(t("fmt_pattern_color"))}<div style="display:flex;align-items:center;gap:8px;margin-top:3px"><input type="color" id="fmt-pattern-color" value="${esc(/^#[0-9a-fA-F]{6}$/.test(d.patternColor) ? d.patternColor : "#94A3B8")}" style="width:42px;height:26px;border:1px solid var(--input-border);border-radius:4px;padding:1px;background:var(--grid-bg)"><span style="font-family:var(--font-mono);font-size:11px">${esc(d.patternColor || "#94A3B8")}</span></div></label>
+              <label style="font-size:11px;font-weight:600">${esc(t("fmt_pattern_color"))}<div style="display:flex;align-items:center;gap:8px;margin-top:3px"><input type="color" id="fmt-pattern-color" value="${esc(/^#[0-9a-fA-F]{6}$/.test(d.patternColor) ? d.patternColor : "#94A3B8")}" style="width:42px;height:26px;border:1px solid var(--input-border);border-radius:4px;padding:1px;background:var(--grid-bg)"><span id="fmt-pattern-color-val" style="font-family:var(--font-mono);font-size:11px">${esc(d.patternColor || "#94A3B8")}</span></div></label>
               <div style="font-size:11px;font-weight:600">${esc(t("mod_sample_prev"))}</div>
               <div class="fmt-fill-preview" style="background:${esc(fillPreviewBg)}"><svg class="fmt-pattern-swatch" id="fmt-pattern-svg">${buildPatternDefSvg("fmtPatPreview", d.patternType, d.patternColor, d.bgColor)}</svg></div>
             </div>
@@ -146,14 +185,14 @@ export function renderModal() {
 
   if (state.modal === "fn") {
     const cats = ["All", "Recommended", "Financial", "Logical", "Lookup", "Math", "Stats", "Text", "Date", "Engineering"];
-    const sel = state.fnResults.find((f) => f.name === state.fnSelected) || state.fnResults[0];
+    const sel = fnSelectedEntry();
     return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card wide">
       <div class="modal-head"><span>${ic("fx")} ${esc(t("mod_fn_title"))} <span class="badge-pill gray" style="margin-left:6px">${esc(t("mod_fn_count", { n: s.fnCount }))}</span></span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
       <div class="modal-body">
         <input class="field-input" id="fn-search-inp" placeholder="${esc(t("mod_fn_search"))}" value="${esc(state.fnQuery)}">
         <div class="chip-row">${cats.map((c) => `<button class="chip ${state.fnCat === c ? "active" : ""}" data-fn-cat="${c}">${c}</button>`).join("")}</div>
-        <div class="fn-list">${state.fnResults.map((f) => `<button class="fn-item ${sel && sel.name === f.name ? "active" : ""}" data-fn-pick="${esc(f.name)}"><b>${esc(f.name)}</b><span style="color:var(--text-muted);font-size:11px;text-align:right">${esc(f.category)} · ${esc(f.description.slice(0, 56))}</span></button>`).join("") || `<div style="padding:12px;color:var(--text-muted)">${esc(t("mod_fn_none"))}</div>`}</div>
-        ${sel ? `<div class="fn-doc-box"><div class="fn-sig">${esc(sel.signature)}</div><div style="font-size:11.5px;margin-top:4px">${esc(sel.description)}</div></div>` : ""}
+        <div class="fn-list" id="fn-list">${renderFnListHtml()}</div>
+        <div class="fn-doc-box" id="fn-doc" style="${sel ? "" : "display:none"}">${renderFnDocHtml(sel)}</div>
       </div>
       <div class="modal-foot"><button class="btn-secondary" data-close-modal="1">${esc(t("opt_cancel"))}</button><button class="btn-primary" id="btn-insert-fn" ${sel ? "" : "disabled"}>${esc(t("mod_insert_btn"))}</button></div>
     </div></div>`;
@@ -166,7 +205,7 @@ export function renderModal() {
       <div class="modal-head"><span>${ic("search")} ${esc(t("mod_pal_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
       <div class="modal-body">
         <input class="field-input" id="pal-inp" placeholder="${esc(t("mod_pal_ph"))}" value="${esc(state.paletteQuery)}" autofocus>
-        <div class="fn-list" style="margin-top:10px;max-height:300px">
+        <div class="fn-list" id="pal-list" style="margin-top:10px;max-height:300px">
           ${list.map((c) => `<button class="fn-item" data-pal-cmd="${esc(c.id)}"><span><b>${esc(c.label)}</b> <span style="color:var(--text-muted);font-size:10.5px">${esc(c.tab)}</span></span><span style="color:var(--text-muted);font-size:10.5px">${esc(c.shortcut)}</span></button>`).join("")}
         </div>
       </div>

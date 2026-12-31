@@ -957,6 +957,14 @@ impl StudioState {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
+                let tr0 = match parse_bounded_coord(payload.get("tr0"), sr0, MAX_EXCEL_ROWS, "tr0") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let tc0 = match parse_bounded_coord(payload.get("tc0"), sc0, MAX_EXCEL_COLS, "tc0") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 let tr1 = match parse_bounded_coord(payload.get("tr1"), sr1, MAX_EXCEL_ROWS, "tr1") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -965,71 +973,112 @@ impl StudioState {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
-                if tr1 > sr1 {
-                    let area = u64::from(tr1.saturating_sub(sr0).saturating_add(1))
-                        .saturating_mul(u64::from(sc1.saturating_sub(sc0).saturating_add(1)));
+                // Normalise the target rectangle so it always contains the seed selection.
+                let tr0 = tr0.min(sr0);
+                let tc0 = tc0.min(sc0);
+                let tr1 = tr1.max(sr1);
+                let tc1 = tc1.max(sc1);
+                let extends_up = tr0 < sr0;
+                let extends_down = tr1 > sr1;
+                let extends_left = tc0 < sc0;
+                let extends_right = tc1 > sc1;
+                if !(extends_up || extends_down || extends_left || extends_right) {
+                    msg = "Nothing to fill".to_owned();
+                } else {
+                    let area = u64::from(tr1.saturating_sub(tr0).saturating_add(1))
+                        .saturating_mul(u64::from(tc1.saturating_sub(tc0).saturating_add(1)));
                     if area > 100_000 {
                         return Some(Err(format!(
                             "Selection too large to fill ({area} cells; max 100,000)."
                         )));
                     }
                     self.push_undo();
-                    for c in sc0..=sc1 {
-                        let seed_count = (sr1 - sr0 + 1) as usize;
-                        let seeds: Vec<String> = (sr0..=sr1)
-                            .map(|r| self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default())
-                            .collect();
-                        let nums: Vec<f64> = seeds.iter().filter_map(|s| s.trim().parse::<f64>().ok()).collect();
-                        let is_linear = nums.len() == seed_count && seed_count >= 2;
-                        let step = if is_linear { nums[1] - nums[0] } else { 0.0 };
-                        for r in (sr1 + 1)..=tr1 {
-                            let val = if is_linear {
-                                let n = nums[nums.len() - 1] + step * ((r - sr1) as f64);
-                                if (n - n.round()).abs() < 1e-12 { format!("{}", n.round() as i64) } else { format!("{n}") }
-                            } else {
-                                let idx = ((r - sr1 - 1) as usize) % seed_count;
-                                let src = &seeds[idx];
-                                if src.starts_with('=') {
-                                    shift_formula_refs(src, (r - (sr0 + idx as u32)) as i64, 0)
+                    // Vertical fill (series-aware) across the seed columns.
+                    if extends_down {
+                        for c in sc0..=sc1 {
+                            let seed_count = (sr1 - sr0 + 1) as usize;
+                            let seeds: Vec<String> = (sr0..=sr1)
+                                .map(|r| self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default())
+                                .collect();
+                            let nums: Vec<f64> = seeds.iter().filter_map(|s| s.trim().parse::<f64>().ok()).collect();
+                            let is_linear = nums.len() == seed_count && seed_count >= 2;
+                            let step = if is_linear { nums[1] - nums[0] } else { 0.0 };
+                            for r in (sr1 + 1)..=tr1 {
+                                let val = if is_linear {
+                                    let n = nums[nums.len() - 1] + step * ((r - sr1) as f64);
+                                    if (n - n.round()).abs() < 1e-12 { format!("{}", n.round() as i64) } else { format!("{n}") }
                                 } else {
-                                    src.clone()
-                                }
-                            };
-                            self.active_extra_mut().raw_cells.insert((r, c), val);
+                                    let idx = ((r - sr1 - 1) as usize) % seed_count;
+                                    let src = &seeds[idx];
+                                    if src.starts_with('=') {
+                                        shift_formula_refs(src, (r - (sr0 + idx as u32)) as i64, 0)
+                                    } else {
+                                        src.clone()
+                                    }
+                                };
+                                self.active_extra_mut().raw_cells.insert((r, c), val);
+                            }
                         }
                     }
-                    self.sel_r0 = sr0;
-                    self.sel_c0 = sc0;
+                    if extends_up {
+                        for c in sc0..=sc1 {
+                            let seed_count = (sr1 - sr0 + 1) as usize;
+                            let seeds: Vec<String> = (sr0..=sr1)
+                                .map(|r| self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default())
+                                .collect();
+                            let nums: Vec<f64> = seeds.iter().filter_map(|s| s.trim().parse::<f64>().ok()).collect();
+                            let is_linear = nums.len() == seed_count && seed_count >= 2;
+                            let step = if is_linear { nums[1] - nums[0] } else { 0.0 };
+                            for r in tr0..sr0 {
+                                let val = if is_linear {
+                                    let n = nums[0] + step * ((r as f64) - (sr0 as f64));
+                                    if (n - n.round()).abs() < 1e-12 { format!("{}", n.round() as i64) } else { format!("{n}") }
+                                } else {
+                                    let above = (sr0 - 1 - r) as usize;
+                                    let idx = seed_count - 1 - (above % seed_count);
+                                    let src = &seeds[idx];
+                                    if src.starts_with('=') {
+                                        shift_formula_refs(src, (r as i64) - ((sr0 + idx as u32) as i64), 0)
+                                    } else {
+                                        src.clone()
+                                    }
+                                };
+                                self.active_extra_mut().raw_cells.insert((r, c), val);
+                            }
+                        }
+                    }
+                    // Horizontal fill across all target rows (including corners).
+                    if extends_right {
+                        for r in tr0..=tr1 {
+                            let src = self.active_extra().raw_cells.get(&(r, sc1)).cloned().unwrap_or_default();
+                            for c in (sc1 + 1)..=tc1 {
+                                let v = if src.starts_with('=') { shift_formula_refs(&src, 0, (c - sc1) as i64) } else { src.clone() };
+                                self.active_extra_mut().raw_cells.insert((r, c), v);
+                            }
+                        }
+                    }
+                    if extends_left {
+                        for r in tr0..=tr1 {
+                            let src = self.active_extra().raw_cells.get(&(r, sc0)).cloned().unwrap_or_default();
+                            for c in tc0..sc0 {
+                                let v = if src.starts_with('=') { shift_formula_refs(&src, 0, (c as i64) - (sc0 as i64)) } else { src.clone() };
+                                self.active_extra_mut().raw_cells.insert((r, c), v);
+                            }
+                        }
+                    }
+                    self.sel_r0 = tr0;
+                    self.sel_c0 = tc0;
                     self.sel_r1 = tr1;
-                    self.sel_c1 = sc1;
-                    self.dirty = true;
-                    self.recalc_all();
-                    msg = format!("Filled series {}", range_a1(sr0, sc0, tr1, sc1));
-                } else if tc1 > sc1 {
-                    let area = u64::from(sr1.saturating_sub(sr0).saturating_add(1))
-                        .saturating_mul(u64::from(tc1.saturating_sub(sc0).saturating_add(1)));
-                    if area > 100_000 {
-                        return Some(Err(format!(
-                            "Selection too large to fill ({area} cells; max 100,000)."
-                        )));
-                    }
-                    self.push_undo();
-                    for r in sr0..=sr1 {
-                        let src = self.active_extra().raw_cells.get(&(r, sc1)).cloned().unwrap_or_default();
-                        for c in (sc1 + 1)..=tc1 {
-                            let v = if src.starts_with('=') { shift_formula_refs(&src, 0, (c - sc1) as i64) } else { src.clone() };
-                            self.active_extra_mut().raw_cells.insert((r, c), v);
-                        }
-                    }
-                    self.sel_r0 = sr0;
-                    self.sel_c0 = sc0;
-                    self.sel_r1 = sr1;
                     self.sel_c1 = tc1;
                     self.dirty = true;
                     self.recalc_all();
-                    msg = format!("Filled right {}", range_a1(sr0, sc0, sr1, tc1));
-                } else {
-                    msg = "Nothing to fill".to_owned();
+                    msg = if extends_up || extends_down {
+                        format!("Filled series {}", range_a1(tr0, tc0, tr1, tc1))
+                    } else if extends_left {
+                        format!("Filled left {}", range_a1(tr0, tc0, tr1, tc1))
+                    } else {
+                        format!("Filled right {}", range_a1(tr0, tc0, tr1, tc1))
+                    };
                 }
             }
             "home.fill_down" => {

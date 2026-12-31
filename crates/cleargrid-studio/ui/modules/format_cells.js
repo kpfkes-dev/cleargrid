@@ -440,7 +440,14 @@ export function bindFormatCellsEvents(q) {
     render();
   });
   if (q("fmt-pattern-type")) q("fmt-pattern-type").onchange = (e) => { if (state.fmtDraft) { state.fmtDraft.patternType = e.target.value; render(); } };
-  if (q("fmt-pattern-color")) q("fmt-pattern-color").oninput = (e) => { if (state.fmtDraft) { state.fmtDraft.patternColor = e.target.value.toUpperCase(); render(); } };
+  if (q("fmt-pattern-color")) q("fmt-pattern-color").oninput = (e) => {
+    if (!state.fmtDraft) return;
+    state.fmtDraft.patternColor = e.target.value.toUpperCase();
+    const lbl = document.getElementById("fmt-pattern-color-val");
+    if (lbl) lbl.textContent = state.fmtDraft.patternColor;
+    const svg = document.getElementById("fmt-pattern-svg");
+    if (svg) svg.innerHTML = buildPatternDefSvg("fmtPatPreview", state.fmtDraft.patternType, state.fmtDraft.patternColor, state.fmtDraft.bgColor);
+  };
   if (q("fmt-locked")) q("fmt-locked").onchange = (e) => { if (state.fmtDraft) state.fmtDraft.locked = e.target.checked; };
   if (q("fmt-hidden-fn")) q("fmt-hidden-fn").onchange = (e) => { if (state.fmtDraft) state.fmtDraft.hiddenFormula = e.target.checked; };
   if (q("btn-apply-fmt")) q("btn-apply-fmt").onclick = () => {

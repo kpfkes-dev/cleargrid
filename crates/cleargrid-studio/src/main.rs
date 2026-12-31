@@ -2284,6 +2284,55 @@ mod tests {
     }
 
     #[test]
+    fn ui_wave2_fill_series_all_four_directions() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("insert.sheet", json!({})).unwrap();
+
+        // Upward numeric series: 1,2 in A3:A4 extends up as -1,0 in A1:A2.
+        st.dispatch("cell.set", json!({ "row": 2, "col": 0, "value": "1" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 3, "col": 0, "value": "2" })).unwrap();
+        st.dispatch(
+            "home.fill_series",
+            json!({ "sr0": 2, "sc0": 0, "sr1": 3, "sc1": 0, "tr0": 0, "tc0": 0, "tr1": 3, "tc1": 0 }),
+        )
+        .unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(0, 0)).map(String::as_str), Some("-1"));
+        assert_eq!(st.active_extra().raw_cells.get(&(1, 0)).map(String::as_str), Some("0"));
+        assert_eq!(st.sel_r0, 0);
+        assert_eq!(st.sel_r1, 3);
+
+        // Leftward fill copies the seed value into columns to the left.
+        st.dispatch("cell.set", json!({ "row": 10, "col": 2, "value": "L" })).unwrap();
+        st.dispatch(
+            "home.fill_series",
+            json!({ "sr0": 10, "sc0": 2, "sr1": 10, "sc1": 2, "tr0": 10, "tc0": 0, "tr1": 10, "tc1": 2 }),
+        )
+        .unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(10, 0)).map(String::as_str), Some("L"));
+        assert_eq!(st.active_extra().raw_cells.get(&(10, 1)).map(String::as_str), Some("L"));
+        assert_eq!(st.sel_c0, 0);
+
+        // Rightward fill shifts relative formula references.
+        st.dispatch("cell.set", json!({ "row": 12, "col": 0, "value": "=A1" })).unwrap();
+        st.dispatch(
+            "home.fill_series",
+            json!({ "sr0": 12, "sc0": 0, "sr1": 12, "sc1": 0, "tr0": 12, "tc0": 0, "tr1": 12, "tc1": 2 }),
+        )
+        .unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(12, 1)).map(String::as_str), Some("=B1"));
+        assert_eq!(st.active_extra().raw_cells.get(&(12, 2)).map(String::as_str), Some("=C1"));
+
+        // Downward fill preserves existing legacy payload shape (only tr1/tc1 supplied).
+        st.dispatch("cell.set", json!({ "row": 14, "col": 0, "value": "=A1" })).unwrap();
+        st.dispatch(
+            "home.fill_series",
+            json!({ "sr0": 14, "sc0": 0, "sr1": 14, "sc1": 0, "tr1": 15, "tc1": 0 }),
+        )
+        .unwrap();
+        assert_eq!(st.active_extra().raw_cells.get(&(15, 0)).map(String::as_str), Some("=A2"));
+    }
+
+    #[test]
     fn data_safety_wave1_export_numbers_csv_protection_sheets_and_confirm() {
         use crate::studio_helpers::parse_raw_to_cell_value;
         use engine_core::CellValue;

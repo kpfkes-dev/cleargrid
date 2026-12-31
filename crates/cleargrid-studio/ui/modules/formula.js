@@ -184,21 +184,66 @@ export function applyFnAutocomplete(fnName) {
   updateRefHighlightsOnGrid(inp.value);
 }
 
+// Scan formula references while skipping string literals, quoted sheet names,
+// and identifiers immediately followed by "(" (function names).
+function scanFormulaRefs(val) {
+  const out = [];
+  let i = 0;
+  while (i < val.length) {
+    const ch = val[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i += 1;
+      while (i < val.length) {
+        if (val[i] === quote) {
+          if (val[i + 1] === quote) { i += 2; continue; }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === "$" || /[A-Za-z]/.test(ch)) {
+      const m = /^(\$?)([A-Za-z]{1,3})(\$?)(\d+)/.exec(val.slice(i));
+      if (m) {
+        const start = i;
+        const end = i + m[0].length;
+        const prev = start > 0 ? val[start - 1] : "";
+        const next = end < val.length ? val[end] : "";
+        let j = end;
+        while (j < val.length && /\s/.test(val[j])) j += 1;
+        const followedByParen = val[j] === "(";
+        const prevBad = /[A-Za-z0-9_.]/.test(prev);
+        const nextBad = /[A-Za-z0-9_!.]/.test(next) || followedByParen;
+        if (!prevBad && !nextBad) {
+          out.push({
+            start,
+            end,
+            absCol: m[1] === "$",
+            col: m[2],
+            absRow: m[3] === "$",
+            row: m[4],
+          });
+        }
+        i = end;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return out;
+}
+
 // F4 cycles A1 -> $A$1 -> A$1 -> $A1 -> A1 around cursor inside formula editor
 export function cycleRefAbsMode(inp) {
   if (!inp) return false;
   const val = inp.value || "";
   const pos = inp.selectionStart != null ? inp.selectionStart : val.length;
-  const re = /(\$?)([A-Za-z]{1,3})(\$?)(\d+)/g;
-  let m;
-  while ((m = re.exec(val)) !== null) {
-    const start = m.index;
-    const end = start + m[0].length;
+  const refs = scanFormulaRefs(val);
+  for (const ref of refs) {
+    const { start, end, absCol, col, absRow, row } = ref;
     if (pos >= start && pos <= end) {
-      const absCol = m[1] === "$";
-      const col = m[2];
-      const absRow = m[3] === "$";
-      const row = m[4];
       let next;
       if (!absCol && !absRow) next = `$${col}$${row}`;
       else if (absCol && absRow) next = `${col}$${row}`;

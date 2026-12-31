@@ -93,6 +93,23 @@ export function commitInlineEdit(nav, renderNow) {
   return trackPendingCommit(p);
 }
 
+// Synchronously enqueue the active inline/formula edit before any command
+// (sheet switch, selection change, save, etc.) so edits are never lost or
+// applied to the wrong sheet.
+export function flushActiveEdits() {
+  if (state.editing) {
+    const edit = state.editing;
+    const ed = document.getElementById("inline-editor");
+    const value = ed ? ed.value : String(edit.text == null ? "" : edit.text);
+    state.editing = null;
+    cancelFnAc();
+    trackPendingCommit((async () => {
+      await runCmd("cell.set", { row: edit.row, col: edit.col, value });
+    })());
+  }
+  ui.flushPendingEdit();
+}
+
 export function cancelInlineEdit() {
   if (!state.editing) return;
   state.editing = null;
@@ -155,6 +172,7 @@ export async function readOsClipboard() {
 
 let cmdQueue = Promise.resolve();
 export function runCmd(cmd, payload, opts) {
+  flushActiveEdits();
   const callToken = state.optimisticSeq;
   const exec = async () => {
     let nextPayload = payload || {};
@@ -259,8 +277,11 @@ export async function openXray(tab) {
 }
 
 export async function loadFunctions() {
+  const seq = (state.fnSearchSeq = (state.fnSearchSeq || 0) + 1);
   try {
-    state.fnResults = await invoke("search_functions", { query: state.fnQuery, category: state.fnCat, limit: 80 });
+    const results = await invoke("search_functions", { query: state.fnQuery, category: state.fnCat, limit: 80 });
+    if (seq !== state.fnSearchSeq) return;
+    state.fnResults = results;
     if (state.fnResults.length && !state.fnResults.some((f) => f.name === state.fnSelected)) {
       state.fnSelected = state.fnResults[0].name;
     }
