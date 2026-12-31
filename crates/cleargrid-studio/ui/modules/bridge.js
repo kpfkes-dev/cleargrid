@@ -4,30 +4,34 @@ import { cancelFnAc } from "./formula.js";
 
 const render = () => ui.render();
 
-// Optimistically move the active cell so a keystroke arriving before the
-// async cell.select IPC resolves still edits the cell the user clicked.
-export function optimisticActive(row, col) {
+// Optimistically update the active cell/range so input arriving before the
+// async cell.select IPC resolves still targets the cell the user selected.
+export function optimisticActive(row, col, rowEnd, colEnd) {
   const s = state.snap;
   if (!s) return;
-  state.optimisticActive = { row, col };
+  const rEnd = rowEnd == null ? row : rowEnd;
+  const cEnd = colEnd == null ? col : colEnd;
+  state.optimisticActive = { row, col, rowEnd: rEnd, colEnd: cEnd };
   state.optimisticSeq += 1;
   s.activeRow = row;
   s.activeCol = col;
-  s.selR0 = row;
-  s.selR1 = row;
-  s.selC0 = col;
-  s.selC1 = col;
+  s.selR0 = Math.min(row, rEnd);
+  s.selR1 = Math.max(row, rEnd);
+  s.selC0 = Math.min(col, cEnd);
+  s.selC1 = Math.max(col, cEnd);
 }
 
 export function applyOptimisticSnapshot(opt) {
   const s = state.snap;
   if (!s || !opt) return;
+  const rEnd = opt.rowEnd == null ? opt.row : opt.rowEnd;
+  const cEnd = opt.colEnd == null ? opt.col : opt.colEnd;
   s.activeRow = opt.row;
   s.activeCol = opt.col;
-  s.selR0 = opt.row;
-  s.selR1 = opt.row;
-  s.selC0 = opt.col;
-  s.selC1 = opt.col;
+  s.selR0 = Math.min(opt.row, rEnd);
+  s.selR1 = Math.max(opt.row, rEnd);
+  s.selC0 = Math.min(opt.col, cEnd);
+  s.selC1 = Math.max(opt.col, cEnd);
   const oc = (s.cells || []).find((c) => c.row === opt.row && c.col === opt.col);
   s.activeFormula = oc ? oc.raw : "";
 }
@@ -50,8 +54,16 @@ window.addEventListener("mouseup", () => {
     const d = state.draggingSel;
     state.draggingSel = null;
     if (d.r0 !== d.r1 || d.c0 !== d.c1) {
-      optimisticActive(d.r0, d.c0);
+      optimisticActive(d.r0, d.c0, d.r1, d.c1);
       runCmd("cell.select", { row: d.r0, col: d.c0, rowEnd: d.r1, colEnd: d.c1 }, { silent: true });
+      // Swallow the click that the browser synthesizes right after drag release,
+      // so it cannot collapse the freshly selected range back to one cell.
+      state.suppressGridClick = true;
+      clearTimeout(state.suppressGridClickTimer);
+      state.suppressGridClickTimer = setTimeout(() => {
+        state.suppressGridClick = false;
+        state.suppressGridClickTimer = null;
+      }, 0);
     }
   }
 });

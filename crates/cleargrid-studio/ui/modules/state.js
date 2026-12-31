@@ -34,8 +34,10 @@ export const state = {
   modal: null, // "format" | "fn" | "palette" | "find" | "comment" | "link" | "symbol" | "condfmt" | "names" | "goalseek" | "textcols" | "help" | "paste_special"
   editing: null, // { row, col, text }
   pendingCommit: null, // promise for an in-flight edit commit
-  optimisticActive: null, // local { row, col } selection until cell.select IPC resolves
+  optimisticActive: null, // local { row, col, rowEnd, colEnd } selection until cell.select IPC resolves
   optimisticSeq: 0,
+  suppressGridClick: false, // ignore the synthetic click fired after a drag-selection mouseup
+  suppressGridClickTimer: null,
   formulaCell: null, // { row, col } target captured when formula bar gains focus
   fxOriginal: null,
   formulaPending: null, // deferred formula-bar commit on blur
