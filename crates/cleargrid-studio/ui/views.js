@@ -542,7 +542,7 @@ window.CG_VIEWS = (function () {
         <div class="bs-foot">
           <div class="bs-sep"></div>
           <button class="bs-nav ${page === "options" ? "active" : ""}" data-bs-page="options">${ic("settings")}<span>${esc(t("bs_options"))}</span></button>
-          <div style="font-size:10px;opacity:0.75;padding:4px 12px">${esc(t("bs_formats_line"))}<br>${esc("ClearGrid Studio v" + (s.version || "0.4.1-alpha"))}</div>
+          <div style="font-size:10px;opacity:0.75;padding:4px 12px">${esc(t("bs_formats_line"))}<br>${esc("ClearGrid Studio v" + (s.version || "0.4.2-alpha"))}</div>
         </div>
       </aside>
       <main class="bs-main">${body}</main>
