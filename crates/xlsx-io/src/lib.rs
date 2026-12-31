@@ -15,7 +15,7 @@ pub mod zip_store;
 mod ooxml_roundtrip;
 
 pub use agile_decrypt::{decrypt_agile_xlsx, derive_agile_key, segment_iv, MAX_AGILE_SPIN_COUNT};
-pub use atomic::{write_file_atomic, write_file_atomic_in_root};
+pub use atomic::{write_file_atomic, write_file_atomic_in_root, write_file_atomic_stream};
 pub use cgrid::{diff_cgrid, export_cgrid, import_cgrid, CgridDiffLine, CgridError, CGRID_HEADER};
 pub use deflate::deflate_raw;
 pub use inflate::inflate_raw;

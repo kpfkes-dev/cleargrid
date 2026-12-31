@@ -533,7 +533,7 @@ impl StudioState {
                 msg = format!("Inserted Subtotal row {}", sr + 1);
             }
             "data.import_csv" => {
-                if let Err(e) = self.check_not_protected() {
+                if let Err(e) = self.check_sheet_protected() {
                     return Some(Err(e));
                 }
                 let path = match payload.get("path").and_then(Value::as_str) {

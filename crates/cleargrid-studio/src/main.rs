@@ -1962,12 +1962,17 @@ mod tests {
         let mut st = StudioState::new_demo();
         st.dispatch("file.new_blank", json!({})).unwrap();
         st.active_extra_mut().raw_cells.insert((0, 0), "top".to_owned());
-        st.active_extra_mut().raw_cells.insert((1_048_575, 16_383), "far".to_owned());
+        st.active_extra_mut().raw_cells.insert((2, 2), "corner".to_owned());
 
-        // #5: Export succeeds quickly with populated rows/cols only.
+        // Sparse export keeps real row/column indices (no coordinate compression).
         st.save_path(&csv_path).unwrap();
         let text = std::fs::read_to_string(&csv_path).unwrap();
-        assert_eq!(text, "top,\n,far");
+        assert_eq!(text, "top,,\n,,\n,,corner");
+
+        // Extreme sparse range now returns an explicit error instead of corrupting coordinates.
+        st.active_extra_mut().raw_cells.insert((1_048_575, 16_383), "far".to_owned());
+        assert!(st.save_path(&csv_path).is_err());
+        st.active_extra_mut().raw_cells.remove(&(1_048_575, 16_383));
 
         // #5: clear_all over the entire Excel sheet is O(populated).
         st.dispatch("cell.select", json!({ "row": 0, "col": 0, "rowEnd": 1_048_575, "colEnd": 16_383 })).unwrap();
@@ -2187,7 +2192,7 @@ mod tests {
         st3.dispatch("home.copy", json!({})).unwrap();
         st3.dispatch("cell.select", json!({ "row": 0, "col": 0, "rowEnd": 1_048_575, "colEnd": 16_383 })).unwrap();
         assert!(st3.dispatch("home.paste", json!({})).is_err());
-        assert!(st3.dispatch("home.copy", json!({})).is_ok());
+        assert!(st3.dispatch("home.copy", json!({})).is_err());
         assert!(st3.dispatch("home.fill_down", json!({})).is_err());
         assert!(st3.dispatch("home.fill_right", json!({})).is_err());
         assert!(st3.dispatch("home.fill_series", json!({ "sr0": 0, "sc0": 0, "sr1": 0, "sc1": 0, "tr1": 1_048_575, "tc1": 0 })).is_err());
@@ -2269,9 +2274,279 @@ mod tests {
 
         // L-5: file.open / validate_file_path rejects reserved Windows device names.
         for bad in ["CON.csv", "nul.xlsx", "AUX", "COM1.tsv", "LPT9.cgrid"] {
-            let err = st6.dispatch("file.open", json!({ "path": bad })).unwrap_err();
+            let err = st6
+                .dispatch("file.open", json!({ "path": bad, "force": true }))
+                .unwrap_err();
             assert!(err.contains("Reserved Windows device name"), "bad={bad} err={err}");
         }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn data_safety_wave1_export_numbers_csv_protection_sheets_and_confirm() {
+        use crate::studio_helpers::parse_raw_to_cell_value;
+        use engine_core::CellValue;
+
+        let dir = std::env::temp_dir().join(format!("cleargrid_wave1_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // C1/C2: exports write copies without changing active path/name/dirty/recent.
+        let mut st = StudioState::new_demo();
+        st.mark_clean();
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "CHANGED" })).unwrap();
+        assert!(st.dirty);
+        let path_before = st.file_path.clone();
+        let name_before = st.file_name.clone();
+        let recent_before = st.recent_files.len();
+        let csvp = dir.join("export.csv").to_string_lossy().to_string();
+        let xlsxp = dir.join("export.xlsx").to_string_lossy().to_string();
+        let cgridp = dir.join("export.cgrid").to_string_lossy().to_string();
+        for (cmd, path) in [
+            ("file.export_csv", &csvp),
+            ("file.export_xlsx", &xlsxp),
+            ("file.export_cgrid", &cgridp),
+        ] {
+            let res = st.dispatch(cmd, json!({ "path": path })).unwrap();
+            assert!(res.ok, "{cmd} not ok");
+            assert_eq!(st.file_path, path_before, "{cmd} changed file_path");
+            assert_eq!(st.file_name, name_before, "{cmd} changed file_name");
+            assert!(st.dirty, "{cmd} cleared dirty");
+            assert_eq!(st.recent_files.len(), recent_before, "{cmd} changed recent files");
+            assert_eq!(res.data.as_ref().unwrap()["exportOnly"], json!(true));
+        }
+        assert!(std::path::Path::new(&csvp).is_file());
+        assert!(std::path::Path::new(&xlsxp).is_file());
+        assert!(std::path::Path::new(&cgridp).is_file());
+
+        // C2: cgrid export explicitly lists lossy features while preserving source workbook.
+        let mut st_loss = StudioState::new_demo();
+        st_loss.mark_clean();
+        st_loss.active_extra_mut().meta.entry((0, 0)).or_default().bold = true;
+        st_loss.active_extra_mut().cond_rules.push(crate::dto::CondRuleDto {
+            id: 1,
+            range: "A1:A2".to_owned(),
+            preset: "data_bar_blue".to_owned(),
+            threshold: "0".to_owned(),
+        });
+        st_loss.active_extra_mut().data_validations.push(crate::dto::DataValidationDto {
+            range: "A1:A2".to_owned(),
+            kind: "list".to_owned(),
+            operator: "between".to_owned(),
+            formula1: "a,b".to_owned(),
+            formula2: String::new(),
+            show_dropdown: true,
+            error_title: String::new(),
+            error_message: String::new(),
+            allow_blank: true,
+        });
+        st_loss.dispatch("review.protect_toggle", json!({})).unwrap();
+        let loss_cgrid = dir.join("lossy.cgrid").to_string_lossy().to_string();
+        let loss_res = st_loss
+            .dispatch("file.export_cgrid", json!({ "path": loss_cgrid }))
+            .unwrap();
+        let loss_msg = loss_res.message.to_lowercase();
+        for needle in ["styles", "conditional", "data validation", "sheet protection"] {
+            assert!(loss_msg.contains(needle), "cgrid export message missing {needle}: {}", loss_res.message);
+        }
+        let omitted = loss_res.data.as_ref().unwrap()["omitted"].as_array().unwrap();
+        assert!(omitted.len() >= 4);
+        assert_eq!(st_loss.file_name, "Monthly_Budget.xlsx");
+        assert!(st_loss.dirty);
+
+        // C5: decimal comma, thousands separators, and explicit apostrophe text.
+        match parse_raw_to_cell_value("1,5") {
+            CellValue::Number(n) => assert!((n - 1.5).abs() < 1e-9, "got {n}"),
+            other => panic!("1,5 parsed as {other:?}"),
+        }
+        match parse_raw_to_cell_value("1,234.56") {
+            CellValue::Number(n) => assert!((n - 1234.56).abs() < 1e-9, "got {n}"),
+            other => panic!("1,234.56 parsed as {other:?}"),
+        }
+        match parse_raw_to_cell_value("1,234,567") {
+            CellValue::Number(n) => assert!((n - 1_234_567.0).abs() < 1e-9, "got {n}"),
+            other => panic!("1,234,567 parsed as {other:?}"),
+        }
+        match parse_raw_to_cell_value("'123") {
+            CellValue::Text(s) => assert_eq!(s, "123"),
+            other => panic!("'123 parsed as {other:?}"),
+        }
+
+        // C6/C12 + H3: cp1251 semicolon CSV, embedded quote, and formula-injection safe text.
+        let cp1251_bytes: Vec<u8> = "Имя;Число\nfoo\"bar;42\n=1+1;ok\n"
+            .chars()
+            .map(|c| {
+                if c.is_ascii() {
+                    c as u8
+                } else if ('А'..='Я').contains(&c) {
+                    0xC0 + (c as u32 - 0x0410) as u8
+                } else if ('а'..='я').contains(&c) {
+                    0xE0 + (c as u32 - 0x0430) as u8
+                } else {
+                    b'?'
+                }
+            })
+            .collect();
+        let cp1251_path = dir.join("cp1251.csv").to_string_lossy().to_string();
+        std::fs::write(&cp1251_path, &cp1251_bytes).unwrap();
+        let mut st_csv = StudioState::new_demo();
+        st_csv.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "DIRTY" })).unwrap();
+        // H3: dirty workbook requires confirmation before open.
+        let blocked = st_csv.dispatch("file.open", json!({ "path": cp1251_path })).unwrap();
+        assert!(!blocked.ok);
+        assert_eq!(blocked.data.as_ref().unwrap()["needsConfirmation"], json!(true));
+        assert_eq!(st_csv.active_sheet, "Budget");
+        // H3: force: true executes the open.
+        let opened = st_csv
+            .dispatch("file.open", json!({ "path": cp1251_path, "force": true }))
+            .unwrap();
+        assert!(opened.ok);
+        let ex = st_csv.active_extra();
+        assert_eq!(ex.raw_cells.get(&(0, 0)).map(String::as_str), Some("Имя"));
+        assert_eq!(ex.raw_cells.get(&(0, 1)).map(String::as_str), Some("Число"));
+        assert_eq!(ex.raw_cells.get(&(1, 0)).map(String::as_str), Some("foo\"bar"));
+        assert_eq!(ex.raw_cells.get(&(1, 1)).map(String::as_str), Some("42"));
+        assert_eq!(ex.raw_cells.get(&(2, 0)).map(String::as_str), Some("'=1+1"));
+        let snap_csv = st_csv.snapshot();
+        let a3 = snap_csv.cells.iter().find(|c| c.addr == "A3").unwrap();
+        assert_eq!(a3.display, "=1+1");
+        assert!(!a3.is_formula);
+        assert_eq!(a3.kind, "text");
+        // H3: dirty new workbook requires confirmation; force executes.
+        let st_new = &mut st_csv;
+        st_new.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "X" })).unwrap();
+        assert!(st_new.dirty);
+        let blocked_new = st_new.dispatch("file.new_blank", json!({})).unwrap();
+        assert!(!blocked_new.ok);
+        assert_eq!(blocked_new.data.as_ref().unwrap()["needsConfirmation"], json!(true));
+        assert_eq!(
+            st_new.active_extra().raw_cells.get(&(0, 0)).map(String::as_str),
+            Some("X"),
+            "blocked new_blank must keep the current workbook"
+        );
+        let forced_new = st_new.dispatch("file.new_blank", json!({ "force": true })).unwrap();
+        assert!(forced_new.ok);
+        assert_eq!(st_new.active_sheet, "Sheet1");
+        assert!(!st_new.dirty);
+        assert!(st_new.active_extra().raw_cells.is_empty());
+
+        // C9 + C8: sheet name validation, quoted rename rewrite + recalc, delete -> #REF! + recalc.
+        let mut st_sheets = StudioState::new_demo();
+        st_sheets.dispatch("insert.sheet", json!({})).unwrap();
+        let sh2 = st_sheets.active_sheet.clone();
+        assert!(st_sheets
+            .dispatch("sheet.rename", json!({ "oldName": sh2, "newName": "budget" }))
+            .is_err());
+        let too_long = "A".repeat(32);
+        assert!(st_sheets
+            .dispatch("sheet.rename", json!({ "oldName": sh2, "newName": too_long }))
+            .is_err());
+        for bad in ["a[b", "a]b", "a:b", "a*b", "a?b", "a/b", "a\\b", "History", "history"] {
+            assert!(
+                st_sheets
+                    .dispatch("sheet.rename", json!({ "oldName": sh2, "newName": bad }))
+                    .is_err(),
+                "bad name accepted: {bad}"
+            );
+        }
+        st_sheets.dispatch("sheet.select", json!({ "name": sh2 })).unwrap();
+        st_sheets.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "21" })).unwrap();
+        st_sheets.dispatch("sheet.select", json!({ "name": "Budget" })).unwrap();
+        st_sheets.dispatch("cell.set", json!({ "row": 40, "col": 0, "value": format!("={sh2}!A1") })).unwrap();
+        st_sheets
+            .dispatch("sheet.rename", json!({ "oldName": sh2, "newName": "New Name" }))
+            .unwrap();
+        assert_eq!(
+            st_sheets.active_extra().raw_cells.get(&(40, 0)).map(String::as_str),
+            Some("='New Name'!A1")
+        );
+        match st_sheets.calc_cache.get("Budget").and_then(|m| m.get(&(40, 0))) {
+            Some(CellValue::Number(n)) => assert!((n - 21.0).abs() < 1e-9),
+            other => panic!("rename recalc expected 21, got {other:?}"),
+        }
+        st_sheets
+            .dispatch("sheet.delete", json!({ "name": "New Name" }))
+            .unwrap();
+        let budget = st_sheets.extras.get("Budget").unwrap();
+        assert_eq!(budget.raw_cells.get(&(40, 0)).map(String::as_str), Some("=#REF!"));
+        match st_sheets.calc_cache.get("Budget").and_then(|m| m.get(&(40, 0))) {
+            Some(CellValue::Error(engine_core::CellError::Ref)) => {}
+            other => panic!("delete recalc expected #REF!, got {other:?}"),
+        }
+
+        // C7: protect_toggle preserves protection XML and allows explicitly unlocked cells.
+        let mut st_prot = StudioState::new_demo();
+        let original_xml = "<sheetProtection sheet=\"1\" algorithmName=\"SHA-512\" hashValue=\"abc\" saltValue=\"def\" spinCount=\"100000\"/>";
+        st_prot.active_extra_mut().protected = true;
+        st_prot.active_extra_mut().pkg_sheet_protection_xml = Some(original_xml.to_owned());
+        st_prot.dispatch("review.protect_toggle", json!({})).unwrap();
+        assert!(!st_prot.active_extra().protected);
+        let off_xml = st_prot
+            .active_extra()
+            .pkg_sheet_protection_xml
+            .as_deref()
+            .expect("protection XML erased on unprotect");
+        assert!(off_xml.contains("hashValue=\"abc\""));
+        assert!(off_xml.contains("saltValue=\"def\""));
+        assert!(off_xml.contains("sheet=\"0\""));
+        st_prot.dispatch("review.protect_toggle", json!({})).unwrap();
+        assert!(st_prot.active_extra().protected);
+        let on_xml = st_prot
+            .active_extra()
+            .pkg_sheet_protection_xml
+            .as_deref()
+            .unwrap();
+        assert!(on_xml.contains("hashValue=\"abc\""));
+        assert!(on_xml.contains("sheet=\"1\""));
+        st_prot
+            .active_extra_mut()
+            .meta
+            .entry((1, 1))
+            .or_default()
+            .locked = false;
+        st_prot.dispatch("cell.select", json!({ "row": 1, "col": 1 })).unwrap();
+        st_prot
+            .dispatch("cell.set", json!({ "row": 1, "col": 1, "value": "unlocked" }))
+            .unwrap();
+        assert!(st_prot
+            .dispatch("home.apply_format", json!({ "bold": true }))
+            .is_ok());
+        st_prot.dispatch("cell.select", json!({ "row": 0, "col": 0 })).unwrap();
+        assert!(st_prot
+            .dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "locked" }))
+            .is_err());
+        assert!(st_prot
+            .dispatch("sheet.rename", json!({ "oldName": st_prot.active_sheet, "newName": "Nope" }))
+            .is_err());
+        assert!(st_prot
+            .dispatch("sheet.delete", json!({ "name": st_prot.active_sheet }))
+            .is_err());
+
+        // C4: cut clears metadata, and large selection >100k keeps TSV grid structure.
+        let mut st_cut = StudioState::new_demo();
+        st_cut.dispatch("file.new_blank", json!({})).unwrap();
+        st_cut.dispatch("home.apply_format", json!({ "bold": true })).unwrap();
+        assert!(st_cut.active_extra().meta.contains_key(&(0, 0)));
+        st_cut.dispatch("home.cut", json!({})).unwrap();
+        assert!(!st_cut.active_extra().meta.contains_key(&(0, 0)));
+
+        let mut st_tsv = StudioState::new_demo();
+        st_tsv.dispatch("file.new_blank", json!({})).unwrap();
+        st_tsv.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "a" })).unwrap();
+        st_tsv.dispatch("cell.set", json!({ "row": 2, "col": 2, "value": "b" })).unwrap();
+        st_tsv
+            .dispatch("cell.select", json!({ "row": 0, "col": 0, "rowEnd": 316, "colEnd": 316 }))
+            .unwrap();
+        let copied = st_tsv.dispatch("home.copy", json!({})).unwrap();
+        let tsv = copied.data.as_ref().unwrap()["tsv"].as_str().unwrap();
+        let lines: Vec<&str> = tsv.split('\n').collect();
+        assert_eq!(lines.len(), 317);
+        assert_eq!(lines[0].split('\t').count(), 317);
+        let row2: Vec<&str> = lines[2].split('\t').collect();
+        assert_eq!(row2.len(), 317);
+        assert_eq!(row2[2], "b");
+        assert!(row2[0].is_empty() && row2[1].is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

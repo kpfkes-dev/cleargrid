@@ -1,6 +1,88 @@
 use super::*;
 
+const MAX_CSV_EXPORT_CELLS: u64 = 10_000_000;
+
 impl StudioState {
+    fn write_csv_export(&self, path: &str, sep: char) -> Result<(), String> {
+        use std::io::{BufWriter, Write};
+        let ex = self.active_extra();
+        if ex.raw_cells.is_empty() {
+            return xlsx_io::write_file_atomic(Path::new(path), b"").map_err(|e| e.to_string());
+        }
+        let mut max_r = 0u32;
+        let mut max_c = 0u32;
+        for &(r, c) in ex.raw_cells.keys() {
+            max_r = max_r.max(r);
+            max_c = max_c.max(c);
+        }
+        let dense_cells = u64::from(max_r)
+            .saturating_add(1)
+            .saturating_mul(u64::from(max_c).saturating_add(1));
+        if dense_cells > MAX_CSV_EXPORT_CELLS {
+            return Err(format!(
+                "CSV export too large: populated range spans {dense_cells} cells (max {MAX_CSV_EXPORT_CELLS}); refusing to shift coordinates."
+            ));
+        }
+        let sep_str = sep.to_string();
+        xlsx_io::write_file_atomic_stream(Path::new(path), |file| {
+            let mut writer = BufWriter::new(file);
+            for r in 0..=max_r {
+                if r > 0 {
+                    writer.write_all(b"\n")?;
+                }
+                for c in 0..=max_c {
+                    if c > 0 {
+                        writer.write_all(sep_str.as_bytes())?;
+                    }
+                    let (disp, _, _, _) = self.format_display(&self.active_sheet, (r, c));
+                    let escaped = csv_escape(&disp, sep);
+                    writer.write_all(escaped.as_bytes())?;
+                }
+            }
+            writer.flush()
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    fn write_current_workbook(&self, path: &str) -> Result<(), String> {
+        let lower = path.to_ascii_lowercase();
+        if lower.ends_with(".csv") || lower.ends_with(".tsv") {
+            let sep = if lower.ends_with(".tsv") { '\t' } else { ',' };
+            self.write_csv_export(path, sep)
+        } else if lower.ends_with(".cgrid") {
+            let pkg = self.to_workbook_package();
+            let text = export_cgrid(&pkg);
+            xlsx_io::write_file_atomic(Path::new(path), text.as_bytes())
+                .map_err(|e| e.to_string())
+        } else {
+            let pkg = self.to_workbook_package();
+            let bytes = write_package(&pkg).map_err(|e| format!("{:?}", e))?;
+            xlsx_io::write_file_atomic(Path::new(path), &bytes).map_err(|e| e.to_string())
+        }
+    }
+
+    /// Writes an export copy to `path` without changing the active workbook path,
+    /// file name, dirty flag, or recent files list.
+    pub(super) fn export_copy(&self, path: &str, _format: &str) -> Result<(), String> {
+        self.write_current_workbook(path)
+    }
+
+    fn load_csv_rows(path: &str) -> Result<Vec<Vec<String>>, String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let text = decode_csv_text(&bytes)?;
+        let lower = path.to_ascii_lowercase();
+        let sep = if lower.ends_with(".tsv") {
+            '\t'
+        } else {
+            legacy_formats::detect_delimiter(&text)
+        };
+        let rows = match legacy_formats::parse_csv_strict(&text, sep) {
+            Ok(rows) => rows,
+            Err(_) => legacy_formats::parse_csv(&text, sep),
+        };
+        Ok(rows)
+    }
+
     pub(super) fn create_from_template(&mut self, cmd: &str) {
         self.reset_undo_history();
         self.file_path = None;
@@ -55,74 +137,12 @@ impl StudioState {
     }
 
     pub fn save_path(&mut self, path: &str) -> Result<(), String> {
-        let lower = path.to_ascii_lowercase();
         let file_name = Path::new(path)
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("ClearGrid.xlsx")
             .to_owned();
-
-        if lower.ends_with(".csv") || lower.ends_with(".tsv") {
-            let sep = if lower.ends_with(".tsv") { '\t' } else { ',' };
-            let ex = self.active_extra();
-            let content = if ex.raw_cells.is_empty() {
-                String::new()
-            } else {
-                let mut max_r = 0u32;
-                let mut max_c = 0u32;
-                let mut rows_map: BTreeMap<u32, BTreeMap<u32, ()>> = BTreeMap::new();
-                let mut col_set: BTreeSet<u32> = BTreeSet::new();
-                for &(r, c) in ex.raw_cells.keys() {
-                    max_r = max_r.max(r);
-                    max_c = max_c.max(c);
-                    rows_map.entry(r).or_default().insert(c, ());
-                    col_set.insert(c);
-                }
-                let dense_cells = u64::from(max_r)
-                    .saturating_add(1)
-                    .saturating_mul(u64::from(max_c).saturating_add(1));
-                let sep_str = sep.to_string();
-                let mut lines = Vec::new();
-                if dense_cells <= 250_000 {
-                    for r in 0..=max_r {
-                        let mut row_s = Vec::with_capacity((max_c + 1) as usize);
-                        for c in 0..=max_c {
-                            let (disp, _, _, _) = self.format_display(&self.active_sheet, (r, c));
-                            row_s.push(csv_escape(&disp, sep));
-                        }
-                        lines.push(row_s.join(&sep_str));
-                    }
-                } else {
-                    // Sparse sheet: emit only populated rows and columns to avoid OOM.
-                    let cols: Vec<u32> = col_set.into_iter().collect();
-                    for (r, row_cols) in rows_map {
-                        let mut row_s = Vec::with_capacity(cols.len());
-                        for &c in &cols {
-                            if row_cols.contains_key(&c) {
-                                let (disp, _, _, _) = self.format_display(&self.active_sheet, (r, c));
-                                row_s.push(csv_escape(&disp, sep));
-                            } else {
-                                row_s.push(String::new());
-                            }
-                        }
-                        lines.push(row_s.join(&sep_str));
-                    }
-                }
-                lines.join("\n")
-            };
-            xlsx_io::write_file_atomic(Path::new(path), content.as_bytes())
-                .map_err(|e| e.to_string())?;
-        } else if lower.ends_with(".cgrid") {
-            let pkg = self.to_workbook_package();
-            let text = export_cgrid(&pkg);
-            xlsx_io::write_file_atomic(Path::new(path), text.as_bytes())
-                .map_err(|e| e.to_string())?;
-        } else {
-            let pkg = self.to_workbook_package();
-            let bytes = write_package(&pkg).map_err(|e| format!("{:?}", e))?;
-            xlsx_io::write_file_atomic(Path::new(path), &bytes).map_err(|e| e.to_string())?;
-        }
-
+        self.write_current_workbook(path)?;
         self.file_path = Some(path.to_owned());
         self.file_name = file_name.clone();
         self.mark_clean();
@@ -139,15 +159,13 @@ impl StudioState {
             .to_owned();
 
         if lower.ends_with(".csv") || lower.ends_with(".tsv") {
-            let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-            let sep = if lower.ends_with(".tsv") { '\t' } else { ',' };
-            let rows = parse_delimited(&text, sep);
+            let rows = Self::load_csv_rows(path)?;
             self.create_from_template("file.new_blank");
             let ex = self.active_extra_mut();
             for (r, row) in rows.into_iter().enumerate() {
                 for (c, val) in row.into_iter().enumerate() {
                     if !val.is_empty() {
-                        ex.raw_cells.insert((r as u32, c as u32), val);
+                        ex.raw_cells.insert((r as u32, c as u32), csv_field_to_raw(&val));
                     }
                 }
             }
@@ -170,15 +188,13 @@ impl StudioState {
     }
 
     pub(super) fn import_csv_into_sheet(&mut self, path: &str) -> Result<(), String> {
-        let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        let sep = if path.to_ascii_lowercase().ends_with(".tsv") { '\t' } else { ',' };
-        let rows = parse_delimited(&text, sep);
+        let rows = Self::load_csv_rows(path)?;
         self.push_undo();
         let ex = self.active_extra_mut();
         for (r, row) in rows.into_iter().enumerate() {
             for (c, val) in row.into_iter().enumerate() {
                 if !val.is_empty() {
-                    ex.raw_cells.insert((r as u32, c as u32), val);
+                    ex.raw_cells.insert((r as u32, c as u32), csv_field_to_raw(&val));
                 }
             }
         }

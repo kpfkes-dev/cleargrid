@@ -67,11 +67,9 @@ fn check_symlink_not_unc(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Atomically writes `bytes` to `path` via a sibling temporary file, `sync_all()`, and `rename()`.
-/// If `path` is a symbolic link, its resolved target must remain inside the link's parent directory.
-pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn resolve_atomic_target(path: &Path) -> io::Result<PathBuf> {
     let input_path = prepare_path_for_os(path);
-    let resolved = if fs::symlink_metadata(&input_path)
+    if fs::symlink_metadata(&input_path)
         .map(|m| m.file_type().is_symlink())
         .unwrap_or(false)
     {
@@ -88,11 +86,27 @@ pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
                 "symlink target escapes parent directory",
             ));
         }
-        prepare_path_for_os(&canon_target)
+        Ok(prepare_path_for_os(&canon_target))
     } else {
-        input_path
-    };
+        Ok(input_path)
+    }
+}
+
+/// Atomically writes `bytes` to `path` via a sibling temporary file, `sync_all()`, and `rename()`.
+/// If `path` is a symbolic link, its resolved target must remain inside the link's parent directory.
+pub fn write_file_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let resolved = resolve_atomic_target(path)?;
     write_resolved_atomic(resolved.as_path(), bytes)
+}
+
+/// Atomically streams a file to `path` via a sibling temporary file, `sync_all()`, and `rename()`.
+/// The closure writes into the temporary file; nothing is replaced if it returns an error.
+pub fn write_file_atomic_stream<F>(path: &Path, write_fn: F) -> io::Result<()>
+where
+    F: FnOnce(&mut fs::File) -> io::Result<()>,
+{
+    let resolved = resolve_atomic_target(path)?;
+    write_resolved_atomic_with(resolved.as_path(), write_fn)
 }
 
 /// Atomically writes `bytes` to `path`, guaranteeing that both `path` and any symlink target
@@ -138,7 +152,13 @@ pub fn write_file_atomic_in_root(path: &Path, bytes: &[u8], allowed_root: &Path)
 }
 
 fn write_resolved_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_resolved_atomic_with(path, |file| file.write_all(bytes))
+}
 
+fn write_resolved_atomic_with<F>(path: &Path, write_fn: F) -> io::Result<()>
+where
+    F: FnOnce(&mut fs::File) -> io::Result<()>,
+{
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -169,7 +189,7 @@ fn write_resolved_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     };
 
     let write_res = (|| -> io::Result<()> {
-        file.write_all(bytes)?;
+        write_fn(&mut file)?;
         file.sync_all()?;
         Ok(())
     })();

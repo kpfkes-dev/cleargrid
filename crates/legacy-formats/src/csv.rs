@@ -114,11 +114,16 @@ fn count_unquoted(line: &str, delim: char) -> usize {
     while i < chars.len() {
         let c = chars[i];
         if c == '"' {
-            if in_quotes && chars.get(i + 1) == Some(&'"') {
-                i += 2;
-                continue;
+            if in_quotes {
+                if chars.get(i + 1) == Some(&'"') {
+                    i += 2;
+                    continue;
+                }
+                in_quotes = false;
+            } else if i == 0 || chars[i - 1] == delim {
+                // Quotes only delimit a field when they open it.
+                in_quotes = true;
             }
-            in_quotes = !in_quotes;
         } else if !in_quotes && c == delim {
             count += 1;
         }
