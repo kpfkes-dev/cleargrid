@@ -351,19 +351,19 @@ impl StudioState {
                 cond_rules,
                 charts,
                 row_heights: ex.pkg_row_heights_pt.clone(),
-                sheet_protection_xml: ex.pkg_sheet_protection_xml.clone(),
+                sheet_protection_xml: ex.pkg_sheet_protection_xml.as_deref().cloned(),
                 data_validations_xml: serialize_data_validations_xml(&ex.data_validations)
-                    .or_else(|| ex.pkg_data_validations_xml.clone()),
-                hyperlinks_xml: ex.pkg_hyperlinks_xml.clone(),
-                table_parts_xml: ex.pkg_table_parts_xml.clone(),
+                    .or_else(|| ex.pkg_data_validations_xml.as_deref().cloned()),
+                hyperlinks_xml: ex.pkg_hyperlinks_xml.as_deref().cloned(),
+                table_parts_xml: ex.pkg_table_parts_xml.as_deref().cloned(),
                 tables: ex.pkg_tables.clone(),
-                extra_sheet_xml: ex.pkg_extra_sheet_xml.clone(),
-                extra_sheet_xmlns: ex.pkg_extra_sheet_xmlns.clone(),
-                rich_strings: ex.pkg_rich_strings.clone(),
-                formula_xml: ex.pkg_formula_xml.clone(),
+                extra_sheet_xml: ex.pkg_extra_sheet_xml.as_ref().clone(),
+                extra_sheet_xmlns: ex.pkg_extra_sheet_xmlns.as_ref().clone(),
+                rich_strings: ex.pkg_rich_strings.as_ref().clone(),
+                formula_xml: ex.pkg_formula_xml.as_ref().clone(),
                 shared_formulas: BTreeMap::new(),
-                cell_cm: ex.pkg_cell_cm.clone(),
-                extra_sheet_rels: ex.pkg_extra_sheet_rels.clone(),
+                cell_cm: ex.pkg_cell_cm.as_ref().clone(),
+                extra_sheet_rels: ex.pkg_extra_sheet_rels.as_ref().clone(),
                 chart_series: ex.pkg_chart_series.clone(),
                 chart_anchors: ex.pkg_chart_anchors.clone(),
             });
@@ -449,26 +449,26 @@ impl StudioState {
             let mut ex = SheetExtra {
                 pkg_visibility: sh.visibility.clone(),
                 pkg_row_heights_pt: sh.row_heights.clone(),
-                pkg_sheet_protection_xml: sh.sheet_protection_xml.clone(),
+                pkg_sheet_protection_xml: sh.sheet_protection_xml.clone().map(Arc::new),
                 protected: sh.sheet_protection_xml.as_deref().is_some_and(|xml| {
                     extract_xml_attr(xml, "sheet")
                         .is_none_or(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                 }),
-                pkg_data_validations_xml: sh.data_validations_xml.clone(),
+                pkg_data_validations_xml: sh.data_validations_xml.clone().map(Arc::new),
                 ..Default::default()
             };
             if let Some(xml) = &sh.data_validations_xml {
                 ex.data_validations = parse_data_validations_xml(xml);
             }
-            ex.pkg_hyperlinks_xml = sh.hyperlinks_xml.clone();
-            ex.pkg_table_parts_xml = sh.table_parts_xml.clone();
+            ex.pkg_hyperlinks_xml = sh.hyperlinks_xml.clone().map(Arc::new);
+            ex.pkg_table_parts_xml = sh.table_parts_xml.clone().map(Arc::new);
             ex.pkg_tables = sh.tables.clone();
-            ex.pkg_extra_sheet_xml = sh.extra_sheet_xml.clone();
-            ex.pkg_extra_sheet_xmlns = sh.extra_sheet_xmlns.clone();
-            ex.pkg_rich_strings = sh.rich_strings.clone();
-            ex.pkg_formula_xml = sh.formula_xml.clone();
-            ex.pkg_cell_cm = sh.cell_cm.clone();
-            ex.pkg_extra_sheet_rels = sh.extra_sheet_rels.clone();
+            ex.pkg_extra_sheet_xml = Arc::new(sh.extra_sheet_xml.clone());
+            ex.pkg_extra_sheet_xmlns = Arc::new(sh.extra_sheet_xmlns.clone());
+            ex.pkg_rich_strings = Arc::new(sh.rich_strings.clone());
+            ex.pkg_formula_xml = Arc::new(sh.formula_xml.clone());
+            ex.pkg_cell_cm = Arc::new(sh.cell_cm.clone());
+            ex.pkg_extra_sheet_rels = Arc::new(sh.extra_sheet_rels.clone());
             ex.pkg_chart_series = sh.chart_series.clone();
             ex.pkg_chart_anchors = sh.chart_anchors.clone();
             for (coord, entry) in &sh.cells {

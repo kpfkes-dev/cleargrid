@@ -17,8 +17,9 @@ use i18n_locales::{locale_spec, supported_locales, Direction, LocaleSpec};
 use serde_json::{json, Value};
 use settings_engine::{CalcMode, RefStyle, ThemeMode};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 use xlsx_io::{
     export_cgrid, import_cgrid, read_package, write_package, CellEntry, CellStyleSpec, ChartAnchor,
@@ -141,17 +142,17 @@ pub struct SheetExtra {
     pub eval_us: BTreeMap<(u32, u32), u64>,
     pub pkg_visibility: String,
     pub pkg_row_heights_pt: BTreeMap<u32, f64>,
-    pub pkg_sheet_protection_xml: Option<String>,
-    pub pkg_data_validations_xml: Option<String>,
-    pub pkg_hyperlinks_xml: Option<String>,
-    pub pkg_table_parts_xml: Option<String>,
+    pub pkg_sheet_protection_xml: Option<Arc<String>>,
+    pub pkg_data_validations_xml: Option<Arc<String>>,
+    pub pkg_hyperlinks_xml: Option<Arc<String>>,
+    pub pkg_table_parts_xml: Option<Arc<String>>,
     pub pkg_tables: Vec<TableDef>,
-    pub pkg_extra_sheet_xml: Vec<String>,
-    pub pkg_extra_sheet_xmlns: Vec<String>,
-    pub pkg_rich_strings: BTreeMap<CellCoord, String>,
-    pub pkg_formula_xml: BTreeMap<CellCoord, String>,
-    pub pkg_cell_cm: BTreeMap<CellCoord, String>,
-    pub pkg_extra_sheet_rels: Vec<String>,
+    pub pkg_extra_sheet_xml: Arc<Vec<String>>,
+    pub pkg_extra_sheet_xmlns: Arc<Vec<String>>,
+    pub pkg_rich_strings: Arc<BTreeMap<CellCoord, String>>,
+    pub pkg_formula_xml: Arc<BTreeMap<CellCoord, String>>,
+    pub pkg_cell_cm: Arc<BTreeMap<CellCoord, String>>,
+    pub pkg_extra_sheet_rels: Arc<Vec<String>>,
     pub pkg_chart_series: BTreeMap<usize, Vec<ChartSeriesSpec>>,
     pub pkg_chart_anchors: BTreeMap<usize, ChartAnchor>,
 }
@@ -184,12 +185,12 @@ impl Default for SheetExtra {
             pkg_hyperlinks_xml: None,
             pkg_table_parts_xml: None,
             pkg_tables: Vec::new(),
-            pkg_extra_sheet_xml: Vec::new(),
-            pkg_extra_sheet_xmlns: Vec::new(),
-            pkg_rich_strings: BTreeMap::new(),
-            pkg_formula_xml: BTreeMap::new(),
-            pkg_cell_cm: BTreeMap::new(),
-            pkg_extra_sheet_rels: Vec::new(),
+            pkg_extra_sheet_xml: Arc::new(Vec::new()),
+            pkg_extra_sheet_xmlns: Arc::new(Vec::new()),
+            pkg_rich_strings: Arc::new(BTreeMap::new()),
+            pkg_formula_xml: Arc::new(BTreeMap::new()),
+            pkg_cell_cm: Arc::new(BTreeMap::new()),
+            pkg_extra_sheet_rels: Arc::new(Vec::new()),
             pkg_chart_series: BTreeMap::new(),
             pkg_chart_anchors: BTreeMap::new(),
         }
@@ -248,6 +249,35 @@ pub struct UndoFrame {
     pub rev: u64,
 }
 
+#[derive(Clone)]
+pub(crate) struct UiStringsCacheEntry {
+    pub(crate) language: String,
+    pub(crate) map: Arc<BTreeMap<String, String>>,
+}
+
+#[derive(Clone)]
+pub(crate) struct RiskCacheEntry {
+    pub(crate) generation: u64,
+    pub(crate) sheet: String,
+    pub(crate) value: Arc<(u32, String, Vec<RiskFindingDto>)>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct StatsCacheKey {
+    pub(crate) generation: u64,
+    pub(crate) sheet: String,
+    pub(crate) r0: u32,
+    pub(crate) c0: u32,
+    pub(crate) r1: u32,
+    pub(crate) c1: u32,
+}
+
+#[derive(Clone)]
+pub(crate) struct StatsCacheEntry {
+    pub(crate) key: StatsCacheKey,
+    pub(crate) stats: SelectionStatsDto,
+}
+
 #[derive(Debug, Clone)]
 pub struct PrBranchInternal {
     pub name: String,
@@ -275,8 +305,12 @@ pub struct StudioState {
     pub sel_c1: u32,
     pub active_eval_ms: f64,
     pub zoom: u16,
-    pub undo_stack: Vec<UndoFrame>,
-    pub redo_stack: Vec<UndoFrame>,
+    pub undo_stack: VecDeque<UndoFrame>,
+    pub redo_stack: VecDeque<UndoFrame>,
+    pub(crate) content_generation: u64,
+    pub(crate) ui_strings_cache: RefCell<Option<UiStringsCacheEntry>>,
+    pub(crate) risk_cache: RefCell<Option<RiskCacheEntry>>,
+    pub(crate) stats_cache: RefCell<Option<StatsCacheEntry>>,
     pub(crate) edit_rev: u64,
     pub(crate) saved_rev: Option<u64>,
     pub(crate) rev_seq: u64,
@@ -318,6 +352,10 @@ impl Default for StudioState {
 }
 
 impl StudioState {
+    pub(crate) fn bump_content_generation(&mut self) {
+        self.content_generation = self.content_generation.wrapping_add(1);
+    }
+
     fn capture_undo_frame(&self) -> UndoFrame {
         UndoFrame {
             sheets_order: self.sheets_order.clone(),
@@ -356,6 +394,7 @@ impl StudioState {
         self.sel_r1 = frame.sel_r1;
         self.sel_c1 = frame.sel_c1;
         self.edit_rev = frame.rev;
+        self.bump_content_generation();
         self.sync_dirty_flag();
     }
 
@@ -375,17 +414,19 @@ impl StudioState {
         self.edit_rev = 0;
         self.saved_rev = Some(0);
         self.dirty = false;
+        self.bump_content_generation();
     }
 
     fn push_undo(&mut self) {
         if self.undo_stack.len() >= 100 {
-            self.undo_stack.remove(0);
+            self.undo_stack.pop_front();
         }
         let frame = self.capture_undo_frame();
-        self.undo_stack.push(frame);
+        self.undo_stack.push_back(frame);
         self.redo_stack.clear();
         self.rev_seq = self.rev_seq.wrapping_add(1);
         self.edit_rev = self.rev_seq;
+        self.bump_content_generation();
         self.sync_dirty_flag();
     }
 
@@ -452,6 +493,7 @@ impl StudioState {
     }
 
     pub fn active_extra_mut(&mut self) -> &mut SheetExtra {
+        self.bump_content_generation();
         let name = self.active_sheet.clone();
         self.extras.entry(name).or_default()
     }

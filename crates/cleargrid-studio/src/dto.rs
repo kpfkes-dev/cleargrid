@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -444,7 +445,7 @@ pub struct WorkbookSnapshotDto {
     pub settings: SettingsDto,
     pub locale: LocaleInfoDto,
     pub locales: Vec<LocaleInfoDto>,
-    pub ui_strings: BTreeMap<String, String>,
+    pub ui_strings: Arc<BTreeMap<String, String>>,
     pub trace_mode: String,
     pub trace_precedents: Vec<String>,
     pub trace_dependents: Vec<String>,
