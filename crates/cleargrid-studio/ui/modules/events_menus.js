@@ -1,11 +1,27 @@
 // ClearGrid Studio — Event wiring for tabs, ribbon, backstage, drawers, popovers, and dialogs
-import { state, invoke, ui, t, showToast, closePopups } from "./state.js";
+import { state, invoke, ui, t, showToast, closePopups, esc } from "./state.js";
 import { optimisticActive, runCmd, openXray, loadFunctions } from "./bridge.js";
 import { bindFilterEvents } from "./autofilter.js";
 import { openFormatCellsModal, bindFormatCellsEvents } from "./format_cells.js";
 import { findDvRule, resolveDvItems, bindDataValidationEvents } from "./data_validation.js";
+import { updateFnModalLive } from "./modals.js";
 
 const render = () => ui.render();
+
+// In-app replacement for window.prompt (unavailable in WebView2).
+export function openInputModal(opts) {
+  state.inputPrompt = {
+    kind: opts.kind,
+    title: opts.title || "",
+    label: opts.label || opts.title || "",
+    value: opts.value == null ? "" : String(opts.value),
+    sheet: opts.sheet,
+    row: opts.row,
+    col: opts.col,
+  };
+  state.modal = "input";
+  render();
+}
 
 export function bindMenusAndDialogs(q) {
   // Tab switches
@@ -83,11 +99,7 @@ export function bindMenusAndDialogs(q) {
       const row = Number(el.dataset.ctxRowHeight);
       const cur = (state.snap.rowHeights && state.snap.rowHeights[row]) || 20;
       state.ctxMenu = null;
-      const raw = window.prompt(t("row_height_prompt"), String(cur));
-      if (raw == null) { render(); return; }
-      const h = Number(raw);
-      if (Number.isFinite(h) && h > 0) runCmd("home.set_row_height", { row, height: Math.round(h) });
-      else render();
+      openInputModal({ kind: "row_height", title: t("ctx_row_height"), label: t("row_height_prompt"), value: cur, row });
     };
   });
   document.querySelectorAll("[data-ctx-col-width]").forEach((el) => {
@@ -96,13 +108,46 @@ export function bindMenusAndDialogs(q) {
       const col = Number(el.dataset.ctxColWidth);
       const cur = (state.snap.colWidths && state.snap.colWidths[col]) || 92;
       state.ctxMenu = null;
-      const raw = window.prompt(t("col_width_prompt"), String(cur));
-      if (raw == null) { render(); return; }
-      const w = Number(raw);
-      if (Number.isFinite(w) && w > 0) runCmd("home.set_col_width", { col, width: Math.round(w) });
-      else render();
+      openInputModal({ kind: "col_width", title: t("ctx_col_width"), label: t("col_width_prompt"), value: cur, col });
     };
   });
+
+  // Generic input modal (sheet rename, row height, column width)
+  if (state.modal === "input") {
+    const inp = q("input-modal-inp");
+    const submit = () => {
+      const p = state.inputPrompt;
+      if (!p) { state.modal = null; render(); return; }
+      const raw = inp ? inp.value : p.value;
+      state.modal = null;
+      state.inputPrompt = null;
+      if (p.kind === "sheet_rename") {
+        const nextName = String(raw == null ? "" : raw).trim();
+        if (nextName && nextName !== p.sheet) runCmd("sheet.rename", { oldName: p.sheet, newName: nextName });
+        else render();
+      } else if (p.kind === "row_height") {
+        const h = Number(raw);
+        if (Number.isFinite(h) && h > 0) runCmd("home.set_row_height", { row: p.row, height: Math.round(h) });
+        else render();
+      } else if (p.kind === "col_width") {
+        const w = Number(raw);
+        if (Number.isFinite(w) && w > 0) runCmd("home.set_col_width", { col: p.col, width: Math.round(w) });
+        else render();
+      } else {
+        render();
+      }
+    };
+    const okBtn = q("btn-input-modal-ok");
+    if (okBtn) okBtn.onclick = (e) => { e.stopPropagation(); submit(); };
+    if (inp) {
+      inp.onkeydown = (e) => {
+        if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); submit(); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); state.modal = null; state.inputPrompt = null; render(); }
+      };
+      inp.focus();
+      inp.select();
+    }
+  }
   document.querySelectorAll("[data-xray-tab]").forEach((el) => el.onclick = () => { state.xrayTab = el.dataset.xrayTab; render(); });
   document.querySelectorAll("[data-refresh-xray]").forEach((el) => el.onclick = () => openXray(state.xrayTab));
   document.querySelectorAll("[data-open-sql]").forEach((el) => el.onclick = () => {
@@ -208,7 +253,13 @@ export function bindMenusAndDialogs(q) {
   });
   document.querySelectorAll("[data-open-fn-cat]").forEach((el) => { el.onclick = async () => { state.modal = "fn"; state.fnCat = el.dataset.openFnCat; state.fnQuery = ""; await loadFunctions(); }; });
   document.querySelectorAll("[data-close-modal]:not([data-cmd])").forEach((el) => {
-    el.onclick = (e) => { if (e.target === el || el.tagName === "BUTTON") { state.modal = null; render(); } };
+    el.onclick = (e) => {
+      if (e.target === el || el.tagName === "BUTTON") {
+        state.modal = null;
+        if (state.inputPrompt) state.inputPrompt = null;
+        render();
+      }
+    };
   });
 
   // Borders dropdown popover + submenus + draw modes
@@ -415,7 +466,21 @@ export function bindMenusAndDialogs(q) {
   if (q("ctx-font-sz")) q("ctx-font-sz").onchange = (e) => runCmd("home.font_size", { value: Number(e.target.value) });
   if (q("rib-page-size")) q("rib-page-size").onchange = (e) => runCmd("page.size", { value: e.target.value });
   if (q("rib-page-margins")) q("rib-page-margins").onchange = (e) => runCmd("page.margins", { value: e.target.value });
-  if (q("zoom-slider")) q("zoom-slider").oninput = (e) => runCmd("view.zoom", { value: Number(e.target.value) }, { silent: true });
+  if (q("zoom-slider")) {
+    const applyZoomPreview = (value) => {
+      const z = Math.max(50, Math.min(200, Math.round(Number(value) || 100)));
+      if (state.snap) state.snap.zoom = z;
+      const lbl = q("zoom-value");
+      if (lbl) lbl.textContent = `${z}%`;
+      ui.scheduleCanvasDraw();
+      return z;
+    };
+    q("zoom-slider").oninput = (e) => applyZoomPreview(e.target.value);
+    q("zoom-slider").onchange = (e) => {
+      const z = applyZoomPreview(e.target.value);
+      runCmd("view.zoom", { value: z }, { silent: true });
+    };
+  }
 
   // PR diff per-cell buttons
   document.querySelectorAll("[data-pr-accept]").forEach((el) => el.onclick = () => { const [sheet, addr] = el.dataset.prAccept.split("|"); runCmd("review.pr_accept_cell", { sheet, addr }); });
@@ -435,7 +500,18 @@ export function bindMenusAndDialogs(q) {
   });
 
   // Backstage controls
-  if (q("bs-search")) q("bs-search").oninput = (e) => { state.recentQuery = e.target.value; render(); q("bs-search").focus(); };
+  if (q("bs-search")) q("bs-search").oninput = (e) => {
+    state.recentQuery = e.target.value;
+    const query = String(state.recentQuery || "").trim().toLowerCase();
+    let shown = 0;
+    document.querySelectorAll("[data-recent-row]").forEach((row) => {
+      const hit = !query || String(row.dataset.recentText || "").includes(query);
+      row.style.display = hit ? "" : "none";
+      if (hit) shown += 1;
+    });
+    const empty = document.querySelector("[data-recent-empty]");
+    if (empty) empty.style.display = shown ? "none" : "";
+  };
   document.querySelectorAll("[data-pin-path]").forEach((el) => el.onclick = () => runCmd("file.pin_recent", { path: el.dataset.pinPath }));
   document.querySelectorAll("[data-open-recent]").forEach((el) => el.onclick = () => { state.backstage = false; runCmd("file.open", { path: el.dataset.openRecent }); });
   document.querySelectorAll("[data-set-theme]").forEach((el) => el.onclick = () => runCmd("view.theme", { theme: el.dataset.setTheme }));
@@ -511,9 +587,30 @@ export function bindMenusAndDialogs(q) {
   bindDataValidationEvents(q);
 
   // Insert Function modal
-  if (q("fn-search-inp")) q("fn-search-inp").oninput = (e) => { state.fnQuery = e.target.value; loadFunctions(); };
+  if (q("fn-search-inp")) q("fn-search-inp").oninput = async (e) => {
+    const query = e.target.value;
+    state.fnQuery = query;
+    const seq = (state.fnSearchSeq = (state.fnSearchSeq || 0) + 1);
+    try {
+      const results = await invoke("search_functions", { query, category: state.fnCat, limit: 80 });
+      if (seq !== state.fnSearchSeq) return;
+      state.fnResults = results || [];
+      if (state.fnResults.length && !state.fnResults.some((f) => f.name === state.fnSelected)) {
+        state.fnSelected = state.fnResults[0].name;
+      }
+      updateFnModalLive();
+    } catch (err) { console.error("[ClearGrid]", "search_functions", err); }
+  };
   document.querySelectorAll("[data-fn-cat]").forEach((el) => el.onclick = () => { state.fnCat = el.dataset.fnCat; loadFunctions(); });
-  document.querySelectorAll("[data-fn-pick]").forEach((el) => el.onclick = () => { state.fnSelected = el.dataset.fnPick; render(); });
+  const fnList = q("fn-list");
+  if (fnList) {
+    fnList.onclick = (e) => {
+      const el = e.target && e.target.closest ? e.target.closest("[data-fn-pick]") : null;
+      if (!el) return;
+      state.fnSelected = el.dataset.fnPick;
+      updateFnModalLive();
+    };
+  }
   if (q("btn-insert-fn")) q("btn-insert-fn").onclick = () => {
     const name = state.fnSelected;
     state.modal = null;
@@ -521,8 +618,21 @@ export function bindMenusAndDialogs(q) {
   };
 
   // Command Search palette
-  if (q("pal-inp")) q("pal-inp").oninput = (e) => { state.paletteQuery = e.target.value; render(); q("pal-inp").focus(); };
-  document.querySelectorAll("[data-pal-cmd]").forEach((el) => el.onclick = () => { state.modal = null; runCmd(el.dataset.palCmd, {}); });
+  const bindPaletteItems = (root) => {
+    (root || document).querySelectorAll("[data-pal-cmd]").forEach((el) => {
+      el.onclick = () => { state.modal = null; runCmd(el.dataset.palCmd, {}); };
+    });
+  };
+  bindPaletteItems();
+  if (q("pal-inp")) q("pal-inp").oninput = (e) => {
+    state.paletteQuery = e.target.value;
+    const list = q("pal-list");
+    if (!list) return;
+    const term = String(state.paletteQuery || "").toLowerCase();
+    const items = (state.commands || []).filter((c) => !term || c.label.toLowerCase().includes(term) || c.id.toLowerCase().includes(term)).slice(0, 30);
+    list.innerHTML = items.map((c) => `<button class="fn-item" data-pal-cmd="${esc(c.id)}"><span><b>${esc(c.label)}</b> <span style="color:var(--text-muted);font-size:10.5px">${esc(c.tab)}</span></span><span style="color:var(--text-muted);font-size:10.5px">${esc(c.shortcut)}</span></button>`).join("");
+    bindPaletteItems(list);
+  };
 
   // Find & Replace
   if (q("btn-find-go")) q("btn-find-go").onclick = async () => {

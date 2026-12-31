@@ -60,22 +60,30 @@ export function bindGlobalKeyboard() {
       if (state.backstage) { state.backstage = false; render(); return; }
     }
     const tag = (e.target && e.target.tagName) || "";
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (state.backstage || state.modal) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); state.modal = "palette"; state.commands = await invoke("list_commands"); render(); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); state.modal = "find"; render(); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key === "1") { e.preventDefault(); openFormatCellsModal("Number"); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+    const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!(e.target && e.target.isContentEditable);
+    if (!inField && (state.backstage || state.modal)) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const keyLower = String(e.key || "").toLowerCase();
+    // Global app shortcuts work even when a text field has focus.
+    if (mod && keyLower === "k") { e.preventDefault(); state.modal = "palette"; state.commands = await invoke("list_commands"); render(); return; }
+    if (mod && keyLower === "f") { e.preventDefault(); state.modal = "find"; render(); return; }
+    if (mod && e.key === "1") { e.preventDefault(); openFormatCellsModal("Number"); return; }
+    if (mod && keyLower === "s") { e.preventDefault(); runCmd("file.save", {}); return; }
+    if (mod && keyLower === "o") { e.preventDefault(); runCmd("file.open", {}); return; }
+    if (mod && keyLower === "b") { e.preventDefault(); runCmd("home.bold", {}); return; }
+    if (mod && keyLower === "i") { e.preventDefault(); runCmd("home.italic", {}); return; }
+    if (mod && keyLower === "u") { e.preventDefault(); runCmd("home.underline", {}); return; }
+    // Leave native text editing shortcuts (Ctrl+A/Z/Y/X/C/V) inside inputs.
+    if (inField) return;
+    if (mod && keyLower === "a") {
       e.preventDefault();
       const { maxR, maxC } = usedSheetBounds();
       runCmd("cell.select", { row: 0, col: 0, rowEnd: maxR, colEnd: maxC }, { silent: true });
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); runCmd("file.save", {}); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") { e.preventDefault(); runCmd("file.open", {}); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); runCmd("home.undo", {}); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); runCmd("home.redo", {}); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
+    if (mod && keyLower === "z") { e.preventDefault(); runCmd("home.undo", {}); return; }
+    if (mod && keyLower === "y") { e.preventDefault(); runCmd("home.redo", {}); return; }
+    if (mod && keyLower === "c") {
       e.preventDefault();
       state.copyRange = { sheet: state.snap.activeSheet, r0: state.snap.selR0, c0: state.snap.selC0, r1: state.snap.selR1, c1: state.snap.selC1 };
       const syncTsv = buildSelectionTsv();
@@ -83,7 +91,7 @@ export function bindGlobalKeyboard() {
       runCmd("home.copy", {});
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
+    if (mod && keyLower === "x") {
       e.preventDefault();
       state.copyRange = { sheet: state.snap.activeSheet, r0: state.snap.selR0, c0: state.snap.selC0, r1: state.snap.selR1, c1: state.snap.selC1 };
       const syncTsv = buildSelectionTsv();
@@ -91,21 +99,18 @@ export function bindGlobalKeyboard() {
       runCmd("home.cut", {});
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") {
+    if (mod && keyLower === "v") {
       e.preventDefault();
       state.copyRange = null;
       runCmd("home.paste", {});
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") { e.preventDefault(); runCmd("home.bold", {}); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "i") { e.preventDefault(); runCmd("home.italic", {}); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "u") { e.preventDefault(); runCmd("home.underline", {}); return; }
     if (e.key === "F2") {
       e.preventDefault();
       const ac = activeCell();
       if (ac && ac.spillOrigin) { showToast(t("spill_readonly", { origin: ac.spillOrigin })); return; }
       state.tabAnchorCol = null;
-      state.editing = { row: state.snap.activeRow, col: state.snap.activeCol, text: ac ? ac.raw : "" };
+      state.editing = { sheet: state.snap.activeSheet, row: state.snap.activeRow, col: state.snap.activeCol, text: ac ? ac.raw : "" };
       cancelFnAc();
       render();
       const ed = document.getElementById("inline-editor");
@@ -212,7 +217,7 @@ export function bindGlobalKeyboard() {
       const ac = activeCell();
       if (ac && ac.spillOrigin) { showToast(t("spill_readonly", { origin: ac.spillOrigin })); return; }
       state.tabAnchorCol = null;
-      state.editing = { row: state.snap.activeRow, col: state.snap.activeCol, text: e.key };
+      state.editing = { sheet: state.snap.activeSheet, row: state.snap.activeRow, col: state.snap.activeCol, text: e.key };
       cancelFnAc();
       render();
       const ed = document.getElementById("inline-editor");

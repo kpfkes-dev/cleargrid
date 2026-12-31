@@ -71,7 +71,7 @@ export function bindDataValidationEvents(q) {
     state.modal = null;
     state.dvError = null;
     if (ev) {
-      state.editing = { row: ev.row, col: ev.col, text: ev.attempted };
+      state.editing = { sheet: state.snap.activeSheet, row: ev.row, col: ev.col, text: ev.attempted };
       render();
       const ed = q("inline-editor");
       if (ed) { ed.focus(); ed.select(); }

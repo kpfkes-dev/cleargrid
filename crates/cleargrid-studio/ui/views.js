@@ -426,13 +426,23 @@ window.CG_VIEWS = (function () {
 
     let body = "";
     if (page === "home" || page === "new") {
-      const q = (state.recentQuery || "").toLowerCase();
+      const q = (state.recentQuery || "").trim().toLowerCase();
       const tab = state.recentTab || "recent";
-      const files = (s.recentFiles || []).filter((f) => {
-        if (tab === "pinned" && !f.pinned) return false;
-        if (q && !f.name.toLowerCase().includes(q) && !f.folder.toLowerCase().includes(q)) return false;
-        return true;
-      });
+      const files = (s.recentFiles || []).filter((f) => tab !== "pinned" || f.pinned);
+      let visibleCount = 0;
+      const fileRows = files.map((f) => {
+        const hay = `${f.name} ${f.folder}`.toLowerCase();
+        const match = !q || hay.includes(q);
+        if (match) visibleCount += 1;
+        return `
+            <div class="recent-row" data-recent-row data-recent-text="${esc(hay)}" style="${match ? "" : "display:none"}">
+              <span class="ext-badge ${f.ext === "xlsx" ? "blue" : f.ext === "csv" ? "gray" : ""}">.${esc(f.ext)}</span>
+              <button style="text-align:left;font-weight:600" data-open-recent="${esc(f.path)}">${esc(f.name)}</button>
+              <span style="color:var(--text-muted)">${esc(f.folder)}</span>
+              <span style="color:var(--text-muted)">${esc(f.modified)}</span>
+              <button class="qat-btn" title="${esc(t("bs_pin_tip"))}" data-pin-path="${esc(f.path)}" style="color:${f.pinned ? "var(--accent)" : "var(--text-muted)"}">${ic("pin")}</button>
+            </div>`;
+      }).join("");
       body = `
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
           <div><h1 class="bs-h1">${esc(page === "new" ? t("bs_new_wb") : t("bs_home"))}</h1><div class="bs-sub">${esc(t("bs_home_sub"))}</div></div>
@@ -449,16 +459,10 @@ window.CG_VIEWS = (function () {
           <button class="modal-tab ${tab === "recent" ? "active" : ""}" data-recent-tab="recent">${esc(t("bs_recent"))} (${s.recentFiles.length})</button>
           <button class="modal-tab ${tab === "pinned" ? "active" : ""}" data-recent-tab="pinned">${esc(t("bs_pinned"))} (${s.recentFiles.filter((f) => f.pinned).length})</button>
         </div>
-        <div>
+        <div id="bs-recent-list">
           <div class="recent-row" style="font-weight:600;color:var(--text-muted);font-size:11px"><span>${esc(t("bs_col_type"))}</span><span>${esc(t("bs_col_name"))}</span><span>${esc(t("bs_col_loc"))}</span><span>${esc(t("bs_col_mod"))}</span><span>${esc(t("bs_col_pin"))}</span></div>
-          ${files.map((f) => `
-            <div class="recent-row">
-              <span class="ext-badge ${f.ext === "xlsx" ? "blue" : f.ext === "csv" ? "gray" : ""}">.${esc(f.ext)}</span>
-              <button style="text-align:left;font-weight:600" data-open-recent="${esc(f.path)}">${esc(f.name)}</button>
-              <span style="color:var(--text-muted)">${esc(f.folder)}</span>
-              <span style="color:var(--text-muted)">${esc(f.modified)}</span>
-              <button class="qat-btn" title="${esc(t("bs_pin_tip"))}" data-pin-path="${esc(f.path)}" style="color:${f.pinned ? "var(--accent)" : "var(--text-muted)"}">${ic("pin")}</button>
-            </div>`).join("") || `<div style="padding:18px;color:var(--text-muted)">${esc(t("bs_no_match"))}</div>`}
+          ${fileRows}
+          <div data-recent-empty style="padding:18px;color:var(--text-muted);${visibleCount ? "display:none" : ""}">${esc(t("bs_no_match"))}</div>
         </div>`;
     } else if (page === "info") {
       const totalCells = s.sheets.reduce((a, b) => a + b.cellCount, 0);

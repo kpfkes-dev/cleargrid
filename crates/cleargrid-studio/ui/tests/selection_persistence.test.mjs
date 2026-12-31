@@ -64,7 +64,7 @@ globalThis.cancelAnimationFrame = windowTarget.cancelAnimationFrame;
 
 const { state } = await import("../modules/state.js");
 const { bindCanvasGridHandlers } = await import("../modules/events_canvas.js");
-const { getGridGeometry } = await import("../modules/canvas_geometry.js");
+const { getGridGeometry, getFillHandleRect } = await import("../modules/canvas_geometry.js");
 
 function makeSnapshot() {
   return {
@@ -231,4 +231,80 @@ test("contextmenu outside the selected range collapses selection to the clicked 
   assert.equal(state.snap.selC0, 5);
   assert.equal(state.snap.selC1, 5);
   assert.ok(state.ctxMenu, "context menu should open outside the range");
+});
+
+test("H8 header click selects to actual sheet bounds", async () => {
+  commands.length = 0;
+  state.suppressNextClick = false;
+  state.draggingSel = null;
+  state.optimisticActive = null;
+  state.ctxMenu = null;
+  state.snap.cells = [
+    { row: 5, col: 2, raw: "x", display: "x" },
+    { row: 1, col: 6, raw: "y", display: "y" },
+  ];
+  state.snap.activeRow = 0;
+  state.snap.activeCol = 0;
+  state.snap.selR0 = 0;
+  state.snap.selC0 = 0;
+  state.snap.selR1 = 0;
+  state.snap.selC1 = 0;
+
+  const g = getGridGeometry(state.snap);
+  canvas.dispatch("mousedown", mouseEvent(0, 0, {
+    clientX: g.headW + g.colLeft[1] + g.colWArr[1] / 2,
+    clientY: g.theadH / 2,
+  }));
+  await flush();
+  let selects = commands.filter((c) => c.cmd === "cell.select");
+  assert.equal(selects.length, 1);
+  assert.deepEqual(selects[0].payload, { row: 0, col: 1, rowEnd: 5, colEnd: 1 });
+
+  commands.length = 0;
+  state.suppressNextClick = false;
+  const g2 = getGridGeometry(state.snap);
+  canvas.dispatch("mousedown", mouseEvent(0, 0, {
+    clientX: g2.headW / 2,
+    clientY: g2.theadH + g2.rowMetrics.topOf(2) + g2.rowMetrics.heightOf(2) / 2,
+  }));
+  await flush();
+  selects = commands.filter((c) => c.cmd === "cell.select");
+  assert.equal(selects.length, 1);
+  assert.deepEqual(selects[0].payload, { row: 2, col: 0, rowEnd: 2, colEnd: 6 });
+});
+
+test("H8 fill handle drags upward and leftward", async () => {
+  commands.length = 0;
+  state.suppressNextClick = false;
+  state.draggingSel = null;
+  state.optimisticActive = null;
+  state.editing = null;
+  state.fillPreviewRange = null;
+  state.snap.cells = [];
+  state.snap.activeRow = 3;
+  state.snap.activeCol = 3;
+  state.snap.selR0 = 3;
+  state.snap.selC0 = 3;
+  state.snap.selR1 = 3;
+  state.snap.selC1 = 3;
+
+  const g = getGridGeometry(state.snap);
+  const fh = getFillHandleRect(state.snap, g, scrollEl.scrollLeft, scrollEl.scrollTop);
+  assert.ok(fh, "fill handle must be visible");
+  canvas.dispatch("mousedown", {
+    button: 0,
+    clientX: fh.x + 3,
+    clientY: fh.y + 3,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  windowTarget.dispatch("mousemove", mouseEvent(1, 1));
+  assert.deepEqual(state.fillPreviewRange, { r0: 1, c0: 1, r1: 3, c1: 3 });
+  windowTarget.dispatch("mouseup", {});
+  await flush();
+
+  const fills = commands.filter((c) => c.cmd === "home.fill_series");
+  assert.equal(fills.length, 1);
+  assert.deepEqual(fills[0].payload, { sr0: 3, sc0: 3, sr1: 3, sc1: 3, tr0: 1, tc0: 1, tr1: 3, tc1: 3 });
+  assert.equal(state.fillPreviewRange, null);
 });

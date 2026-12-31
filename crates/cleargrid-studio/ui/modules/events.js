@@ -7,7 +7,7 @@ import { buildRulerTicksHtml, drawTraceArrows } from "./grid.js";
 import { drawCanvasGrid, scheduleCanvasDraw, hitTestCanvas, scrollCellIntoView } from "./canvas_grid.js";
 import { MAX_EXCEL_ROWS, MAX_EXCEL_COLS } from "./canvas_geometry.js";
 import { bindChartEvents, bindChartGlobalListeners } from "./charts.js";
-import { bindMenusAndDialogs } from "./events_menus.js";
+import { bindMenusAndDialogs, openInputModal } from "./events_menus.js";
 import { bindCanvasGridHandlers } from "./events_canvas.js";
 import { bindGlobalKeyboard } from "./events_keyboard.js";
 
@@ -30,19 +30,34 @@ export function bindEvents() {
       updateRefHighlightsOnGrid(state.formulaFocused ? fInp.value : activeFormulaHighlightText());
     };
     const clearFormulaPending = (commit) => {
-      if (state.formulaBlurTimer) { clearTimeout(state.formulaBlurTimer); state.formulaBlurTimer = null; }
       const pend = state.formulaPending;
       state.formulaPending = null;
       if (commit && pend && pend.value !== pend.original) {
         trackPendingCommit((async () => {
-          await runCmd("cell.set", { row: pend.target.row, col: pend.target.col, value: pend.value });
+          await runCmd("cell.set", { row: pend.row, col: pend.col, value: pend.value });
         })());
       }
       return pend;
     };
+    const flushFormulaPending = () => clearFormulaPending(true);
+    // Called by bridge.runCmd() before any command so an active formula-bar
+    // edit commits synchronously to the sheet/cell where it started.
+    ui.flushPendingEdit = () => {
+      if (state.formulaFocused && state.formulaCell) {
+        const target = state.formulaCell;
+        const value = fInp.value;
+        const original = state.fxOriginal;
+        state.formulaFocused = false;
+        state.formulaCell = null;
+        state.fxOriginal = null;
+        cancelFnAc();
+        state.formulaPending = { sheet: target.sheet, row: target.row, col: target.col, value, original };
+      }
+      flushFormulaPending();
+    };
     const commitFormulaBar = (nav) => {
       clearFormulaPending(false);
-      const target = state.formulaCell || { row: state.snap.activeRow, col: state.snap.activeCol };
+      const target = state.formulaCell || { sheet: state.snap.activeSheet, row: state.snap.activeRow, col: state.snap.activeCol };
       const value = fInp.value;
       state.formulaCell = null;
       state.fxOriginal = null;
@@ -80,7 +95,7 @@ export function bindEvents() {
         cancelFnAc();
         const origCell = state.snap.cells.find((x) => x.row === edit.row && x.col === edit.col);
         state.formulaFocused = true;
-        state.formulaCell = { row: edit.row, col: edit.col };
+        state.formulaCell = { sheet: edit.sheet || state.snap.activeSheet, row: edit.row, col: edit.col };
         state.fxOriginal = origCell ? origCell.raw : "";
         if (edEl) edEl.remove();
         fInp.value = txt;
@@ -90,34 +105,27 @@ export function bindEvents() {
         return;
       }
       state.formulaFocused = true;
-      state.formulaCell = { row: state.snap.activeRow, col: state.snap.activeCol };
+      state.formulaCell = { sheet: state.snap.activeSheet, row: state.snap.activeRow, col: state.snap.activeCol };
       state.fxOriginal = fInp.value;
       syncFormulaHl();
     };
     fInp.onblur = () => {
       const target = state.formulaCell;
+      if (!target) {
+        state.formulaFocused = false;
+        cancelFnAc();
+        syncFormulaHl();
+        return;
+      }
       const value = fInp.value;
       const original = state.fxOriginal;
       state.formulaFocused = false;
       state.formulaCell = null;
       state.fxOriginal = null;
-      if (!target) { syncFormulaHl(); return; }
-      // Clicking another cell/control commits the formula bar value to the
-      // cell that was active when editing started (never silently drops it).
-      clearTimeout(state.formulaBlurTimer);
-      const rec = { target, value, original };
-      state.formulaPending = rec;
-      state.formulaBlurTimer = setTimeout(() => {
-        if (state.formulaPending !== rec) return;
-        state.formulaPending = null;
-        state.formulaBlurTimer = null;
-        cancelFnAc();
-        if (rec.value !== rec.original) {
-          trackPendingCommit((async () => {
-            await runCmd("cell.set", { row: target.row, col: target.col, value: rec.value });
-          })());
-        }
-      }, 120);
+      cancelFnAc();
+      // Commit synchronously to the sheet/cell captured at focus time.
+      state.formulaPending = { sheet: target.sheet, row: target.row, col: target.col, value, original };
+      flushFormulaPending();
       syncFormulaHl();
     };
     fInp.oninput = () => {
@@ -234,17 +242,13 @@ export function bindEvents() {
         cancelInlineEdit();
       }
     };
-    ed.onblur = () => {
+    ed.onblur = (e) => {
       const edit = state.editing;
       if (!edit) return;
-      setTimeout(() => {
-        if (state.editing !== edit) return;
-        if (!ed.isConnected || document.getElementById("inline-editor") !== ed) return;
-        const ae = document.activeElement;
-        if (ae && (ae.id === "inline-editor" || ae.id === "formula-input")) return;
-        commitInlineEdit(null, true);
-        cancelFnAc();
-      }, 120);
+      const rt = (e && e.relatedTarget) || document.activeElement;
+      if (rt && (rt.id === "formula-input" || rt.id === "inline-editor")) return;
+      commitInlineEdit(null, false);
+      cancelFnAc();
     };
   }
 
@@ -252,8 +256,13 @@ export function bindEvents() {
   document.querySelectorAll("[data-sheet]").forEach((el) => {
     el.onclick = () => { state.sheetListOpen = false; runCmd("sheet.select", { name: el.dataset.sheet }, { silent: true }); };
     el.ondblclick = () => {
-      const next = window.prompt(t("rename_prompt"), el.dataset.sheet);
-      if (next && next.trim()) runCmd("sheet.rename", { oldName: el.dataset.sheet, newName: next.trim() });
+      openInputModal({
+        kind: "sheet_rename",
+        title: t("rename_prompt"),
+        label: t("rename_prompt"),
+        value: el.dataset.sheet,
+        sheet: el.dataset.sheet,
+      });
     };
   });
   if (q("btn-sheet-list")) q("btn-sheet-list").onclick = (e) => { e.stopPropagation(); state.sheetListOpen = !state.sheetListOpen; render(); };
