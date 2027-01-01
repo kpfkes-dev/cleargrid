@@ -1,6 +1,6 @@
 [package]
 name = "cleargrid-wasm"
-version = "0.4.2-alpha"
+version = "0.4.3-alpha"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 

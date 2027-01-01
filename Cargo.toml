@@ -27,7 +27,7 @@ members = [
 exclude = ["crates/cleargrid-wasm"]
 
 [workspace.package]
-version = "0.4.2-alpha"
+version = "0.4.3-alpha"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.85"

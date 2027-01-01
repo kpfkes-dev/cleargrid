@@ -30,9 +30,9 @@ inputs:
     required: false
     default: "false"
   version:
-    description: "ClearGrid release tag to download (e.g. v0.4.2-alpha), or 'source' to build from the current checkout."
+    description: "ClearGrid release tag to download (e.g. v0.4.3-alpha), or 'source' to build from the current checkout."
     required: false
-    default: "v0.4.2-alpha"
+    default: "v0.4.3-alpha"
   write-summary:
     description: "Append the report output to GITHUB_STEP_SUMMARY when running in GitHub Actions."
     required: false

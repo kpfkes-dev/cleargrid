@@ -1,7 +1,7 @@
 # ClearGrid — Honest Excel / ECMA-376 Parity Audit
 
 Date: `2027-01-01` (Wave 4 audit update; synced with [`docs/real_xlsx_corpus_100_report.md`](real_xlsx_corpus_100_report.md))  
-Baseline: **`v0.4.2-alpha`**, **505 unique catalog functions** (see stub/partial notes below), **`628/628` contract oracle vectors**, **synthetic + real-world 100-file `.xlsx` corpora**, and **live `EXCEL.EXE` v16.0 build 20625.0 COM differential sweep**.
+Baseline: **`v0.4.3-alpha`**, **505 unique catalog functions** (see stub/partial notes below), **`628/628` contract oracle vectors**, **synthetic + real-world 100-file `.xlsx` corpora**, and **live `EXCEL.EXE` v16.0 build 20625.0 COM differential sweep**.
 
 ## 1. Verification Tiers (No Self-Deception)
 

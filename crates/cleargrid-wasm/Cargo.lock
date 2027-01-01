@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "auditing-views"
-version = "0.4.2-alpha"
+version = "0.4.3-alpha"
 
 [[package]]
 name = "base64"
@@ -64,7 +64,7 @@ checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "calc-graph"
-version = "0.4.2-alpha"
+version = "0.4.3-alpha"
 dependencies = [
  "engine-core",
  "formula-parser",
@@ -108,7 +108,7 @@ dependencies = [
 
 [[package]]
 name = "cleargrid-wasm"
-version = "0.4.2-alpha"
+version = "0.4.3-alpha"
 dependencies = [
  "auditing-views",
  "calc-graph",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "engine-core"
-version = "0.4.2-alpha"
+version = "0.4.3-alpha"
 
 [[package]]
 name = "fnv"
@@ -159,21 +159,21 @@ checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
 name = "formatting-print-review"
-version = "0.4.2-alpha"
+version = "0.4.3-alpha"
 dependencies = [
  "engine-core",
 ]
 
 [[package]]
 name = "formula-parser"
-version = "0.4.2-alpha"
+version = "0.4.3-alpha"
 dependencies = [
  "engine-core",
 ]
 
 [[package]]
 name = "functions-core"
-version = "0.4.2-alpha"
+version = "0.4.3-alpha"
 dependencies = [
  "calc-graph",
  "engine-core",
@@ -420,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "xlsx-io"
-version = "0.4.2-alpha"
+version = "0.4.3-alpha"
 dependencies = [
  "aes",
  "base64",
