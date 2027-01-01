@@ -1,0 +1,25 @@
+[package]
+name = "cleargrid-wasm"
+version = "0.4.2-alpha"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+engine-core = { path = "../engine-core" }
+formula-parser = { path = "../formula-parser" }
+calc-graph = { path = "../calc-graph" }
+functions-core = { path = "../functions-core" }
+xlsx-io = { path = "../xlsx-io" }
+auditing-views = { path = "../auditing-views" }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -111,6 +111,10 @@ pub trait EvalContext {
     fn resolve_name(&self, _name: &str, _sheet: usize) -> Option<CellValue> {
         None
     }
+    /// Returns the raw `refers_to` formula for a defined name when available.
+    fn get_name_formula(&self, _name: &str, _sheet: usize) -> Option<String> {
+        None
+    }
     fn call_function(&self, _name: &str, _args: &[CellValue]) -> Option<CellValue> {
         None
     }
@@ -509,6 +513,31 @@ pub fn parse_whole_col_ref(raw: &str) -> Option<Col1> {
     Col1::new(idx).ok()
 }
 
+/// Parses an optional `$`-prefixed Excel row reference (`1`, `$1`, ..., `1048576`).
+pub fn parse_whole_row_ref(raw: &str) -> Option<Row1> {
+    let digits = raw.strip_prefix('$').unwrap_or(raw);
+    if digits.is_empty() || digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let idx = digits.parse::<u32>().ok()?;
+    Row1::new(idx).ok()
+}
+
+fn whole_row_from_number(n: f64) -> Option<Row1> {
+    if !n.is_finite() || n.fract() != 0.0 || n < 1.0 || n > f64::from(engine_core::MAX_ROWS) {
+        return None;
+    }
+    Row1::new(n as u32).ok()
+}
+
+fn extract_whole_row_endpoint(expr: &Expr) -> Option<(&Option<SheetPrefix>, Row1)> {
+    match expr {
+        Expr::Number(n) => Some((&None, whole_row_from_number(*n)?)),
+        Expr::Name { sheet, name } => Some((sheet, parse_whole_row_ref(name)?)),
+        _ => None,
+    }
+}
+
 fn resolve_range_endpoints(
     left: &Expr,
     right: &Expr,
@@ -552,7 +581,7 @@ fn resolve_range_endpoints(
                 sheet: r_sheet,
                 name: r_name,
             },
-        ) => {
+        ) if parse_whole_col_ref(l_name).is_some() && parse_whole_col_ref(r_name).is_some() => {
             let l_col = parse_whole_col_ref(l_name)?;
             let r_col = parse_whole_col_ref(r_name)?;
             let sh = match resolve_sheet_prefix(l_sheet, ctx) {
@@ -565,7 +594,19 @@ fn resolve_range_endpoints(
                 }
             Some(Ok((sh, CellRange1::new(Row1::MIN, l_col, Row1::MAX, r_col))))
         }
-        _ => None,
+        _ => {
+            let (l_sheet, l_row) = extract_whole_row_endpoint(left)?;
+            let (r_sheet, r_row) = extract_whole_row_endpoint(right)?;
+            let sh = match resolve_sheet_prefix(l_sheet, ctx) {
+                Ok(s) => s,
+                Err(e) => return Some(Err(e)),
+            };
+            if let Some(rs) = r_sheet
+                && let Err(e) = resolve_sheet_prefix(&Some(rs.clone()), ctx) {
+                    return Some(Err(e));
+                }
+            Some(Ok((sh, CellRange1::new(l_row, Col1::MIN, r_row, Col1::MAX))))
+        }
     }
 }
 
@@ -610,7 +651,226 @@ fn resolve_sheet_prefix(sheet: &Option<SheetPrefix>, ctx: &dyn EvalContext) -> R
     }
 }
 
+const MAX_REF_RESOLVE_DEPTH: usize = 32;
+
+/// Splits an optional Excel sheet prefix (`Sheet1!A1`, `'Sales!Q1'!A1`, `'O''Brien'!R1C1`)
+/// without breaking on `!` or escaped `''` inside quoted sheet names.
+fn split_sheet_prefix(target: &str) -> Result<(Option<String>, &str), CellError> {
+    let s = target.trim();
+    if let Some(rest) = s.strip_prefix('\'') {
+        let mut sheet = String::new();
+        let mut chars = rest.char_indices().peekable();
+        while let Some((_, ch)) = chars.next() {
+            if ch == '\'' {
+                if let Some(&(_, '\'')) = chars.peek() {
+                    chars.next();
+                    sheet.push('\'');
+                } else if let Some(&(bang_idx, '!')) = chars.peek() {
+                    let after_bang = &rest[bang_idx + 1..];
+                    return Ok((Some(sheet), after_bang.trim()));
+                } else {
+                    return Err(CellError::Ref);
+                }
+            } else {
+                sheet.push(ch);
+            }
+        }
+        return Err(CellError::Ref);
+    }
+    if let Some((sn, cr)) = s.split_once('!') {
+        Ok((Some(sn.trim().to_owned()), cr.trim()))
+    } else {
+        Ok((None, s))
+    }
+}
+
+fn resolve_r1c1_range_part(
+    part: &str,
+    origin: CellCoord,
+) -> Result<CellRange1, CellError> {
+    let p = part.trim();
+    if let Some((start_s, end_s)) = p.split_once(':') {
+        let s = start_s.trim();
+        let e = end_s.trim();
+        if let (Some(r1), Some(r2)) = (parse_r1c1_whole_row(s, origin), parse_r1c1_whole_row(e, origin)) {
+            return Ok(CellRange1::new(r1, Col1::MIN, r2, Col1::MAX).normalized());
+        }
+        if let (Some(c1), Some(c2)) = (parse_r1c1_whole_col(s, origin), parse_r1c1_whole_col(e, origin)) {
+            return Ok(CellRange1::new(Row1::MIN, c1, Row1::MAX, c2).normalized());
+        }
+        let c1 = resolve_r1c1_ref(s, origin).map_err(|_| CellError::Ref)?;
+        let c2 = resolve_r1c1_ref(e, origin).map_err(|_| CellError::Ref)?;
+        Ok(CellRange1::new(c1.row, c1.col, c2.row, c2.col).normalized())
+    } else if let Some(r) = parse_r1c1_whole_row(p, origin) {
+        Ok(CellRange1::new(r, Col1::MIN, r, Col1::MAX))
+    } else if let Some(c) = parse_r1c1_whole_col(p, origin) {
+        Ok(CellRange1::new(Row1::MIN, c, Row1::MAX, c))
+    } else {
+        let c = resolve_r1c1_ref(p, origin).map_err(|_| CellError::Ref)?;
+        Ok(CellRange1::new(c.row, c.col, c.row, c.col))
+    }
+}
+
+fn parse_r1c1_axis(spec: &str, prefix: u8, current: u32, max: u32) -> Option<u32> {
+    let bytes = spec.as_bytes();
+    if bytes.is_empty() || !bytes[0].eq_ignore_ascii_case(&prefix) {
+        return None;
+    }
+    let rest = &spec[1..];
+    if rest.is_empty() {
+        return Some(current);
+    }
+    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        let delta: i64 = inner.parse().ok()?;
+        let v = i64::from(current).checked_add(delta)?;
+        if (1..=i64::from(max)).contains(&v) {
+            return Some(v as u32);
+        }
+        return None;
+    }
+    if rest.bytes().all(|b| b.is_ascii_digit()) {
+        let v: u32 = rest.parse().ok()?;
+        if (1..=max).contains(&v) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn parse_r1c1_whole_row(spec: &str, origin: CellCoord) -> Option<Row1> {
+    let r = parse_r1c1_axis(spec, b'R', origin.row.get(), engine_core::MAX_ROWS)?;
+    Row1::new(r).ok()
+}
+
+fn parse_r1c1_whole_col(spec: &str, origin: CellCoord) -> Option<Col1> {
+    let c = parse_r1c1_axis(spec, b'C', origin.col.get(), engine_core::MAX_COLS)?;
+    Col1::new(c).ok()
+}
+
+fn resolve_indirect_target(
+    args: &[Expr],
+    ctx: &dyn EvalContext,
+    depth: usize,
+) -> Result<(usize, CellRange1), CellError> {
+    if depth > MAX_REF_RESOLVE_DEPTH {
+        return Err(CellError::Ref);
+    }
+    let Some(first) = args.first() else {
+        return Err(CellError::Value);
+    };
+    let txt = eval_expr(first, ctx);
+    if let CellValue::Error(e) = txt {
+        return Err(e);
+    }
+    let a1_style = if let Some(style_arg) = args.get(1) {
+        let sv = eval_expr(style_arg, ctx);
+        match sv {
+            CellValue::Error(e) => return Err(e),
+            CellValue::Bool(b) => b,
+            CellValue::Number(n) => n != 0.0,
+            CellValue::Empty => false,
+            CellValue::Text(ref s) => {
+                if s.eq_ignore_ascii_case("TRUE") {
+                    true
+                } else if s.eq_ignore_ascii_case("FALSE") {
+                    false
+                } else {
+                    return Err(CellError::Value);
+                }
+            }
+            _ => return Err(CellError::Value),
+        }
+    } else {
+        true
+    };
+    let raw = to_text(&txt);
+    let target = raw.trim();
+    if target.is_empty() {
+        return Err(CellError::Ref);
+    }
+    if a1_style {
+        let ast = parse_formula(target).map_err(|_| CellError::Ref)?;
+        extract_ref_rect_depth(&ast, ctx, depth + 1).map_err(|e| match e {
+            CellError::Ref | CellError::Null => e,
+            _ => CellError::Ref,
+        })
+    } else {
+        let (sheet_opt, cell_part) = split_sheet_prefix(target)?;
+        let sheet_idx = match sheet_opt {
+            Some(sn) => ctx.find_sheet(&sn).ok_or(CellError::Ref)?,
+            None => ctx.active_sheet(),
+        };
+        let origin = ctx
+            .current_cell()
+            .unwrap_or_else(|| CellCoord::new(1, 1).expect("A1"));
+        let range = resolve_r1c1_range_part(cell_part, origin)?;
+        Ok((sheet_idx, range))
+    }
+}
+
+fn resolve_offset_target(
+    args: &[Expr],
+    ctx: &dyn EvalContext,
+    depth: usize,
+) -> Result<(usize, CellRange1), CellError> {
+    if depth > MAX_REF_RESOLVE_DEPTH {
+        return Err(CellError::Ref);
+    }
+    if args.len() < 3 {
+        return Err(CellError::Value);
+    }
+    let (sh, base_range) = extract_ref_rect_depth(&args[0], ctx, depth + 1)?;
+    let norm = base_range.normalized();
+    let dr = to_number(&eval_expr(&args[1], ctx))?.trunc() as i64;
+    let dc = to_number(&eval_expr(&args[2], ctx))?.trunc() as i64;
+    let h = if let Some(ha) = args.get(3) {
+        let n = to_number(&eval_expr(ha, ctx))?.trunc();
+        if n >= 1.0 {
+            n as u32
+        } else {
+            return Err(CellError::Ref);
+        }
+    } else {
+        norm.row_count()
+    };
+    let w = if let Some(wa) = args.get(4) {
+        let n = to_number(&eval_expr(wa, ctx))?.trunc();
+        if n >= 1.0 {
+            n as u32
+        } else {
+            return Err(CellError::Ref);
+        }
+    } else {
+        norm.col_count()
+    };
+    let nr = i64::from(norm.start_row.get()) + dr;
+    let nc = i64::from(norm.start_col.get()) + dc;
+    if nr < 1 || nc < 1 {
+        return Err(CellError::Ref);
+    }
+    let end_r = nr.checked_add(i64::from(h) - 1).ok_or(CellError::Ref)?;
+    let end_c = nc.checked_add(i64::from(w) - 1).ok_or(CellError::Ref)?;
+    let start = CellCoord::new(nr as u32, nc as u32).map_err(|_| CellError::Ref)?;
+    let end = CellCoord::new(
+        u32::try_from(end_r).map_err(|_| CellError::Ref)?,
+        u32::try_from(end_c).map_err(|_| CellError::Ref)?,
+    )
+    .map_err(|_| CellError::Ref)?;
+    Ok((sh, CellRange1::new(start.row, start.col, end.row, end.col)))
+}
+
 fn extract_ref_rect(expr: &Expr, ctx: &dyn EvalContext) -> Result<(usize, CellRange1), CellError> {
+    extract_ref_rect_depth(expr, ctx, 0)
+}
+
+fn extract_ref_rect_depth(
+    expr: &Expr,
+    ctx: &dyn EvalContext,
+    depth: usize,
+) -> Result<(usize, CellRange1), CellError> {
+    if depth > MAX_REF_RESOLVE_DEPTH {
+        return Err(CellError::Ref);
+    }
     match expr {
         Expr::CellRef { sheet, cell } => {
             let sh = resolve_sheet_prefix(sheet, ctx)?;
@@ -627,8 +887,8 @@ fn extract_ref_rect(expr: &Expr, ctx: &dyn EvalContext) -> Result<(usize, CellRa
             if let Some(res) = resolve_range_endpoints(left, right, ctx) {
                 return res.map(|(sh, range)| (sh, range.normalized()));
             }
-            let (sh_l, r_l) = extract_ref_rect(left, ctx)?;
-            let (_, r_r) = extract_ref_rect(right, ctx)?;
+            let (sh_l, r_l) = extract_ref_rect_depth(left, ctx, depth + 1)?;
+            let (_, r_r) = extract_ref_rect_depth(right, ctx, depth + 1)?;
             let r1 = r_l.start_row.min(r_r.start_row);
             let c1 = r_l.start_col.min(r_r.start_col);
             let r2 = r_l.end_row.max(r_r.end_row);
@@ -640,8 +900,8 @@ fn extract_ref_rect(expr: &Expr, ctx: &dyn EvalContext) -> Result<(usize, CellRa
             left,
             right,
         } => {
-            let (sh_l, r_l) = extract_ref_rect(left, ctx)?;
-            let (sh_r, r_r) = extract_ref_rect(right, ctx)?;
+            let (sh_l, r_l) = extract_ref_rect_depth(left, ctx, depth + 1)?;
+            let (sh_r, r_r) = extract_ref_rect_depth(right, ctx, depth + 1)?;
             if sh_l != sh_r {
                 return Err(CellError::Null);
             }
@@ -679,6 +939,23 @@ fn extract_ref_rect(expr: &Expr, ctx: &dyn EvalContext) -> Result<(usize, CellRa
             }
             _ => Err(CellError::Value),
         },
+        Expr::Name { sheet, name } => {
+            let sh = resolve_sheet_prefix(sheet, ctx)?;
+            let refers_to = ctx.get_name_formula(name, sh).ok_or(CellError::Name)?;
+            let body = refers_to.trim().trim_start_matches('=');
+            let ast = parse_formula(body).map_err(|_| CellError::Value)?;
+            extract_ref_rect_depth(&ast, ctx, depth + 1)
+        }
+        Expr::FuncCall { name, args } => {
+            let (base, _) = strip_xlfn_prefixes(name);
+            if base.eq_ignore_ascii_case("INDIRECT") {
+                resolve_indirect_target(args, ctx, depth + 1)
+            } else if base.eq_ignore_ascii_case("OFFSET") {
+                resolve_offset_target(args, ctx, depth + 1)
+            } else {
+                Err(CellError::Value)
+            }
+        }
         _ => Err(CellError::Value),
     }
 }
@@ -1035,22 +1312,24 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
                         .map_or(CellValue::number(1.0), |c| CellValue::number(f64::from(c.row.get()))),
                 );
             }
-            match &args[0] {
-                Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.row.get()))),
-                Expr::Binary { op: BinaryOp::Range, left, .. } => match left.as_ref() {
-                    Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.row.get()))),
-                    _ => Some(CellValue::Error(CellError::Value)),
-                },
-                Expr::StructuredRef { table, specifier } => {
-                    match ctx.resolve_structured_ref(table.as_deref(), specifier) {
-                        Some((_, range)) => {
-                            Some(CellValue::number(f64::from(range.normalized().start_row.get())))
-                        }
-                        None => Some(CellValue::Error(CellError::Ref)),
-                    }
-                }
-                _ => Some(CellValue::Error(CellError::Value)),
+            let (_, range) = match extract_ref_rect(&args[0], ctx) {
+                Ok(v) => v,
+                Err(e) => return Some(CellValue::Error(e)),
+            };
+            let norm = range.normalized();
+            let r1 = norm.start_row.get();
+            let r2 = norm.end_row.get();
+            if r1 == r2 {
+                return Some(CellValue::number(f64::from(r1)));
             }
+            let count = (r2 - r1 + 1) as usize;
+            if count > MAX_ARRAY_CELLS {
+                return Some(CellValue::Error(CellError::Num));
+            }
+            let vals: Vec<CellValue> = (r1..=r2)
+                .map(|r| CellValue::number(f64::from(r)))
+                .collect();
+            Some(CellValue::array(count, 1, vals).unwrap_or(CellValue::Error(CellError::Value)))
         }
         "COLUMN" => {
             if args.is_empty() {
@@ -1059,30 +1338,29 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
                         .map_or(CellValue::number(1.0), |c| CellValue::number(f64::from(c.col.get()))),
                 );
             }
-            match &args[0] {
-                Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.col.get()))),
-                Expr::Binary { op: BinaryOp::Range, left, .. } => match left.as_ref() {
-                    Expr::CellRef { cell, .. } => Some(CellValue::number(f64::from(cell.coord.col.get()))),
-                    _ => Some(CellValue::Error(CellError::Value)),
-                },
-                Expr::StructuredRef { table, specifier } => {
-                    match ctx.resolve_structured_ref(table.as_deref(), specifier) {
-                        Some((_, range)) => {
-                            Some(CellValue::number(f64::from(range.normalized().start_col.get())))
-                        }
-                        None => Some(CellValue::Error(CellError::Ref)),
-                    }
-                }
-                _ => Some(CellValue::Error(CellError::Value)),
+            let (_, range) = match extract_ref_rect(&args[0], ctx) {
+                Ok(v) => v,
+                Err(e) => return Some(CellValue::Error(e)),
+            };
+            let norm = range.normalized();
+            let c1 = norm.start_col.get();
+            let c2 = norm.end_col.get();
+            if c1 == c2 {
+                return Some(CellValue::number(f64::from(c1)));
             }
+            let count = (c2 - c1 + 1) as usize;
+            if count > MAX_ARRAY_CELLS {
+                return Some(CellValue::Error(CellError::Num));
+            }
+            let vals: Vec<CellValue> = (c1..=c2)
+                .map(|c| CellValue::number(f64::from(c)))
+                .collect();
+            Some(CellValue::array(1, count, vals).unwrap_or(CellValue::Error(CellError::Value)))
         }
         "ISREF" => {
-            let is_ref = matches!(
-                args.first(),
-                Some(Expr::CellRef { .. })
-                    | Some(Expr::Binary { op: BinaryOp::Range, .. })
-                    | Some(Expr::StructuredRef { .. })
-            );
+            let is_ref = args
+                .first()
+                .is_some_and(|a| extract_ref_rect(a, ctx).is_ok());
             Some(CellValue::Bool(is_ref))
         }
         "ISFORMULA" => {
@@ -1107,134 +1385,34 @@ fn eval_ref_context_fn(name: &str, args: &[Expr], ctx: &dyn EvalContext) -> Opti
             }
         }
         "INDIRECT" => {
-            let Some(first) = args.first() else {
-                return Some(CellValue::Error(CellError::Value));
-            };
-            let txt = eval_expr(first, ctx);
-            if let CellValue::Error(e) = txt {
-                return Some(CellValue::Error(e));
-            }
-            let a1_style = if let Some(style_arg) = args.get(1) {
-                let sv = eval_expr(style_arg, ctx);
-                match sv {
-                    CellValue::Error(e) => return Some(CellValue::Error(e)),
-                    CellValue::Bool(b) => b,
-                    CellValue::Number(n) => n != 0.0,
-                    CellValue::Empty => false,
-                    CellValue::Text(ref s) => {
-                        if s.eq_ignore_ascii_case("TRUE") {
-                            true
-                        } else if s.eq_ignore_ascii_case("FALSE") {
-                            false
-                        } else {
-                            return Some(CellValue::Error(CellError::Value));
-                        }
-                    }
-                    _ => return Some(CellValue::Error(CellError::Value)),
-                }
-            } else {
-                true
-            };
-            let raw = to_text(&txt);
-            let target = raw.trim();
-            let (sheet_idx, cell_part) = if let Some((sn, cr)) = target.split_once('!') {
-                let clean = sn.trim().trim_matches('\'');
-                match ctx.find_sheet(clean) {
-                    Some(idx) => (idx, cr.trim()),
-                    None => return Some(CellValue::Error(CellError::Ref)),
-                }
-            } else {
-                (ctx.active_sheet(), target)
-            };
-            let resolve_coord = |part: &str| -> Result<CellCoord, CellError> {
-                if a1_style {
-                    parse_a1_ref(part.trim())
-                        .map(|a1| a1.coord)
-                        .map_err(|_| CellError::Ref)
-                } else {
-                    let origin = ctx
-                        .current_cell()
-                        .unwrap_or_else(|| CellCoord::new(1, 1).expect("A1"));
-                    resolve_r1c1_ref(part.trim(), origin).map_err(|_| CellError::Ref)
-                }
-            };
-            if let Some((start_s, end_s)) = cell_part.split_once(':') {
-                let c1 = match resolve_coord(start_s) {
-                    Ok(c) => c,
-                    Err(e) => return Some(CellValue::Error(e)),
-                };
-                let c2 = match resolve_coord(end_s) {
-                    Ok(c) => c,
-                    Err(e) => return Some(CellValue::Error(e)),
-                };
-                Some(eval_range_values(
-                    sheet_idx,
-                    CellRange1::new(c1.row, c1.col, c2.row, c2.col),
-                    ctx,
-                ))
-            } else {
-                match resolve_coord(cell_part) {
-                    Ok(c) => Some(ctx.get_cell(sheet_idx, c)),
-                    Err(e) => Some(CellValue::Error(e)),
-                }
-            }
-        }
-        "OFFSET" => {
-            if args.len() < 3 {
-                return Some(CellValue::Error(CellError::Value));
-            }
-            let (sh, base_range) = match extract_ref_rect(&args[0], ctx) {
+            let (sheet_idx, range) = match resolve_indirect_target(args, ctx, 0) {
                 Ok(v) => v,
                 Err(e) => return Some(CellValue::Error(e)),
             };
-            let norm = base_range.normalized();
-            let dr = match to_number(&eval_expr(&args[1], ctx)) {
-                Ok(n) => n.trunc() as i64,
-                Err(e) => return Some(CellValue::Error(e)),
-            };
-            let dc = match to_number(&eval_expr(&args[2], ctx)) {
-                Ok(n) => n.trunc() as i64,
-                Err(e) => return Some(CellValue::Error(e)),
-            };
-            let h = if let Some(ha) = args.get(3) {
-                match to_number(&eval_expr(ha, ctx)) {
-                    Ok(n) if n.trunc() >= 1.0 => n.trunc() as u32,
-                    Ok(_) => return Some(CellValue::Error(CellError::Ref)),
-                    Err(e) => return Some(CellValue::Error(e)),
+            let norm = range.normalized();
+            if norm.row_count() == 1 && norm.col_count() == 1 {
+                match CellCoord::new(norm.start_row.get(), norm.start_col.get()) {
+                    Ok(c) => Some(ctx.get_cell(sheet_idx, c)),
+                    Err(_) => Some(CellValue::Error(CellError::Ref)),
                 }
             } else {
-                norm.row_count()
-            };
-            let w = if let Some(wa) = args.get(4) {
-                match to_number(&eval_expr(wa, ctx)) {
-                    Ok(n) if n.trunc() >= 1.0 => n.trunc() as u32,
-                    Ok(_) => return Some(CellValue::Error(CellError::Ref)),
-                    Err(e) => return Some(CellValue::Error(e)),
-                }
-            } else {
-                norm.col_count()
-            };
-            let nr = i64::from(norm.start_row.get()) + dr;
-            let nc = i64::from(norm.start_col.get()) + dc;
-            if nr < 1 || nc < 1 {
-                return Some(CellValue::Error(CellError::Ref));
+                Some(eval_range_values(sheet_idx, norm, ctx))
             }
-            if h == 1 && w == 1 {
-                return match CellCoord::new(nr as u32, nc as u32) {
+        }
+        "OFFSET" => {
+            let (sh, range) = match resolve_offset_target(args, ctx, 0) {
+                Ok(v) => v,
+                Err(e) => return Some(CellValue::Error(e)),
+            };
+            let norm = range.normalized();
+            if norm.row_count() == 1 && norm.col_count() == 1 {
+                match CellCoord::new(norm.start_row.get(), norm.start_col.get()) {
                     Ok(c) => Some(ctx.get_cell(sh, c)),
                     Err(_) => Some(CellValue::Error(CellError::Ref)),
-                };
-            }
-            let mut vals = Vec::with_capacity((h * w) as usize);
-            for rr in 0..h {
-                for cc in 0..w {
-                    match CellCoord::new(nr as u32 + rr, nc as u32 + cc) {
-                        Ok(c) => vals.push(ctx.get_cell(sh, c)),
-                        Err(_) => return Some(CellValue::Error(CellError::Ref)),
-                    }
                 }
+            } else {
+                Some(eval_range_values(sh, norm, ctx))
             }
-            Some(CellValue::Array { rows: h as usize, cols: w as usize, values: vals })
         }
         _ => None,
     }

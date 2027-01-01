@@ -81,6 +81,9 @@ fn cycle_detection_and_iterative_mode() {
 
     let report = eng.recalculate();
     assert_eq!(report.cycles.len(), 2);
+    assert!(!report.diagnostics.is_empty());
+    assert!(report.diagnostics[0].contains("circular reference"));
+    assert_eq!(eng.last_cycles().len(), 2);
 
     let mut iter_eng = CalcEngine::new(CalcConfig {
         iterative: true,
@@ -300,4 +303,135 @@ fn indirect_r1c1_offset_range_and_empty_cell_ref_parity() {
     assert_eq!(eng.get_value(key(0, 2, 4)), CellValue::Number(33.0));
     assert_eq!(eng.get_value(key(0, 2, 5)), CellValue::Number(44.0));
     assert_eq!(eng.get_value(f1), CellValue::Number(0.0));
+}
+
+#[test]
+fn wave4_row_col_arrays_isref_indirect_and_whole_row_refs() {
+    use engine_core::{CellRange1, Col1, NamedRange, Row1, TableDef};
+
+    struct SumHandler;
+    impl calc_graph::FunctionHandler for SumHandler {
+        fn call(&self, name: &str, args: &[CellValue]) -> Option<CellValue> {
+            if !name.eq_ignore_ascii_case("SUM") {
+                return None;
+            }
+            let mut total = 0.0;
+            fn acc(v: &CellValue, total: &mut f64) {
+                match v {
+                    CellValue::Number(n) => *total += *n,
+                    CellValue::Array { values, .. } => {
+                        for item in values {
+                            acc(item, total);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for a in args {
+                acc(a, &mut total);
+            }
+            Some(CellValue::number(total))
+        }
+    }
+
+    let mut eng = CalcEngine::new(CalcConfig::default());
+    let s0 = eng.add_sheet("Sheet1").unwrap();
+    let s_bang = eng.add_sheet("Sales!Q1").unwrap();
+    eng.set_value(key(s0, 1, 1), CellValue::number(10.0));
+    eng.set_value(key(s0, 1, 2), CellValue::number(20.0));
+    eng.set_value(key(s0, 1, 3), CellValue::number(30.0));
+    eng.set_value(key(s0, 2, 1), CellValue::number(40.0));
+    eng.set_value(key(s_bang, 1, 1), CellValue::number(77.0));
+
+    eng.define_name(NamedRange {
+        name: "MyRange".into(),
+        scope_sheet: None,
+        refers_to: "=Sheet1!$A$1:$A$3".into(),
+    })
+    .unwrap();
+    eng.define_name(NamedRange {
+        name: "TaxRate".into(),
+        scope_sheet: None,
+        refers_to: "=0.2".into(),
+    })
+    .unwrap();
+    eng.register_table(TableDef {
+        name: "Tbl".into(),
+        sheet: s0,
+        range: CellRange1::new(
+            Row1::new(1).unwrap(),
+            Col1::new(1).unwrap(),
+            Row1::new(2).unwrap(),
+            Col1::new(2).unwrap(),
+        ),
+        columns: vec!["A".into(), "B".into()],
+        header_row_count: 1,
+        totals_row_count: 0,
+    });
+
+    // ROW(A1:A5) spills [1;2;3;4;5] into E2:E6; COLUMN(A1:C1) spills [1,2,3] into G2:I2.
+    eng.set_formula(key(s0, 2, 5), "=ROW(A1:A5)").unwrap();
+    eng.set_formula(key(s0, 2, 7), "=COLUMN(A1:C1)").unwrap();
+
+    // Put summary/check formulas in column K (row >= 3) so row 1 and column A stay clean.
+    eng.set_formula(key(s0, 3, 11), "=SUM(1:1)").unwrap();
+    eng.set_formula(key(s0, 4, 11), "=SUM($1:$1)").unwrap();
+    eng.set_formula(key(s0, 5, 11), "=SUM(Sheet1!1:1)").unwrap();
+
+    // INDIRECT with quoted sheet containing '!', whole-row, whole-col, named range, structured ref
+    eng.set_formula(key(s0, 6, 11), "=INDIRECT(\"'Sales!Q1'!A1\")").unwrap();
+    eng.set_formula(key(s0, 7, 11), "=SUM(INDIRECT(\"1:1\"))").unwrap();
+    eng.set_formula(key(s0, 8, 11), "=SUM(INDIRECT(\"A:A\"))").unwrap();
+    eng.set_formula(key(s0, 9, 11), "=SUM(INDIRECT(\"MyRange\"))").unwrap();
+    eng.set_formula(key(s0, 10, 11), "=SUM(INDIRECT(\"Tbl[A]\"))").unwrap();
+
+    // ISREF for named ranges, INDIRECT, OFFSET, non-refs
+    eng.set_formula(key(s0, 11, 11), "=ISREF(MyRange)").unwrap();
+    eng.set_formula(key(s0, 12, 11), "=ISREF(TaxRate)").unwrap();
+    eng.set_formula(key(s0, 13, 11), "=ISREF(INDIRECT(\"A1\"))").unwrap();
+    eng.set_formula(key(s0, 14, 11), "=ISREF(INDIRECT(\"bad ref!!\"))").unwrap();
+    eng.set_formula(key(s0, 15, 11), "=ISREF(OFFSET(A1,1,0))").unwrap();
+    eng.set_formula(key(s0, 16, 11), "=ISREF(OFFSET(A1,-1,0))").unwrap();
+
+    let r = eng.recalculate_with_handler(&SumHandler);
+    assert!(r.cycles.is_empty());
+
+    // ROW(A1:A5) = [1;2;3;4;5]
+    for i in 1..=5u32 {
+        assert_eq!(eng.get_value(key(s0, i + 1, 5)), CellValue::Number(f64::from(i)));
+    }
+    // COLUMN(A1:C1) = [1,2,3]
+    for j in 1..=3u32 {
+        assert_eq!(eng.get_value(key(s0, 2, 6 + j)), CellValue::Number(f64::from(j)));
+    }
+    // Whole-row sums: row 1 has A1=10 + B1=20 + C1=30 = 60
+    assert_eq!(eng.get_value(key(s0, 3, 11)), CellValue::Number(60.0));
+    assert_eq!(eng.get_value(key(s0, 4, 11)), CellValue::Number(60.0));
+    assert_eq!(eng.get_value(key(s0, 5, 11)), CellValue::Number(60.0));
+    // INDIRECT("'Sales!Q1'!A1")
+    assert_eq!(eng.get_value(key(s0, 6, 11)), CellValue::Number(77.0));
+    // SUM(INDIRECT("1:1")) = 60
+    assert_eq!(eng.get_value(key(s0, 7, 11)), CellValue::Number(60.0));
+    // SUM(INDIRECT("A:A")) = A1(10) + A2(40) = 50
+    assert_eq!(eng.get_value(key(s0, 8, 11)), CellValue::Number(50.0));
+    // SUM(INDIRECT("MyRange")) = A1(10) + A2(40) = 50
+    assert_eq!(eng.get_value(key(s0, 9, 11)), CellValue::Number(50.0));
+    // SUM(INDIRECT("Tbl[A]")) = A2(40)
+    assert_eq!(eng.get_value(key(s0, 10, 11)), CellValue::Number(40.0));
+    // ISREF assertions
+    assert_eq!(eng.get_value(key(s0, 11, 11)), CellValue::Bool(true));
+    assert_eq!(eng.get_value(key(s0, 12, 11)), CellValue::Bool(false));
+    assert_eq!(eng.get_value(key(s0, 13, 11)), CellValue::Bool(true));
+    assert_eq!(eng.get_value(key(s0, 14, 11)), CellValue::Bool(false));
+    assert_eq!(eng.get_value(key(s0, 15, 11)), CellValue::Bool(true));
+    assert_eq!(eng.get_value(key(s0, 16, 11)), CellValue::Bool(false));
+
+    // Whole-row self-cycle is detected when iterative == false.
+    let mut cyc = CalcEngine::new(CalcConfig::default());
+    cyc.add_sheet("Sheet1").unwrap();
+    let a1 = key(0, 1, 1);
+    cyc.set_formula(a1, "=SUM(1:1)").unwrap();
+    let cyc_report = cyc.recalculate();
+    assert!(cyc_report.cycles.contains(&a1));
+    assert!(!cyc_report.diagnostics.is_empty());
 }

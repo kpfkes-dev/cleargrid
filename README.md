@@ -62,7 +62,21 @@ Replacing a live formula (`B1 f A1*2` with cached result `20`) with a hardcoded 
 +B1 n 20
 ```
 
-### PR Diff in CI
+### PR Diff in CI (GitHub Action)
+
+Drop in the composite action [`action.yml`](action.yml) (ready-to-copy workflow: [`docs/examples/cleargrid-pr-diff.yml`](docs/examples/cleargrid-pr-diff.yml)):
+
+```yaml
+- uses: kpfkes-dev/cleargrid@v0.4.2-alpha
+  with:
+    before: /tmp/model.prev.xlsx
+    after: model.xlsx
+    format: markdown
+    baseline: ci/risk-baseline.json
+    fail-on-new-risk: "true"
+```
+
+Or run the CLI directly:
 
 ```bash
 cleargrid-cli diff model.prev.xlsx model.xlsx \
@@ -71,7 +85,18 @@ cleargrid-cli diff model.prev.xlsx model.xlsx \
   --fail-on-new-risk >> "$GITHUB_STEP_SUMMARY"
 ```
 
-Exit codes: `0` clean, `1` error, `2` new unacked Risk X-Ray finding, `3` unacked error cell/formula. Ready-to-copy workflow: [`docs/examples/cleargrid-pr-diff.yml`](docs/examples/cleargrid-pr-diff.yml).
+Exit codes: `0` clean, `1` error, `2` new unacked Risk X-Ray finding, `3` unacked error cell/formula. Zero-server **in-browser WASM demo**: [`docs/wasm-demo/index.html`](docs/wasm-demo/index.html) (`1.64 MiB` raw / `610 KiB` gzip, built from [`crates/cleargrid-wasm`](crates/cleargrid-wasm/)).
+
+### Non-Goals
+
+ClearGrid does **not** try to replace Microsoft Excel 1-for-1:
+
+- No VBA / macro execution
+- No cloud real-time collaboration (offline-first, git-native)
+- No pixel-perfect PDF / print layout or Office pagination parity
+- No new feature work in `cleargrid-desktop` (frozen/archived `egui` reference client)
+
+ClearGrid focuses exclusively on **`.cgrid` PR-diff**, **Risk X-Ray**, **SQL / Apache Arrow Parquet**, and **low-token MCP for AI agents**.
 
 ---
 
@@ -95,11 +120,12 @@ All metrics below come from checked-in reports, benchmarks, or reproducible comm
 | Metric | Result | Source / Command |
 |---|---|---|
 | Active workspace crates | `17` (`14` core, `3` binaries) | `Cargo.toml` |
-| Rust tests (`303` `#[test]` attrs) | `299 passed, 0 failed, 1 ignored` (`96` targets; 3 extra tests behind `--features parquet`) | `cargo test --workspace --locked --offline` |
+| Rust tests | `310 passed, 0 failed, 1 ignored` (extra Parquet tests behind `--features parquet`) | `cargo test --workspace --locked --offline` |
 | Memory safety | `#![forbid(unsafe_code)]` across workspace | `Cargo.toml` |
 | Built-in function catalog | `505` catalog entries (incl. `9` stubs & `6` offline `#CALC!` imports; `81` have full docs) | `crates/cleargrid-studio/src/fn_docs.rs` |
-| Studio i18n key parity | `9/9` locales, `718/718` keys (`missing=0, extra=0`) | `node scripts/check_i18n_parity.mjs` |
-| Real-world `.xlsx` corpus (`100` external books) | `100/100` open, `0` panics, `99/100` live `EXCEL.EXE` round-trip (`CorruptLoad=0`; Office 16 opens `97/100` originals), `93/100` clean all-pass, `31/35` formula files at 100%, `3,351 / 3,975` (`84.30%`, `624` real formula diffs) excl. vol/loc / `3,351 / 3,977` (`84.26%`) strict | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
+| Studio i18n key parity | `9/9` locales, `730/730` keys (`missing=0, extra=0`) | `node scripts/check_i18n_parity.mjs` |
+| Real-world `.xlsx` corpus (`100` external books) | `100/100` open, `0` panics, `0` parse errors, `99/100` live `EXCEL.EXE` round-trip (`CorruptLoad=0`, P5; Office 16 opens `97/100` originals), Wave 4 vs orig XML cache: `3,524 / 3,979` (`88.56%`, `041`: `1,074/1,295`), P5 live `EXCEL.EXE`: `3,351 / 3,975` (`84.30%`, `624` real formula diffs) excl. vol/loc / `3,351 / 3,977` (`84.26%`) strict | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
+| WASM PR-Diff & Risk X-Ray module | `1.64 MiB` raw / `610 KiB` gzip (`crates/cleargrid-wasm`, zero external JS deps) | `cargo build --manifest-path crates/cleargrid-wasm/Cargo.toml --target wasm32-unknown-unknown --release` |
 | Real corpus wall time (baseline PR #33) | `11.19s` ClearGrid harness vs `26.39s` live `EXCEL.EXE` COM | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
 | Synthetic `.xlsx` stress corpus (`100` books) | `100/100` open/save/Excel reopen, `98/100` formula parity, `68/90` strict display match, DEFLATE `-76.9%` (`4.34x`: `85,760,036` -> `19,781,664` bytes) | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
 | Studio `<canvas>` HiDPI renderer | `1.94 ms` avg @ `dpr 2.0` (`30,000` cells, p50 `2.10 ms`, p95 `3.40 ms`, `515.5 FPS`) | WebView2 CDP benchmark (PR #28) |
@@ -167,7 +193,7 @@ flowchart TB
 - **SQL & Parquet:** Multi-sheet `INNER`/`LEFT [OUTER] JOIN ... ON` SQL engine in `legacy-formats`, `.cgrid` saved query persistence, Studio SQL runner drawer, `cleargrid-cli sql`, and optional Apache Arrow Parquet reader (`--features parquet`, `UNCOMPRESSED`/`SNAPPY`/`ZSTD`/`GZIP`).
 - **Studio UI (`cleargrid-studio`, primary):** Offline Tauri v2 desktop app (zero external CDN requests), HiDPI `<canvas>` grid renderer (`canvas_geometry.js`, `canvas_paint.js`, `canvas_grid.js`), Backstage (`Home`, `Info`, `New`, `Open`, `Save As`, `Export`, `Print`, `Options` with 12 panels), 10 ribbon tabs, `F2`/`F4` editing, autocomplete, OS clipboard TSV sync, AutoFilter, freeze panes, undo/redo, fill-handle series drag, Goal Seek, PivotTable Fields pane, and 8 draggable/resizable SVG chart types.
 - **File I/O:** DEFLATE `.xlsx` write (`-76.9%` vs STORE), stale `xl/calcChain.xml` stripping, `<dxfs>`/`<tableStyles>`/`<cellStyles>` preservation in `xl/styles.xml`, UTF-8 BOM & `x:` namespace normalization, backslash ZIP path normalization, `CHAR()`/`xml_escape` XML 1.0 safety, hardened `dataValidation` XML, hidden rows/cols/merges/`<autoFilter>` round-trip, and `.cgrid`/`.csv`/`.tsv` support.
-- **Localization:** `en`, `ru`, `uk`, `de`, `fr`, `es`, `ar` (RTL chrome), `ja`, and `zh` at `718/718` key parity.
+- **Localization:** `en`, `ru`, `uk`, `de`, `fr`, `es`, `ar` (RTL chrome), `ja`, and `zh` at `730/730` key parity.
 - **Packaging:** Linux AppImage ships with freedesktop `Categories=Office;Spreadsheet;`, `X-AppImage-*` metadata, `.upd_info`, and `.zsync`.
 
 </details>

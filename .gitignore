@@ -10,3 +10,4 @@ __pycache__/
 spec/diffs/*.tmp
 tests/fixtures/generated/
 *.zip
+docs/wasm-demo/cleargrid_wasm.wasm

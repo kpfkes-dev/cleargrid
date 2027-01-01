@@ -97,3 +97,19 @@ fn rejects_excessive_nesting_depth_without_stack_overflow() {
     let ok_parens = format!("={}1{}", "(".repeat(32), ")".repeat(32));
     assert!(parse_formula(&ok_parens).is_ok());
 }
+
+#[test]
+fn parses_whole_row_references_and_intersections() {
+    assert_eq!(sexp("=1:1"), "(: 1 1)");
+    assert_eq!(sexp("=$1:$1"), "(: $1 $1)");
+    assert_eq!(sexp("=SUM(1:5)"), "(SUM (: 1 5))");
+    assert_eq!(sexp("=Sheet1!1:1"), "(: Sheet1!1 1)");
+    assert_eq!(sexp("=Sheet1!$1:$5"), "(: Sheet1!$1 $5)");
+    assert_eq!(sexp("='Q1 ''26'!1:2"), "(: 'Q1 ''26'!1 2)");
+    assert_eq!(sexp("=A:A 1:1"), "(ISCT (: A A) (: 1 1))");
+    assert_eq!(sexp("=1:5 B:D"), "(ISCT (: 1 5) (: B D))");
+    assert!(parse_formula("=1 2").is_err());
+    assert!(parse_formula("=Sheet1!1").is_err());
+    assert!(parse_formula("=Sheet1!1.5:2").is_err());
+    assert!(parse_formula("=Sheet1!0:1").is_err());
+}

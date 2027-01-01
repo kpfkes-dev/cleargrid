@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ClearGrid WASM — In-Browser PR-Diff &amp; Risk X-Ray</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #171a21;
+      --border: #2a2f3a;
+      --text: #e6e9ef;
+      --muted: #98a2b3;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --blue: #3b82f6;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    main { max-width: 1080px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 24px; }
+    p.sub { margin: 0 0 22px; color: var(--muted); font-size: 14px; }
+    .drops { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+    .drop {
+      border: 1.5px dashed var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      background: var(--panel);
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+    .drop:hover, .drop.drag { border-color: var(--green); }
+    .drop strong { display: block; margin-bottom: 4px; }
+    .drop span { color: var(--muted); font-size: 13px; }
+    button {
+      background: var(--green);
+      color: #08120c;
+      border: 0;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .status { margin-left: 12px; color: var(--muted); font-size: 13px; }
+    .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 18px 0; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .card .label { color: var(--muted); font-size: 12px; }
+    .card .value { font-size: 22px; font-weight: 700; margin-top: 2px; }
+    section { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+    section h2 { margin: 0 0 10px; font-size: 15px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    code, pre { font-family: var(--mono); font-size: 12px; }
+    pre { margin: 0; overflow-x: auto; white-space: pre-wrap; }
+    .add { color: var(--green); }
+    .rem { color: var(--red); }
+    .warn { color: var(--amber); }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>ClearGrid WASM — PR-Diff &amp; Risk X-Ray</h1>
+  <p class="sub">100% client-side in your browser. Zero uploads, zero servers, zero Excel dependency. Accepts <code>.xlsx</code> or <code>.cgrid</code>.</p>
+
+  <div class="drops">
+    <label class="drop" id="dropBefore">
+      <strong>Before (base workbook)</strong>
+      <span id="labelBefore">Drop .xlsx / .cgrid here or click to choose</span>
+      <input type="file" id="fileBefore" accept=".xlsx,.xltx,.cgrid" hidden>
+    </label>
+    <label class="drop" id="dropAfter">
+      <strong>After (updated workbook)</strong>
+      <span id="labelAfter">Drop .xlsx / .cgrid here or click to choose</span>
+      <input type="file" id="fileAfter" accept=".xlsx,.xltx,.cgrid" hidden>
+    </label>
+  </div>
+
+  <div>
+    <button id="runBtn" disabled>Run Diff &amp; Risk X-Ray</button>
+    <span class="status" id="status">Loading cleargrid_wasm.wasm…</span>
+  </div>
+
+  <div id="output" class="hidden">
+    <div class="cards">
+      <div class="card"><div class="label">Formula Changes</div><div class="value" id="mFormulas">0</div></div>
+      <div class="card"><div class="label">Value Changes</div><div class="value" id="mValues">0</div></div>
+      <div class="card"><div class="label">Risk Score</div><div class="value" id="mRisk">0 → 0</div></div>
+      <div class="card"><div class="label">New Risks</div><div class="value" id="mNewRisks">0</div></div>
+    </div>
+
+    <section>
+      <h2>New Risk X-Ray Findings</h2>
+      <table id="riskTable">
+        <thead><tr><th>Severity</th><th>Category</th><th>Location</th><th>Message</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Cell &amp; Formula Diff</h2>
+      <table id="diffTable">
+        <thead><tr><th>Cell</th><th>Kind</th><th>Before</th><th>After</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>Canonical <code>.cgrid</code> Diff Preview</h2>
+      <pre id="cgridDiff"></pre>
+    </section>
+  </div>
+</main>
+
+<script type="module">
+  const statusEl = document.getElementById('status');
+  const runBtn = document.getElementById('runBtn');
+  const outputEl = document.getElementById('output');
+  let wasm = null;
+  let beforeBytes = null;
+  let afterBytes = null;
+  const decoder = new TextDecoder();
+
+  function updateReady() {
+    runBtn.disabled = !(wasm && beforeBytes && afterBytes);
+  }
+
+  function wireDrop(dropId, inputId, labelId, setter) {
+    const drop = document.getElementById(dropId);
+    const input = document.getElementById(inputId);
+    const label = document.getElementById(labelId);
+    async function loadFile(file) {
+      if (!file) return;
+      const buf = new Uint8Array(await file.arrayBuffer());
+      setter(buf);
+      label.textContent = `${file.name} (${buf.length.toLocaleString()} bytes)`;
+      updateReady();
+    }
+    input.addEventListener('change', () => loadFile(input.files[0]));
+    drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('drag'); });
+    drop.addEventListener('dragleave', () => drop.classList.remove('drag'));
+    drop.addEventListener('drop', (e) => {
+      e.preventDefault();
+      drop.classList.remove('drag');
+      loadFile(e.dataTransfer.files[0]);
+    });
+  }
+
+  wireDrop('dropBefore', 'fileBefore', 'labelBefore', (b) => { beforeBytes = b; });
+  wireDrop('dropAfter', 'fileAfter', 'labelAfter', (b) => { afterBytes = b; });
+
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  }
+
+  function renderResult(data) {
+    outputEl.classList.remove('hidden');
+    document.getElementById('mFormulas').textContent = data.formula_changes;
+    document.getElementById('mValues').textContent = data.value_changes;
+    document.getElementById('mRisk').textContent = `${data.before_risk_score} → ${data.after_risk_score}`;
+    document.getElementById('mNewRisks').textContent = data.new_risks.length;
+
+    const riskBody = document.querySelector('#riskTable tbody');
+    riskBody.innerHTML = data.new_risks.length
+      ? data.new_risks.map((f) =>
+          `<tr><td class="warn">${esc(f.severity)}</td><td><code>${esc(f.category)}</code></td><td><code>${esc(f.location)}</code></td><td>${esc(f.message)}</td></tr>`
+        ).join('')
+      : '<tr><td colspan="4" style="color:var(--muted)">No new Risk X-Ray findings.</td></tr>';
+
+    const diffBody = document.querySelector('#diffTable tbody');
+    diffBody.innerHTML = data.changes.length
+      ? data.changes.slice(0, 300).map((c) => {
+          const b = c.before_formula ? `${c.before_formula} => ${c.before_value}` : c.before_value;
+          const a = c.after_formula ? `${c.after_formula} => ${c.after_value}` : c.after_value;
+          return `<tr><td><code>${esc(c.sheet)}!${esc(c.cell)}</code></td><td>${esc(c.kind)}</td><td class="rem"><code>${esc(b)}</code></td><td class="add"><code>${esc(a)}</code></td></tr>`;
+        }).join('')
+      : '<tr><td colspan="4" style="color:var(--muted)">Identical cells and formulas.</td></tr>';
+
+    document.getElementById('cgridDiff').innerHTML = data.cgrid_diff.map((line) => {
+      const cls = line.startsWith('+') ? 'add' : line.startsWith('-') ? 'rem' : '';
+      return `<div class="${cls}">${esc(line)}</div>`;
+    }).join('');
+  }
+
+  runBtn.addEventListener('click', () => {
+    const t0 = performance.now();
+    const { cg_alloc, cg_dealloc, cg_diff_json, cg_result_ptr, cg_result_len, memory } = wasm.exports;
+    const bPtr = cg_alloc(beforeBytes.length);
+    const aPtr = cg_alloc(afterBytes.length);
+    new Uint8Array(memory.buffer, bPtr, beforeBytes.length).set(beforeBytes);
+    new Uint8Array(memory.buffer, aPtr, afterBytes.length).set(afterBytes);
+    const code = cg_diff_json(bPtr, beforeBytes.length, aPtr, afterBytes.length);
+    const outPtr = cg_result_ptr();
+    const outLen = cg_result_len();
+    const jsonText = decoder.decode(new Uint8Array(memory.buffer, outPtr, outLen));
+    cg_dealloc(bPtr, beforeBytes.length);
+    cg_dealloc(aPtr, afterBytes.length);
+
+    const data = JSON.parse(jsonText);
+    const ms = (performance.now() - t0).toFixed(1);
+    if (code !== 0 || !data.ok) {
+      statusEl.textContent = `Error: ${data.error || 'unknown error'}`;
+      return;
+    }
+    statusEl.textContent = `Done in ${ms} ms (${data.total_changes} cell diffs).`;
+    renderResult(data);
+  });
+
+  try {
+    const res = await fetch('./cleargrid_wasm.wasm');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const { instance } = await WebAssembly.instantiate(await res.arrayBuffer(), {});
+    wasm = instance;
+    statusEl.textContent = 'WASM ready. Drop two workbooks to diff locally.';
+    updateReady();
+  } catch (err) {
+    statusEl.textContent = `Failed to load cleargrid_wasm.wasm: ${err.message} (build with: cargo build --manifest-path crates/cleargrid-wasm/Cargo.toml --target wasm32-unknown-unknown --release && cp crates/cleargrid-wasm/target/wasm32-unknown-unknown/release/cleargrid_wasm.wasm docs/wasm-demo/).`;
+  }
+</script>
+</body>
+</html>
