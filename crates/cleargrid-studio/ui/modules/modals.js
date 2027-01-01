@@ -36,6 +36,18 @@ export function renderModal() {
   if (!state.modal) return "";
   const s = state.snap;
   const ac = activeCell() || {};
+  if (state.modal === "unsaved_confirm" && state.unsavedConfirm) {
+    const info = state.unsavedConfirm;
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:420px">
+      <div class="modal-head"><span>Unsaved Changes</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+      <div class="modal-body" style="font-size:12px;line-height:1.45">${esc(info.message || "You have unsaved changes. Save before continuing?")}</div>
+      <div class="modal-foot">
+        <button class="btn-secondary" id="btn-unsaved-cancel" data-close-modal="1">${esc(t("opt_cancel"))}</button>
+        <button class="btn-danger-outline" id="btn-unsaved-discard">Discard</button>
+        <button class="btn-primary" id="btn-unsaved-save">Save</button>
+      </div>
+    </div></div>`;
+  }
   if (state.modal === "input") {
     const p = state.inputPrompt || {};
     return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:380px">

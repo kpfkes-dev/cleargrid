@@ -34,6 +34,9 @@ export const state = {
   xrayTab: "trace",
   modal: null, // "format" | "fn" | "palette" | "find" | "comment" | "link" | "symbol" | "condfmt" | "names" | "goalseek" | "textcols" | "help" | "paste_special" | "input"
   inputPrompt: null, // { kind, title, label, value, sheet, row, col }
+  unsavedConfirm: null, // { cmd, payload, message }
+  selAnchor: null, // { sheet, row, col } fixed anchor for Shift+Arrow range selection
+  selFocus: null, // { sheet, row, col } moving extent for Shift+Arrow range selection
   editing: null, // { sheet, row, col, text }
   pendingCommit: null, // promise for an in-flight edit commit
   optimisticActive: null, // local { row, col, rowEnd, colEnd } selection until cell.select IPC resolves

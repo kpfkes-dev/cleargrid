@@ -240,14 +240,26 @@ fn shift_sheet_metadata_structural(ex: &mut SheetExtra, is_row: bool, at: u32, d
     shift_coord_map(Arc::make_mut(&mut ex.pkg_rich_strings), is_row, at, delta, |v| v);
     shift_coord_map(Arc::make_mut(&mut ex.pkg_cell_cm), is_row, at, delta, |v| v);
 
-    // Shift row / column properties
+    // Shift row / column properties, filters, and freeze panes
     if is_row {
         shift_index_set(&mut ex.hidden_rows, MAX_EXCEL_ROWS, at, delta);
         shift_index_map(&mut ex.row_heights, MAX_EXCEL_ROWS, at, delta);
         shift_index_map(&mut ex.pkg_row_heights_pt, MAX_EXCEL_ROWS + 1, at + 1, delta);
+        if delta > 0 && at < ex.freeze_rows {
+            ex.freeze_rows = ex.freeze_rows.saturating_add(delta as u32).min(MAX_EXCEL_ROWS);
+        } else if delta < 0 && at < ex.freeze_rows {
+            ex.freeze_rows = ex.freeze_rows.saturating_sub((-delta) as u32);
+        }
     } else {
         shift_index_set(&mut ex.hidden_cols, MAX_EXCEL_COLS, at, delta);
         shift_index_map(&mut ex.col_widths, MAX_EXCEL_COLS, at, delta);
+        shift_index_map(&mut ex.filter_hidden, MAX_EXCEL_COLS, at, delta);
+        shift_index_map(&mut ex.filter_conditions, MAX_EXCEL_COLS, at, delta);
+        if delta > 0 && at < ex.freeze_cols {
+            ex.freeze_cols = ex.freeze_cols.saturating_add(delta as u32).min(MAX_EXCEL_COLS);
+        } else if delta < 0 && at < ex.freeze_cols {
+            ex.freeze_cols = ex.freeze_cols.saturating_sub((-delta) as u32);
+        }
     }
 
     // Shift conditional formatting rules
@@ -805,6 +817,7 @@ impl StudioState {
                 ex.meta = moved_meta;
                 shift_sheet_metadata_structural(ex, true, at, 1);
                 self.rewrite_formulas_structural(&active, true, at, 1);
+                self.rewrite_named_ranges_structural(&active, true, at, 1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Inserted row {}", at + 1);
@@ -834,6 +847,7 @@ impl StudioState {
                 ex.meta = moved_meta;
                 shift_sheet_metadata_structural(ex, true, at, -1);
                 self.rewrite_formulas_structural(&active, true, at, -1);
+                self.rewrite_named_ranges_structural(&active, true, at, -1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Deleted row {}", at + 1);
@@ -867,6 +881,7 @@ impl StudioState {
                 ex.meta = moved_meta;
                 shift_sheet_metadata_structural(ex, false, at, 1);
                 self.rewrite_formulas_structural(&active, false, at, 1);
+                self.rewrite_named_ranges_structural(&active, false, at, 1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Inserted column {}", col_to_letters(at));
@@ -896,6 +911,7 @@ impl StudioState {
                 ex.meta = moved_meta;
                 shift_sheet_metadata_structural(ex, false, at, -1);
                 self.rewrite_formulas_structural(&active, false, at, -1);
+                self.rewrite_named_ranges_structural(&active, false, at, -1);
                 self.dirty = true;
                 self.recalc_all();
                 msg = format!("Deleted column {}", col_to_letters(at));

@@ -37,6 +37,38 @@ impl StudioState {
         }
     }
 
+    pub(super) fn rewrite_named_ranges_structural(
+        &mut self,
+        target_sheet: &str,
+        is_row: bool,
+        at: u32,
+        delta: i64,
+    ) {
+        for nr in &mut self.named_ranges {
+            let updated = rewrite_formula_refs(&nr.refers_to, target_sheet, false, is_row, at, delta);
+            if updated != nr.refers_to {
+                nr.refers_to = updated;
+            }
+        }
+        for nr in &mut self.pkg_defined_names {
+            let is_same_sheet = nr
+                .scope_sheet
+                .and_then(|idx| self.sheets_order.get(idx))
+                .is_some_and(|s| s.eq_ignore_ascii_case(target_sheet));
+            let updated = rewrite_formula_refs(
+                &nr.refers_to,
+                target_sheet,
+                is_same_sheet,
+                is_row,
+                at,
+                delta,
+            );
+            if updated != nr.refers_to {
+                nr.refers_to = updated;
+            }
+        }
+    }
+
     pub(super) fn rewrite_sheet_name_refs(&mut self, old_sheet: &str, new_sheet: &str) {
         let old_lo = old_sheet.to_lowercase();
         let new_prefix = format_sheet_prefix(new_sheet);

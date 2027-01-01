@@ -147,6 +147,7 @@ export function bindCanvasGridHandlers(q) {
         const { maxR } = sheetSelectionBounds();
         closePopups();
         state.suppressNextClick = true;
+        optimisticActive(0, hit.col, maxR, hit.col);
         runCmd("cell.select", { row: 0, col: hit.col, rowEnd: maxR, colEnd: hit.col }, { silent: true });
         return;
       }
@@ -155,6 +156,7 @@ export function bindCanvasGridHandlers(q) {
         const { maxC } = sheetSelectionBounds();
         closePopups();
         state.suppressNextClick = true;
+        optimisticActive(hit.row, 0, hit.row, maxC);
         runCmd("cell.select", { row: hit.row, col: 0, rowEnd: hit.row, colEnd: maxC }, { silent: true });
         return;
       }
@@ -200,8 +202,13 @@ export function bindCanvasGridHandlers(q) {
 
       closePopups();
       if (e.shiftKey) {
+        const sh = state.snap.activeSheet;
+        const anchor = (state.selAnchor && state.selAnchor.sheet === sh)
+          ? state.selAnchor
+          : { sheet: sh, row: state.snap.activeRow, col: state.snap.activeCol };
         state.suppressNextClick = true;
-        runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: r, colEnd: c }, { silent: true });
+        optimisticActive(anchor.row, anchor.col, r, c);
+        runCmd("cell.select", { row: anchor.row, col: anchor.col, rowEnd: r, colEnd: c }, { silent: true });
         return;
       }
 

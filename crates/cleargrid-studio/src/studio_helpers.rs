@@ -220,27 +220,9 @@ pub fn format_number_value_with_date_system(
         fmt
     };
     match mode {
-        "currency" | "$#,##0.00" => {
-            if v < 0.0 {
-                format!("-${}", format_thousands(-v, 2))
-            } else {
-                format!("${}", format_thousands(v, 2))
-            }
-        }
-        "$#,##0" => {
-            if v < 0.0 {
-                format!("-${}", format_thousands(-v, 0))
-            } else {
-                format!("${}", format_thousands(v, 0))
-            }
-        }
-        "$#,##0;($#,##0)" => {
-            if v < 0.0 {
-                format!("(${})", format_thousands(-v, 0))
-            } else {
-                format!("${}", format_thousands(v, 0))
-            }
-        }
+        "currency" | "$#,##0.00" => format_with_numfmt(v, "$#,##0.00", date1904),
+        "$#,##0" => format_with_numfmt(v, "$#,##0", date1904),
+        "$#,##0;($#,##0)" => format_with_numfmt(v, "$#,##0;($#,##0)", date1904),
         "accounting" | "_($* #,##0.00_);_($* (#,##0.00);_($* \"-\"??_);_(@_)" => {
             if v.abs() < 1e-12 {
                 "$ -".to_owned()
@@ -250,21 +232,14 @@ pub fn format_number_value_with_date_system(
                 format!("$ {}", format_thousands(v, 2))
             }
         }
-        "percent" | "0%" => format!("{:.0}%", v * 100.0),
-        "0.0%" => format!("{:.1}%", v * 100.0),
-        "percent1" | "+0.0%;-0.0%;0.0%" => {
-            let p = v * 100.0;
-            if p > 0.0001 {
-                format!("+{:.1}%", p)
-            } else {
-                format!("{:.1}%", p)
-            }
-        }
-        "percent2" | "0.00%" => format!("{:.2}%", v * 100.0),
+        "percent" | "0%" => format_with_numfmt(v, "0%", date1904),
+        "0.0%" => format_with_numfmt(v, "0.0%", date1904),
+        "percent1" | "+0.0%;-0.0%;0.0%" => format_with_numfmt(v, "+0.0%;-0.0%;0.0%", date1904),
+        "percent2" | "0.00%" => format_with_numfmt(v, "0.00%", date1904),
         "comma" | "#,##0.00" => format_thousands(v, 2),
         "number0" | "#,##0" | "#,##0;[Red]-#,##0" => format_thousands(v, 0),
-        "number2" | "0.00" => format!("{:.2}", v),
-        "integer" | "0" => format!("{:.0}", v),
+        "number2" | "0.00" => format_with_numfmt(v, "0.00", date1904),
+        "integer" | "0" => format_with_numfmt(v, "0", date1904),
         "scientific" | "0.00E+00" => format!("{:.2E}", v),
         "date" | "short_date" | "d-mmm-yy" => format_serial_date_with_system(v, date1904),
         "m/d/yyyy" => formatting_print_review::numfmt::format_value_with_date_system(
@@ -307,25 +282,25 @@ pub fn format_number_value_with_date_system(
     }
 }
 
+fn format_with_numfmt(v: f64, pattern: &str, date1904: bool) -> String {
+    formatting_print_review::numfmt::format_value_with_date_system(
+        &engine_core::CellValue::Number(v),
+        pattern,
+        date1904,
+    )
+    .text
+}
+
 pub fn format_thousands(v: f64, decimals: usize) -> String {
-    let neg = v < 0.0;
-    let abs = v.abs();
-    let raw = format!("{:.*}", decimals, abs);
-    let (int_part, frac_part) = raw.split_once('.').unwrap_or((&raw, ""));
-    let mut with_commas = String::new();
-    for (idx, ch) in int_part.chars().rev().enumerate() {
-        if idx > 0 && idx % 3 == 0 {
-            with_commas.push(',');
-        }
-        with_commas.push(ch);
+    if !v.is_finite() {
+        return "#NUM!".to_owned();
     }
-    let int_fmt: String = with_commas.chars().rev().collect();
-    let sign = if neg { "-" } else { "" };
-    if decimals > 0 {
-        format!("{}{}.{}", sign, int_fmt, frac_part)
+    let pattern = if decimals == 0 {
+        "#,##0".to_owned()
     } else {
-        format!("{}{}", sign, int_fmt)
-    }
+        format!("#,##0.{}", "0".repeat(decimals))
+    };
+    format_with_numfmt(v, &pattern, false)
 }
 
 #[allow(dead_code)]

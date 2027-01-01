@@ -6,7 +6,7 @@ import { renderRibbon } from "./modules/ribbon.js";
 import { renderGrid, drawTraceArrows } from "./modules/grid.js";
 import { scheduleCanvasDraw } from "./modules/canvas_grid.js";
 import { renderModal } from "./modules/modals.js";
-import { renderContextMenu, renderColorPopover, renderBorderPopover, renderNumFmtPopover, renderFreezePopover, renderMergePopover, renderPasteGalleryPopover } from "./modules/popovers.js";
+import { renderContextMenu, renderCtxPasteSubmenu, renderColorPopover, renderBorderPopover, renderNumFmtPopover, renderFreezePopover, renderMergePopover, renderPasteGalleryPopover } from "./modules/popovers.js";
 import { renderDvDropdown } from "./modules/data_validation.js";
 import { renderFilterPopover } from "./modules/autofilter.js";
 import { bindEvents, bindGlobalListeners } from "./modules/events.js";
@@ -86,6 +86,7 @@ function render() {
     ${state.backstage ? renderBackstage(state) : ""}
     ${renderModal()}
     ${renderContextMenu()}
+    ${renderCtxPasteSubmenu()}
     ${renderColorPopover()}
     ${renderBorderPopover()}
     ${renderNumFmtPopover()}

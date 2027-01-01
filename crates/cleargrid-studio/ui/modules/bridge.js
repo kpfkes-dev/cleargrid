@@ -12,6 +12,8 @@ export function optimisticActive(row, col, rowEnd, colEnd) {
   const rEnd = rowEnd == null ? row : rowEnd;
   const cEnd = colEnd == null ? col : colEnd;
   state.optimisticActive = { row, col, rowEnd: rEnd, colEnd: cEnd };
+  state.selAnchor = { sheet: s.activeSheet, row, col };
+  state.selFocus = { sheet: s.activeSheet, row: rEnd, col: cEnd };
   state.optimisticSeq += 1;
   s.activeRow = row;
   s.activeCol = col;
@@ -222,10 +224,24 @@ export async function executeCmd(cmd, payload, opts, callToken) {
       if (state.drawer === "pr" && !state.snap.prBranch) state.drawer = null;
       closePopups();
     }
+    if (cmd === "sheet.select" || cmd.startsWith("file.new_") || cmd === "file.open" || cmd === "home.undo" || cmd === "home.redo") {
+      state.selAnchor = null;
+      state.selFocus = null;
+    }
     if (cmd === "sheet.select") {
       closePopups();
     }
     applyThemeAndLocale();
+    if (res.data && res.data.needsConfirmation) {
+      state.unsavedConfirm = {
+        cmd,
+        payload: payload || {},
+        message: res.message || "You have unsaved changes. Save before continuing?",
+      };
+      state.modal = "unsaved_confirm";
+      render();
+      return res;
+    }
     if (res.data && res.data.validationError) {
       state.dvError = res.data.validationError;
       state.dvHelpOpen = false;

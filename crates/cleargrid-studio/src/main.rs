@@ -1080,6 +1080,72 @@ mod tests {
         assert_eq!(format_number_value(-1234.5, "custom", "#,##0.00;(#,##0.00);-"), "(1,234.50)");
         assert_eq!(format_number_value(0.0, "custom", "#,##0.00;(#,##0.00);-"), "-");
         assert_eq!(format_number_value(1234.5, "custom", "[$€-407]#,##0.00"), "€1,234.50");
+
+        // Issue #13: Excel half-away-from-zero rounding (never banker's rounding).
+        assert_eq!(format_number_value(120.5, "custom", "$#,##0"), "$121");
+        assert_eq!(format_number_value(-120.5, "custom", "$#,##0"), "-$121");
+        assert_eq!(format_number_value(-120.5, "custom", "$#,##0;($#,##0)"), "($121)");
+        assert_eq!(format_number_value(0.0125, "custom", "0.0%"), "1.3%");
+        assert_eq!(format_number_value(-0.0125, "custom", "0.0%"), "-1.3%");
+        assert_eq!(crate::studio_helpers::format_thousands(120.5, 0), "121");
+        assert_eq!(crate::studio_helpers::format_thousands(-120.5, 0), "-121");
+    }
+
+    #[test]
+    fn structural_shift_updates_filters_freeze_and_named_ranges() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        let sh = st.active_sheet.clone();
+        {
+            let ex = st.extras.get_mut(&sh).unwrap();
+            ex.freeze_rows = 2;
+            ex.freeze_cols = 3;
+            ex.filter_hidden.insert(2, ["x".to_owned()].into_iter().collect());
+            ex.filter_conditions.insert(
+                2,
+                crate::dto::FilterConditionDto {
+                    op: "gt".to_owned(),
+                    value: "10".to_owned(),
+                    value2: String::new(),
+                },
+            );
+        }
+        st.named_ranges.push(crate::dto::NamedRangeDto {
+            name: "MyRange".to_owned(),
+            refers_to: format!("{sh}!$C$2:$C$5"),
+        });
+        st.pkg_defined_names.push(engine_core::NamedRange {
+            name: "SheetLocal".to_owned(),
+            refers_to: "$C$2:$C$5".to_owned(),
+            scope_sheet: Some(0),
+        });
+
+        st.dispatch("home.insert_col", json!({ "col": 1 })).unwrap();
+        let ex = st.active_extra();
+        assert_eq!(ex.freeze_cols, 4);
+        assert!(!ex.filter_hidden.contains_key(&2));
+        assert!(ex.filter_hidden.contains_key(&3));
+        assert!(!ex.filter_conditions.contains_key(&2));
+        assert!(ex.filter_conditions.contains_key(&3));
+        assert_eq!(st.named_ranges[0].refers_to, format!("{sh}!$D$2:$D$5"));
+        assert_eq!(st.pkg_defined_names[0].refers_to, "$D$2:$D$5");
+
+        st.dispatch("home.insert_row", json!({ "row": 0 })).unwrap();
+        assert_eq!(st.active_extra().freeze_rows, 3);
+        assert_eq!(st.named_ranges[0].refers_to, format!("{sh}!$D$3:$D$6"));
+        assert_eq!(st.pkg_defined_names[0].refers_to, "$D$3:$D$6");
+
+        st.dispatch("home.delete_col", json!({ "col": 1 })).unwrap();
+        assert_eq!(st.active_extra().freeze_cols, 3);
+        assert!(st.active_extra().filter_hidden.contains_key(&2));
+        assert!(st.active_extra().filter_conditions.contains_key(&2));
+        assert_eq!(st.named_ranges[0].refers_to, format!("{sh}!$C$3:$C$6"));
+        assert_eq!(st.pkg_defined_names[0].refers_to, "$C$3:$C$6");
+
+        st.dispatch("home.delete_row", json!({ "row": 0 })).unwrap();
+        assert_eq!(st.active_extra().freeze_rows, 2);
+        assert_eq!(st.named_ranges[0].refers_to, format!("{sh}!$C$2:$C$5"));
+        assert_eq!(st.pkg_defined_names[0].refers_to, "$C$2:$C$5");
     }
 
     #[test]

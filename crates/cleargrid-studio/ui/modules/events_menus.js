@@ -112,6 +112,34 @@ export function bindMenusAndDialogs(q) {
     };
   });
 
+  // Unsaved changes confirmation modal (File -> New / Open)
+  if (state.modal === "unsaved_confirm") {
+    const discardBtn = q("btn-unsaved-discard");
+    if (discardBtn) discardBtn.onclick = async (e) => {
+      e.stopPropagation();
+      const pending = state.unsavedConfirm;
+      state.unsavedConfirm = null;
+      state.modal = null;
+      if (pending) {
+        await runCmd(pending.cmd, Object.assign({}, pending.payload, { force: true }));
+      } else {
+        render();
+      }
+    };
+    const saveBtn = q("btn-unsaved-save");
+    if (saveBtn) saveBtn.onclick = async (e) => {
+      e.stopPropagation();
+      const pending = state.unsavedConfirm;
+      state.unsavedConfirm = null;
+      state.modal = null;
+      const saveRes = await runCmd("file.save", {});
+      if (pending && saveRes && saveRes.ok && state.snap && !state.snap.dirty) {
+        await runCmd(pending.cmd, Object.assign({}, pending.payload, { force: true }));
+      } else {
+        render();
+      }
+    };
+  }
   // Generic input modal (sheet rename, row height, column width)
   if (state.modal === "input") {
     const inp = q("input-modal-inp");
@@ -257,6 +285,7 @@ export function bindMenusAndDialogs(q) {
       if (e.target === el || el.tagName === "BUTTON") {
         state.modal = null;
         if (state.inputPrompt) state.inputPrompt = null;
+        if (state.unsavedConfirm) state.unsavedConfirm = null;
         render();
       }
     };
