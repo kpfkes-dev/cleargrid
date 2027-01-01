@@ -1,0 +1,160 @@
+name: "ClearGrid PR Diff & Risk X-Ray"
+description: "Diff spreadsheet formula/value changes (.xlsx, .cgrid) and run Risk X-Ray checks in CI with zero Excel dependency."
+author: "kpfkes-dev"
+
+branding:
+  icon: "grid"
+  color: "green"
+
+inputs:
+  before:
+    description: "Path to the base/previous workbook (.xlsx or .cgrid)."
+    required: true
+  after:
+    description: "Path to the updated workbook (.xlsx or .cgrid)."
+    required: true
+  format:
+    description: "Output format: markdown, json, or text."
+    required: false
+    default: "markdown"
+  baseline:
+    description: "Optional path to a Risk X-Ray JSON baseline file."
+    required: false
+    default: ""
+  fail-on-new-risk:
+    description: "Exit 2 when unacknowledged Risk X-Ray findings are introduced."
+    required: false
+    default: "true"
+  fail-on-error:
+    description: "Exit 3 when unacknowledged error cells or formulas exist in <after>."
+    required: false
+    default: "false"
+  version:
+    description: "ClearGrid release tag to download (e.g. v0.4.2-alpha), or 'source' to build from the current checkout."
+    required: false
+    default: "v0.4.2-alpha"
+  write-summary:
+    description: "Append the report output to GITHUB_STEP_SUMMARY when running in GitHub Actions."
+    required: false
+    default: "true"
+
+outputs:
+  exit-code:
+    description: "Exit code returned by cleargrid-cli diff (0=clean, 1=error, 2=new risk, 3=error cell)."
+    value: ${{ steps.diff.outputs.exit-code }}
+  report-path:
+    description: "Path to the generated diff report file."
+    value: ${{ steps.diff.outputs.report-path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve cleargrid-cli binary
+      id: cli
+      shell: bash
+      env:
+        CG_VERSION: ${{ inputs.version }}
+        CG_RUNNER_OS: ${{ runner.os }}
+        CG_RUNNER_ARCH: ${{ runner.arch }}
+      run: |
+        set -euo pipefail
+        if [ "$CG_VERSION" = "source" ]; then
+          cargo build --release -p cleargrid-cli --locked
+          if [ "$CG_RUNNER_OS" = "Windows" ]; then
+            echo "bin=target/release/cleargrid-cli.exe" >> "$GITHUB_OUTPUT"
+          else
+            echo "bin=target/release/cleargrid-cli" >> "$GITHUB_OUTPUT"
+          fi
+          exit 0
+        fi
+
+        case "${CG_RUNNER_OS}-${CG_RUNNER_ARCH}" in
+          Linux-X64)
+            target="x86_64-unknown-linux-gnu"
+            asset="cleargrid-cli-${target}"
+            ;;
+          macOS-ARM64)
+            target="aarch64-apple-darwin"
+            asset="cleargrid-cli-${target}"
+            ;;
+          macOS-X64)
+            target="x86_64-apple-darwin"
+            asset="cleargrid-cli-${target}"
+            ;;
+          Windows-X64)
+            target="x86_64-pc-windows-msvc"
+            asset="cleargrid-cli-${target}.exe"
+            ;;
+          *)
+            echo "::error::Unsupported runner platform: ${CG_RUNNER_OS}-${CG_RUNNER_ARCH}"
+            exit 1
+            ;;
+        esac
+
+        bin_dir="${RUNNER_TEMP}/cleargrid-cli-${CG_VERSION}"
+        mkdir -p "$bin_dir"
+        base_url="https://github.com/kpfkes-dev/cleargrid/releases/download/${CG_VERSION}"
+        checksum_file="${bin_dir}/checksums-${target}.sha256"
+        bin_path="${bin_dir}/${asset}"
+
+        curl -fsSL -o "$bin_path" "${base_url}/${asset}"
+        curl -fsSL -o "$checksum_file" "${base_url}/checksums-${target}.sha256"
+
+        expected="$(grep -E "[[:space:]]\*?${asset}\$" "$checksum_file" | awk '{print $1}' | head -n1)"
+        if [ -z "$expected" ]; then
+          echo "::error::Checksum entry for ${asset} not found in checksums-${target}.sha256"
+          exit 1
+        fi
+
+        if command -v sha256sum >/dev/null 2>&1; then
+          actual="$(sha256sum "$bin_path" | awk '{print $1}')"
+        else
+          actual="$(shasum -a 256 "$bin_path" | awk '{print $1}')"
+        fi
+
+        if [ "$actual" != "$expected" ]; then
+          echo "::error::SHA-256 mismatch for ${asset}: expected ${expected}, got ${actual}"
+          exit 1
+        fi
+
+        chmod +x "$bin_path"
+        echo "bin=${bin_path}" >> "$GITHUB_OUTPUT"
+
+    - name: Run ClearGrid diff and Risk X-Ray
+      id: diff
+      shell: bash
+      env:
+        CG_BIN: ${{ steps.cli.outputs.bin }}
+        CG_BEFORE: ${{ inputs.before }}
+        CG_AFTER: ${{ inputs.after }}
+        CG_FORMAT: ${{ inputs.format }}
+        CG_BASELINE: ${{ inputs.baseline }}
+        CG_FAIL_RISK: ${{ inputs.fail-on-new-risk }}
+        CG_FAIL_ERROR: ${{ inputs.fail-on-error }}
+        CG_WRITE_SUMMARY: ${{ inputs.write-summary }}
+      run: |
+        set -uo pipefail
+        report_path="${RUNNER_TEMP}/cleargrid-diff-report.txt"
+        args=(diff "$CG_BEFORE" "$CG_AFTER" --format "$CG_FORMAT")
+
+        if [ -n "$CG_BASELINE" ]; then
+          args+=(--baseline "$CG_BASELINE")
+        fi
+        if [ "$CG_FAIL_RISK" = "true" ]; then
+          args+=(--fail-on-new-risk)
+        fi
+        if [ "$CG_FAIL_ERROR" = "true" ]; then
+          args+=(--fail-on-error)
+        fi
+
+        "$CG_BIN" "${args[@]}" > "$report_path"
+        code=$?
+
+        echo "exit-code=${code}" >> "$GITHUB_OUTPUT"
+        echo "report-path=${report_path}" >> "$GITHUB_OUTPUT"
+
+        if [ "$CG_WRITE_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat "$report_path" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        cat "$report_path"
+        exit "$code"

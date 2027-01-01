@@ -1451,9 +1451,16 @@ fn days360_exact(start: f64, end: f64, euro: bool, date_1904: bool) -> Result<f6
 }
 
 fn current_excel_serial(include_time: bool, date_1904: bool) -> f64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let dur = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    let secs = dur.as_secs_f64();
+    #[cfg(not(target_arch = "wasm32"))]
+    let secs = {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs_f64()
+    };
+    #[cfg(target_arch = "wasm32")]
+    let secs = 0.0_f64;
     // 1970-01-01 = Excel serial 25569 (1900 date system with slot 60)
     let mut serial = 25_569.0 + secs / 86_400.0;
     if date_1904 {
@@ -1464,17 +1471,22 @@ fn current_excel_serial(include_time: bool, date_1904: bool) -> f64 {
 
 fn next_rand_f64() -> f64 {
     use std::cell::Cell;
-    use std::time::{SystemTime, UNIX_EPOCH};
     thread_local! {
         static RNG_STATE: Cell<u64> = const { Cell::new(0) };
     }
     RNG_STATE.with(|cell| {
         let mut s = cell.get();
         if s == 0 {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_nanos() as u64)
-                .unwrap_or(0x9E37_79B9_7F4A_7C15);
+            #[cfg(not(target_arch = "wasm32"))]
+            let nanos = {
+                use std::time::{SystemTime, UNIX_EPOCH};
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(0x9E37_79B9_7F4A_7C15)
+            };
+            #[cfg(target_arch = "wasm32")]
+            let nanos = 0x9E37_79B9_7F4A_7C15_u64;
             s = nanos ^ ((&s as *const u64) as usize as u64).rotate_left(17) ^ 0xA076_1D64_78BD_642F;
             if s == 0 { s = 0x517C_C1B7_2722_0A95; }
         }

@@ -17,11 +17,15 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Run ClearGrid diff with Risk X-Ray baseline
-        run: |
-          cargo build --release -p cleargrid-cli --locked
-          ./target/release/cleargrid-cli diff \
-            model.prev.xlsx model.xlsx \
-            --format markdown \
-            --baseline ci/risk-baseline.json \
-            --fail-on-new-risk >> "$GITHUB_STEP_SUMMARY"
+      - name: Extract previous workbook version
+        run: git show "HEAD^:model.xlsx" > /tmp/model.prev.xlsx
+
+      - name: Diff workbook and run Risk X-Ray
+        uses: kpfkes-dev/cleargrid@main # switch to next release tag after v0.4.2-alpha
+        with:
+          before: /tmp/model.prev.xlsx
+          after: model.xlsx
+          format: markdown
+          baseline: ci/risk-baseline.json
+          fail-on-new-risk: "true"
+          fail-on-error: "false"

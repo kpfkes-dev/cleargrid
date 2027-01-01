@@ -2,15 +2,19 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use engine_core::{
-    CellCoord, CellError, CellRange1, CellValue, DateSystem, NamedRange, Row1, TableDef, Workbook,
-    MAX_COLS, MAX_ROWS,
+    CellCoord, CellError, CellRange1, CellValue, Col1, DateSystem, NamedRange, Row1, TableDef,
+    Workbook, MAX_COLS, MAX_ROWS,
 };
 use formula_parser::{parse_formula, BinaryOp, Expr, ParseError, SheetPrefix};
 
-use crate::eval::{eval_arg_expr, eval_expr, parse_whole_col_ref, EvalContext, FunctionHandler};
+use crate::eval::{
+    eval_arg_expr, eval_expr, parse_whole_col_ref, parse_whole_row_ref, EvalContext,
+    FunctionHandler,
+};
 
 /// Built-in volatile functions (ASCII case-insensitive).
 pub const VOLATILE_FUNCTIONS: &[&str] = &[
@@ -59,6 +63,8 @@ pub struct CalcReport {
     pub evaluated: usize,
     pub cycles: Vec<CellKey>,
     pub iterations_run: usize,
+    /// Human-readable calculation diagnostics (e.g., circular references when `iterative == false`).
+    pub diagnostics: Vec<String>,
 }
 
 /// Performance and dependency metrics for a single cell (Recalc Heatmap).
@@ -118,6 +124,7 @@ pub struct CalcEngine {
     spill_owned: BTreeMap<CellKey, Vec<CellKey>>,
     spill_owner: BTreeMap<CellKey, CellKey>,
     spill_blocked: BTreeSet<CellKey>,
+    last_cycles: Vec<CellKey>,
 }
 
 struct GraphEvalCtx<'a> {
@@ -169,6 +176,12 @@ impl<'a> EvalContext for GraphEvalCtx<'a> {
         let val = eval_arg_expr(&ast, self);
         self.name_stack.borrow_mut().pop();
         Some(val)
+    }
+
+    fn get_name_formula(&self, name: &str, sheet: usize) -> Option<String> {
+        self.workbook
+            .resolve_name(name, sheet)
+            .map(|def| def.refers_to.clone())
     }
 
     fn is_date_1904(&self) -> bool {
@@ -249,7 +262,13 @@ impl CalcEngine {
             spill_owned: BTreeMap::new(),
             spill_owner: BTreeMap::new(),
             spill_blocked: BTreeSet::new(),
+            last_cycles: Vec::new(),
         }
+    }
+
+    /// Returns the cells involved in (or blocked by) circular references from the last recalculate.
+    pub fn last_cycles(&self) -> &[CellKey] {
+        &self.last_cycles
     }
 
     pub fn define_name(&mut self, def: NamedRange) -> Result<Option<NamedRange>, String> {
@@ -734,6 +753,7 @@ impl CalcEngine {
 
         if !remaining.is_empty() {
             if self.config.iterative {
+                self.last_cycles.clear();
                 for iter in 0..self.config.max_iter {
                     report.iterations_run = iter + 1;
                     let mut max_delta = 0.0_f64;
@@ -757,8 +777,25 @@ impl CalcEngine {
                     }
                 }
             } else {
+                let labels: Vec<String> = remaining
+                    .iter()
+                    .map(|k| {
+                        let sheet_name = self
+                            .workbook
+                            .sheet(k.sheet)
+                            .map_or("Sheet", |s| s.name.as_str());
+                        format!("{sheet_name}!{}", k.coord.format_a1())
+                    })
+                    .collect();
+                report.diagnostics.push(format!(
+                    "circular reference detected while iterative calculation is disabled: {}",
+                    labels.join(", ")
+                ));
+                self.last_cycles = remaining.clone();
                 report.cycles = remaining;
             }
+        } else {
+            self.last_cycles.clear();
         }
 
         report
@@ -771,6 +808,7 @@ impl CalcEngine {
         };
         *self.eval_counts.entry(key).or_insert(0) += 1;
 
+        #[cfg(not(target_arch = "wasm32"))]
         let t0 = Instant::now();
         let val = {
             let ctx = GraphEvalCtx {
@@ -802,7 +840,10 @@ impl CalcEngine {
                 eval_expr(&ast, &ctx)
             }
         };
+        #[cfg(not(target_arch = "wasm32"))]
         let elapsed_us = t0.elapsed().as_micros() as u64;
+        #[cfg(target_arch = "wasm32")]
+        let elapsed_us = 0u64;
         self.eval_durations_us.insert(key, elapsed_us);
 
         self.clear_spill_for_anchor(key);
@@ -1104,6 +1145,36 @@ fn has_special_higher_order_syntax(raw: &str) -> bool {
     MARKERS.iter().any(|m| upper.contains(m))
 }
 
+fn parse_whole_row_range(
+    left: &Expr,
+    right: &Expr,
+    active_sheet: usize,
+    wb: &Workbook,
+) -> Option<(usize, CellRange1)> {
+    fn endpoint(e: &Expr) -> Option<(&Option<SheetPrefix>, Row1)> {
+        match e {
+            Expr::Number(n)
+                if n.is_finite()
+                    && n.fract() == 0.0
+                    && *n >= 1.0
+                    && *n <= f64::from(MAX_ROWS) =>
+            {
+                Some((&None, Row1::new(*n as u32).ok()?))
+            }
+            Expr::Name { sheet, name } => Some((sheet, parse_whole_row_ref(name)?)),
+            _ => None,
+        }
+    }
+    let (ls, lr) = endpoint(left)?;
+    let (_, rr) = endpoint(right)?;
+    let target = match ls {
+        None => Some(active_sheet),
+        Some(SheetPrefix::Single(name)) => wb.find_sheet(name),
+        Some(SheetPrefix::Range3D { .. }) => None,
+    }?;
+    Some((target, CellRange1::new(lr, Col1::MIN, rr, Col1::MAX)))
+}
+
 fn collect_whole_col_ranges(
     expr: &Expr,
     active_sheet: usize,
@@ -1114,8 +1185,8 @@ fn collect_whole_col_ranges(
     while let Some(node) = stack.pop() {
         match node {
             Expr::Binary { op, left, right } => {
-                if matches!(op, BinaryOp::Range)
-                    && let (
+                if matches!(op, BinaryOp::Range) {
+                    if let (
                         Expr::Name {
                             sheet: ls,
                             name: ln,
@@ -1124,17 +1195,22 @@ fn collect_whole_col_ranges(
                     ) = (left.as_ref(), right.as_ref())
                         && let (Some(lc), Some(rc)) =
                             (parse_whole_col_ref(ln), parse_whole_col_ref(rn))
-                        {
-                            let target = match ls {
-                                None => Some(active_sheet),
-                                Some(SheetPrefix::Single(name)) => wb.find_sheet(name),
-                                Some(SheetPrefix::Range3D { .. }) => None,
-                            };
-                            if let Some(sh_idx) = target {
-                                out.push((sh_idx, CellRange1::new(Row1::MIN, lc, Row1::MAX, rc)));
-                            }
-                            continue;
+                    {
+                        let target = match ls {
+                            None => Some(active_sheet),
+                            Some(SheetPrefix::Single(name)) => wb.find_sheet(name),
+                            Some(SheetPrefix::Range3D { .. }) => None,
+                        };
+                        if let Some(sh_idx) = target {
+                            out.push((sh_idx, CellRange1::new(Row1::MIN, lc, Row1::MAX, rc)));
                         }
+                        continue;
+                    }
+                    if let Some(pair) = parse_whole_row_range(left, right, active_sheet, wb) {
+                        out.push(pair);
+                        continue;
+                    }
+                }
                 stack.push(left);
                 stack.push(right);
             }
@@ -1229,8 +1305,8 @@ fn collect_precedents_inner(
             }
             Expr::Unary { expr, .. } => stack.push(expr),
             Expr::Binary { op, left, right } => {
-                if matches!(op, BinaryOp::Range)
-                    && let (
+                if matches!(op, BinaryOp::Range) {
+                    if let (
                         Expr::Name {
                             sheet: ls,
                             name: ln,
@@ -1239,22 +1315,33 @@ fn collect_precedents_inner(
                     ) = (left.as_ref(), right.as_ref())
                         && let (Some(lc), Some(rc)) =
                             (parse_whole_col_ref(ln), parse_whole_col_ref(rn))
-                        {
-                            let target = match ls {
-                                None => Some(active_sheet),
-                                Some(SheetPrefix::Single(name)) => wb.find_sheet(name),
-                                Some(SheetPrefix::Range3D { .. }) => None,
-                            };
-                            if let Some(sh_idx) = target {
-                                let range = CellRange1::new(Row1::MIN, lc, Row1::MAX, rc);
-                                if let Some(sh) = wb.sheet(sh_idx) {
-                                    for (coord, _) in sh.cells_in_range(range) {
-                                        out.insert(CellKey::new(sh_idx, coord));
-                                    }
+                    {
+                        let target = match ls {
+                            None => Some(active_sheet),
+                            Some(SheetPrefix::Single(name)) => wb.find_sheet(name),
+                            Some(SheetPrefix::Range3D { .. }) => None,
+                        };
+                        if let Some(sh_idx) = target {
+                            let range = CellRange1::new(Row1::MIN, lc, Row1::MAX, rc);
+                            if let Some(sh) = wb.sheet(sh_idx) {
+                                for (coord, _) in sh.cells_in_range(range) {
+                                    out.insert(CellKey::new(sh_idx, coord));
                                 }
                             }
-                            continue;
                         }
+                        continue;
+                    }
+                    if let Some((sh_idx, range)) =
+                        parse_whole_row_range(left, right, active_sheet, wb)
+                    {
+                        if let Some(sh) = wb.sheet(sh_idx) {
+                            for (coord, _) in sh.cells_in_range(range) {
+                                out.insert(CellKey::new(sh_idx, coord));
+                            }
+                        }
+                        continue;
+                    }
+                }
                 stack.push(left);
                 stack.push(right);
             }

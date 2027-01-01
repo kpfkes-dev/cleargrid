@@ -170,7 +170,9 @@ impl Parser {
 
     fn parse_intersect(&mut self) -> Result<Expr, ParseError> {
         let mut left = self.parse_range()?;
-        while self.peek().preceded_by_space && can_start_ref_operand(&self.peek().kind) {
+        while self.peek().preceded_by_space
+            && can_start_ref_operand(&self.peek().kind, &self.peek_at(1).kind)
+        {
             let right = self.parse_range()?;
             left = Expr::Binary {
                 op: BinaryOp::Intersect,
@@ -411,6 +413,14 @@ impl Parser {
                     })
                 }
             }
+            TokenKind::Number(n)
+                if is_valid_row_number(n) && matches!(self.peek().kind, TokenKind::Colon) =>
+            {
+                Ok(Expr::Name {
+                    sheet: Some(sheet),
+                    name: format!("{}", n as u32),
+                })
+            }
             TokenKind::Error(e) => Ok(Expr::Error(e)),
             other => Err(ParseError::Syntax(format!(
                 "expected cell ref or name after '!', found {other:?}"
@@ -511,9 +521,16 @@ impl Parser {
     }
 }
 
-fn can_start_ref_operand(kind: &TokenKind) -> bool {
+fn is_valid_row_number(n: f64) -> bool {
+    n.is_finite() && n.fract() == 0.0 && n >= 1.0 && n <= f64::from(engine_core::MAX_ROWS)
+}
+
+fn can_start_ref_operand(kind: &TokenKind, next: &TokenKind) -> bool {
     matches!(
         kind,
-        TokenKind::Ident(_) | TokenKind::QuotedSheet(_) | TokenKind::LParen | TokenKind::StructuredSpec(_)
-    )
+        TokenKind::Ident(_)
+            | TokenKind::QuotedSheet(_)
+            | TokenKind::LParen
+            | TokenKind::StructuredSpec(_)
+    ) || matches!((kind, next), (TokenKind::Number(n), TokenKind::Colon) if is_valid_row_number(*n))
 }

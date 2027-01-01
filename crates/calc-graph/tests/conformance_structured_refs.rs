@@ -104,8 +104,8 @@ fn structured_table_refs_resolve_columns_sections_and_this_row() {
     let f_missing_tbl = CellKey::new(s1, coord(7, 1));
     let f_missing_col = CellKey::new(s1, coord(8, 1));
     let f_row_fn = CellKey::new(s1, coord(9, 1));
-    let f_col_fn = CellKey::new(s1, coord(10, 1));
-    let f_isref = CellKey::new(s1, coord(11, 1));
+    let f_col_fn = CellKey::new(s1, coord(9, 2));
+    let f_isref = CellKey::new(s1, coord(9, 3));
 
     // [@Column] inside data row 3 (col 4 = outside table, same sheet & data row)
     let f_this_row = CellKey::new(s0, coord(3, 4));
@@ -137,6 +137,8 @@ fn structured_table_refs_resolve_columns_sections_and_this_row() {
     assert_eq!(engine.get_value(f_missing_tbl), CellValue::Error(CellError::Ref));
     assert_eq!(engine.get_value(f_missing_col), CellValue::Error(CellError::Ref));
     assert_eq!(engine.get_value(f_row_fn), CellValue::number(2.0));
+    assert_eq!(engine.get_value(CellKey::new(s1, coord(10, 1))), CellValue::number(3.0));
+    assert_eq!(engine.get_value(CellKey::new(s1, coord(11, 1))), CellValue::number(4.0));
     assert_eq!(engine.get_value(f_col_fn), CellValue::number(3.0));
     assert_eq!(engine.get_value(f_isref), CellValue::Bool(true));
     assert_eq!(engine.get_value(f_this_row), CellValue::number(100.0));
