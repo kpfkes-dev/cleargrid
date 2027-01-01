@@ -181,13 +181,23 @@ function renderSelectionFast() {
   const s = state.snap;
   syncFormulaBar(s);
   const statusChanged = patchSlot("cg-status", "status", buildStatusBarHtml(s));
+  // Ensure closed popups/context menus (incl. Paste Special submenu) are removed from DOM immediately.
+  const overlaysChanged = patchSlot("cg-overlays", "overlays", buildOverlaysHtml(s));
   const gs = document.getElementById("grid-scroll");
   if (gs) {
     gs.className = `grid-container ${state.borderDrawMode ? `border-mode-${state.borderDrawMode}` : ""}`;
   }
-  if (statusChanged) bindEvents({ selectionOnly: true });
+  if (overlaysChanged) bindEvents();
+  else if (statusChanged) bindEvents({ selectionOnly: true });
   drawCanvasGrid();
   drawTraceArrows();
+}
+
+function syncOverlaysOnly() {
+  if (!state.snap || !shellMounted) return;
+  if (patchSlot("cg-overlays", "overlays", buildOverlaysHtml(state.snap))) {
+    bindEvents();
+  }
 }
 
 function render() {
@@ -265,6 +275,7 @@ function render() {
 
 ui.render = render;
 ui.renderSelection = renderSelectionFast;
+ui.syncOverlays = syncOverlaysOnly;
 ui.drawTraceArrows = drawTraceArrows;
 ui.scheduleCanvasDraw = scheduleCanvasDraw;
 bindGlobalListeners();

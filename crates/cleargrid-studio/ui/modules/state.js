@@ -16,6 +16,7 @@ export const invoke = (cmd, args) => {
 // Registered by app.js entrypoint to keep the module dependency graph strictly acyclic.
 export const ui = {
   render: () => {},
+  syncOverlays: () => {},
   drawTraceArrows: () => {},
   scheduleCanvasDraw: () => {},
   flushPendingEdit: () => {},

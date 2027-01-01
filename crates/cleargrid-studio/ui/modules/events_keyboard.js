@@ -143,7 +143,7 @@ export function bindGlobalKeyboard() {
     if (e.key === "Escape") {
       if (state.editing) { cancelInlineEdit(); return; }
       if (state.fnAc) { cancelFnAc(); return; }
-      if (state.ctxMenu || state.colorPop || state.borderPop || state.borderSubmenu || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.filterPop || state.sheetListOpen) { closePopups(); render(); return; }
+      if (state.ctxMenu || state.ctxPasteSub || state.colorPop || state.borderPop || state.borderSubmenu || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.filterPop || state.sheetListOpen) { closePopups(); render(); return; }
       if (state.borderDrawMode) { state.borderDrawMode = null; state.borderDrawDrag = null; render(); return; }
       if (state.copyRange || state.cutMode) {
         const wasCut = !!state.cutMode;

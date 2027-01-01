@@ -259,6 +259,11 @@ export function bindScrollOnce(q) {
     }
     state.gridScrollTop = gs.scrollTop;
     state.gridScrollLeft = gs.scrollLeft;
+    if (state.ctxMenu || state.ctxPasteSub || state.filterPop || state.dvPop) {
+      closePopups();
+      if (typeof ui.syncOverlays === "function") ui.syncOverlays();
+      else render();
+    }
     const rulerTopMove = document.getElementById("ruler-top-inner");
     if (rulerTopMove) rulerTopMove.style.transform = `translateX(-${gs.scrollLeft}px)`;
     const rulerLeftMove = document.getElementById("ruler-left-inner");
@@ -526,7 +531,7 @@ export function bindGlobalListeners() {
   });
 
 document.addEventListener("click", (e) => {
-  if ((state.filterPop || state.ctxMenu || state.colorPop || state.borderPop || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.sheetListOpen) &&
+  if ((state.filterPop || state.ctxMenu || state.ctxPasteSub || state.colorPop || state.borderPop || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.sheetListOpen) &&
       !e.target.closest(".color-pop") &&
       !e.target.closest(".filter-pop") &&
       !e.target.closest(".flt-submenu") &&

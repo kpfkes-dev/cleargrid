@@ -244,3 +244,24 @@ test("Ctrl+H opens Find & Replace modal", () => {
   assert.equal(prevented, true);
   assert.equal(state.modal, "find");
 });
+
+test("left click on canvas closes context menu & paste submenu and syncs overlays", async () => {
+  const { bindCanvasGridHandlers } = await import("../modules/events_canvas.js");
+  bindCanvasGridHandlers((id) => documentMock.getElementById(id));
+  state.snap = makeSnapshot();
+  state.ctxMenu = { x: 100, y: 100 };
+  state.ctxPasteSub = true;
+  let synced = 0;
+  ui.syncOverlays = () => { synced += 1; };
+  canvas.dispatch("mousedown", {
+    button: 0,
+    clientX: 120,
+    clientY: 60,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  assert.equal(state.ctxMenu, null, "ctxMenu must close on left-click on canvas");
+  assert.equal(state.ctxPasteSub, false, "ctxPasteSub must close on left-click on canvas");
+  assert.equal(synced, 1, "syncOverlays must be called to remove menu from DOM");
+  windowTarget.dispatch("mouseup", {});
+});

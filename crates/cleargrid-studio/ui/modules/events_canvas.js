@@ -128,6 +128,16 @@ export function bindCanvasGridHandlers(q) {
 
     canvas.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
+      const hadPopup = !!(
+        state.ctxMenu || state.ctxPasteSub || state.filterPop || state.dvPop ||
+        state.colorPop || state.borderPop || state.numFmtPop || state.freezePop ||
+        state.mergePop || state.pastePop || state.sheetListOpen
+      );
+      if (hadPopup) {
+        closePopups();
+        if (typeof ui.syncOverlays === "function") ui.syncOverlays();
+        else render();
+      }
       const hit = hitTestCanvas(e.clientX, e.clientY);
       if (!hit) return;
 
