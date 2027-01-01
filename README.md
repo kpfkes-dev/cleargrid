@@ -30,11 +30,11 @@
 </p>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/workbook_dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/workbook_light.png">
-    <img src="docs/screenshots/workbook_light.png" alt="ClearGrid Studio workbook view" width="960">
-  </picture>
+  <a href="https://github.com/kpfkes-dev/cleargrid/releases/download/v0.4.2-alpha/cleargrid-launch.mp4">
+    <img src="docs/media/readme-launch-video-poster.webp" alt="ClearGrid v0.4.2-alpha launch demo: Risk X-Ray, step debugger, .cgrid diff, and MCP (39s, 1080p60)" width="960">
+  </a>
+  <br>
+  <sub><a href="https://github.com/kpfkes-dev/cleargrid/releases/download/v0.4.2-alpha/cleargrid-launch.mp4">Launch demo video</a> (0:39, 1080p60, audio) · downloads 33.0 MiB MP4 from <code>v0.4.2-alpha</code> release</sub>
 </p>
 
 ---
