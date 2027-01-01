@@ -29,13 +29,10 @@
   <a href="https://github.com/kpfkes-dev/cleargrid/issues">Issues</a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/kpfkes-dev/cleargrid/releases/download/v0.4.2-alpha/cleargrid-launch.mp4">
-    <img src="docs/media/readme-launch-video-poster.webp" alt="ClearGrid v0.4.2-alpha launch demo: Risk X-Ray, step debugger, .cgrid diff, and MCP (39s, 1080p60)" width="960">
-  </a>
-  <br>
-  <sub><a href="https://github.com/kpfkes-dev/cleargrid/releases/download/v0.4.2-alpha/cleargrid-launch.mp4">Launch demo video</a> (0:39, 1080p60, audio) · downloads 33.0 MiB MP4 from <code>v0.4.2-alpha</code> release</sub>
-</p>
+
+
+https://github.com/user-attachments/assets/d18cdc1f-a962-4de6-acd4-5fb2fe4303d5
+
 
 ---
 
