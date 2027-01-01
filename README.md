@@ -29,13 +29,10 @@
   <a href="https://github.com/kpfkes-dev/cleargrid/issues">Issues</a>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/workbook_dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/workbook_light.png">
-    <img src="docs/screenshots/workbook_light.png" alt="ClearGrid Studio workbook view" width="960">
-  </picture>
-</p>
+
+
+https://github.com/user-attachments/assets/d18cdc1f-a962-4de6-acd4-5fb2fe4303d5
+
 
 ---
 
