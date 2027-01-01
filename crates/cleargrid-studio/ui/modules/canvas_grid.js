@@ -4,7 +4,7 @@ import { activeFormulaHighlightText, extractFormulaRefRanges } from "./formula.j
 import {
   MAX_SIZER_PX,
   readThemeTokens,
-  invalidateCanvasCache,
+  invalidateCanvasCache as invalidateGeometryCache,
   buildGeometry,
   getGridGeometry,
   getCellViewportRect,
@@ -13,16 +13,25 @@ import {
   getFillHandleRect,
   hitTestCanvas,
 } from "./canvas_geometry.js";
-import { drawQuadrant, drawHeaders, drawDvButton } from "./canvas_paint.js";
+import { drawQuadrant, drawHeaders, drawDvButton, setTextWidthCacheScale, clearTextWidthCache } from "./canvas_paint.js";
 
 export {
   readThemeTokens,
-  invalidateCanvasCache,
   getGridGeometry,
   getCellViewportRect,
   scrollCellIntoView,
   hitTestCanvas,
 };
+
+let cachedBorderSpecCache = new Map();
+let cachedBorderGeo = null;
+
+export function invalidateCanvasCache() {
+  cachedBorderSpecCache.clear();
+  cachedBorderGeo = null;
+  clearTextWidthCache();
+  invalidateGeometryCache();
+}
 
 let rafId = 0;
 let lastFrameMs = 0;
@@ -114,6 +123,11 @@ export function drawCanvasGrid() {
 
   const g = buildGeometry(s);
   const tokens = readThemeTokens();
+  setTextWidthCacheScale(g.scale);
+  if (cachedBorderGeo !== g) {
+    cachedBorderSpecCache.clear();
+    cachedBorderGeo = g;
+  }
 
   const sizer = document.getElementById("grid-sizer");
   if (sizer) {
@@ -157,7 +171,7 @@ export function drawCanvasGrid() {
   }
 
   const ctxInfo = {
-    borderSpecCache: new Map(),
+    borderSpecCache: cachedBorderSpecCache,
     hlRanges: extractFormulaRefRanges(activeFormulaHighlightText()),
     fillPreview: state.fillPreviewRange || null,
     borderPreview: state.borderDrawDrag

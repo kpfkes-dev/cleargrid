@@ -143,7 +143,7 @@ export function bindGlobalKeyboard() {
     if (e.key === "Escape") {
       if (state.editing) { cancelInlineEdit(); return; }
       if (state.fnAc) { cancelFnAc(); return; }
-      if (state.ctxMenu || state.colorPop || state.borderPop || state.borderSubmenu || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.filterPop || state.sheetListOpen) { closePopups(); render(); return; }
+      if (state.ctxMenu || state.ctxPasteSub || state.colorPop || state.borderPop || state.borderSubmenu || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.filterPop || state.sheetListOpen) { closePopups(); render(); return; }
       if (state.borderDrawMode) { state.borderDrawMode = null; state.borderDrawDrag = null; render(); return; }
       if (state.copyRange || state.cutMode) {
         const wasCut = !!state.cutMode;
@@ -166,6 +166,7 @@ export function bindGlobalKeyboard() {
     // Never intercept app/grid shortcuts while a modal or Backstage is open.
     if (state.backstage || state.modal) return;
     if (mod && keyLower === "f") { e.preventDefault(); state.modal = "find"; render(); return; }
+    if (mod && keyLower === "h") { e.preventDefault(); state.modal = "find"; render(); const ri = document.getElementById("repl-inp"); if (ri) ri.focus(); return; }
     if (mod && e.key === "1") { e.preventDefault(); openFormatCellsModal("Number"); return; }
     if (mod && keyLower === "s") { e.preventDefault(); runCmd("file.save", {}); return; }
     if (mod && keyLower === "o") { e.preventDefault(); runCmd("file.open", {}); return; }

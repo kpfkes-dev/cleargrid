@@ -468,11 +468,8 @@ impl StudioState {
                 let (Some(t_rc), Some(c_rc)) = (parse_a1(target_addr), parse_a1(changing_addr)) else {
                     return Some(Err("Invalid cell reference for Goal Seek".to_owned()));
                 };
-                let prev_dirty = self.dirty;
-                let prev_rev = self.edit_rev;
-                let prev_redo = self.redo_stack.clone();
-                self.push_undo();
-                let orig = self.active_extra().raw_cells.get(&c_rc).cloned().unwrap_or_else(|| "0".to_owned());
+                let prev_raw_opt = self.active_extra().raw_cells.get(&c_rc).cloned();
+                let orig = prev_raw_opt.clone().unwrap_or_else(|| "0".to_owned());
                 let x0 = orig.parse::<f64>().unwrap_or(0.0);
                 let eval_at = |x: f64| -> f64 {
                     self.active_extra_mut().raw_cells.insert(c_rc, format!("{}", x));
@@ -486,26 +483,30 @@ impl StudioState {
                 match sol {
                     Ok(res) if res.is_finite() => {
                         let rounded = (res * 10000.0).round() / 10000.0;
-                        self.active_extra_mut().raw_cells.insert(c_rc, format!("{}", rounded));
-                        self.dirty = true;
+                        let next_str = format!("{}", rounded);
+                        self.active_extra_mut().raw_cells.insert(c_rc, next_str.clone());
+                        let sheet = self.active_sheet.clone();
+                        self.push_cell_delta(
+                            sheet,
+                            vec![(c_rc, prev_raw_opt, Some(next_str))],
+                            Vec::new(),
+                        );
                         self.recalc_all();
                         msg = format!("Goal Seek converged: {} = {}", changing_addr, rounded);
                     }
                     Ok(_) => {
-                        self.active_extra_mut().raw_cells.insert(c_rc, orig);
-                        self.undo_stack.pop_back();
-                        self.redo_stack = prev_redo;
-                        self.edit_rev = prev_rev;
-                        self.dirty = prev_dirty;
+                        match prev_raw_opt {
+                            Some(v) => { self.active_extra_mut().raw_cells.insert(c_rc, v); }
+                            None => { self.active_extra_mut().raw_cells.remove(&c_rc); }
+                        }
                         self.recalc_all();
                         return Some(Err("Goal Seek failed: non-finite solution".to_owned()));
                     }
                     Err(e) => {
-                        self.active_extra_mut().raw_cells.insert(c_rc, orig);
-                        self.undo_stack.pop_back();
-                        self.redo_stack = prev_redo;
-                        self.edit_rev = prev_rev;
-                        self.dirty = prev_dirty;
+                        match prev_raw_opt {
+                            Some(v) => { self.active_extra_mut().raw_cells.insert(c_rc, v); }
+                            None => { self.active_extra_mut().raw_cells.remove(&c_rc); }
+                        }
                         self.recalc_all();
                         return Some(Err(format!("Goal Seek failed: {:?}", e)));
                     }

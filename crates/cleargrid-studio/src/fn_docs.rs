@@ -2,9 +2,7 @@
 
 use crate::dto::FnEntryDto;
 
-#[allow(dead_code)]
-#[path = "../../cleargrid-desktop/src/fn_catalog.rs"]
-pub mod fn_catalog;
+pub use functions_core::fn_catalog;
 
 pub fn fn_doc(name: &str, category: &str) -> (&'static str, &'static str) {
     match name {

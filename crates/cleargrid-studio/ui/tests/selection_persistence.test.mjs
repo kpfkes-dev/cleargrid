@@ -109,6 +109,36 @@ state.suppressGridClickTimer = null;
 
 const commands = [];
 windowTarget.__CG_MOCK_INVOKE__ = async (invokeCmd, args) => {
+  if (invokeCmd === "select_cell") {
+    const payload = args.payload || {};
+    commands.push({ cmd: "cell.select", payload: { ...payload } });
+    const row = Number.isInteger(payload.row) ? payload.row : snap.activeRow;
+    const col = Number.isInteger(payload.col) ? payload.col : snap.activeCol;
+    const rowEnd = Number.isInteger(payload.rowEnd) ? payload.rowEnd : row;
+    const colEnd = Number.isInteger(payload.colEnd) ? payload.colEnd : col;
+    snap.activeRow = row;
+    snap.activeCol = col;
+    snap.selR0 = Math.min(row, rowEnd);
+    snap.selR1 = Math.max(row, rowEnd);
+    snap.selC0 = Math.min(col, colEnd);
+    snap.selC1 = Math.max(col, colEnd);
+    return {
+      activeSheet: snap.activeSheet,
+      activeRow: snap.activeRow,
+      activeCol: snap.activeCol,
+      activeAddr: "A1",
+      selR0: snap.selR0,
+      selC0: snap.selC0,
+      selR1: snap.selR1,
+      selC1: snap.selC1,
+      selRange: "A1",
+      activeFormula: "",
+      activeDisplay: "",
+      activeEvalMs: 0,
+      stats: { count: 0, numCount: 0, sum: 0, average: 0, min: 0, max: 0, truncated: false },
+      statusMessage: "",
+    };
+  }
   if (invokeCmd !== "dispatch_command") return {};
   const { cmd, payload } = args;
   commands.push({ cmd, payload: { ...payload } });

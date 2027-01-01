@@ -16,6 +16,7 @@ export const invoke = (cmd, args) => {
 // Registered by app.js entrypoint to keep the module dependency graph strictly acyclic.
 export const ui = {
   render: () => {},
+  syncOverlays: () => {},
   drawTraceArrows: () => {},
   scheduleCanvasDraw: () => {},
   flushPendingEdit: () => {},
@@ -23,6 +24,7 @@ export const ui = {
 
 export const state = {
   snap: null,
+  i18n: null, // { locale, locales, uiStrings } fetched once via get_i18n()
   tab: "Home",
   backstage: false,
   backstagePage: "home",
@@ -109,6 +111,10 @@ export const state = {
   fnSelected: "SUMIFS",
   paletteQuery: "",
   findQuery: "",
+  findReplace: "",
+  findCaseSensitive: false,
+  findSearchIn: "both",
+  findIndex: -1,
   findMatches: [],
   fmtTab: "Number",
   fmtCat: "Custom",

@@ -13,14 +13,10 @@ import { bindGlobalKeyboard } from "./events_keyboard.js";
 
 const render = () => ui.render();
 
-export function bindEvents() {
-  const q = (id) => document.getElementById(id);
-
-  bindMenusAndDialogs(q);
-
-  // Formula bar & Name box
+export function bindFormulaBarOnce(q) {
   const fInp = q("formula-input");
-  if (fInp) {
+  if (fInp && fInp.dataset.bound !== "1") {
+    fInp.dataset.bound = "1";
     const fWrap = q("formula-hl-wrap");
     const fMirror = q("formula-hl-mirror");
     const syncFormulaHl = () => {
@@ -218,7 +214,10 @@ export function bindEvents() {
     if (q("fx-cancel")) { guardFxBtn(q("fx-cancel")); q("fx-cancel").onclick = () => cancelFormulaBar(); }
     document.querySelectorAll(".fx-actions [data-open-modal='fn']").forEach(guardFxBtn);
   }
-  if (q("name-box")) q("name-box").onkeydown = (e) => {
+  const nbEl = q("name-box");
+  if (nbEl && nbEl.dataset.bound !== "1") {
+    nbEl.dataset.bound = "1";
+    nbEl.onkeydown = (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
       const nb = q("name-box");
@@ -242,12 +241,114 @@ export function bindEvents() {
       }
       if (state.snap && state.snap.activeAddr) nb.value = state.snap.activeAddr;
     }
-  };
+    };
+  }
+}
 
+export function bindScrollOnce(q) {
+  const gs = q("grid-scroll");
+  if (!gs || gs.dataset.scrollBound === "1") return;
+  gs.dataset.scrollBound = "1";
+  let scrollRaf = 0;
+  const sync = () => {
+    const thumb = q("h-scroll-thumb");
+    if (thumb) {
+      const max = Math.max(1, gs.scrollWidth - gs.clientWidth);
+      const pct = Math.min(1, gs.scrollLeft / max);
+      thumb.style.left = `${pct * 68}%`;
+    }
+    state.gridScrollTop = gs.scrollTop;
+    state.gridScrollLeft = gs.scrollLeft;
+    if (state.ctxMenu || state.ctxPasteSub || state.filterPop || state.dvPop) {
+      closePopups();
+      if (typeof ui.syncOverlays === "function") ui.syncOverlays();
+      else render();
+    }
+    const rulerTopMove = document.getElementById("ruler-top-inner");
+    if (rulerTopMove) rulerTopMove.style.transform = `translateX(-${gs.scrollLeft}px)`;
+    const rulerLeftMove = document.getElementById("ruler-left-inner");
+    if (rulerLeftMove) rulerLeftMove.style.transform = `translateY(-${gs.scrollTop}px)`;
+    if (!scrollRaf && state.virtualMeta && state.snap) {
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        const s = state.snap;
+        const vm = state.virtualMeta;
+        const viewH = gs.clientHeight || 640;
+        const viewW = gs.clientWidth || 1280;
+        if (document.getElementById("grid-canvas")) {
+          drawCanvasGrid();
+          const rulerTopInner = document.getElementById("ruler-top-inner");
+          const rulerLeftInner = document.getElementById("ruler-left-inner");
+          if (rulerTopInner || rulerLeftInner) {
+            const ticks = buildRulerTicksHtml(s, vm.totalTableW, vm.rowMetrics, vm.scale, gs.scrollLeft, gs.scrollTop, viewW, viewH);
+            if (rulerTopInner) {
+              rulerTopInner.innerHTML = ticks.top;
+              rulerTopInner.style.transform = `translateX(-${gs.scrollLeft}px)`;
+            }
+            if (rulerLeftInner) {
+              rulerLeftInner.innerHTML = ticks.left;
+              rulerLeftInner.style.transform = `translateY(-${gs.scrollTop}px)`;
+            }
+          }
+          const traceActive = s.traceMode && s.traceMode !== "none";
+          const copyActive = !!(state.copyRange && state.copyRange.sheet === s.activeSheet);
+          if (traceActive || copyActive) drawTraceArrows();
+        }
+      });
+    }
+  };
+  gs.onscroll = sync;
+}
+
+export function bindEvents(opts) {
+  const q = (id) => document.getElementById(id);
+
+  if (opts && opts.selectionOnly) {
+    // Only rebind lightweight status-bar controls when selection delta updated status bar.
+    const statusBar = q("cg-status");
+    if (statusBar) {
+      statusBar.querySelectorAll("[data-cmd]").forEach((el) => {
+        el.onclick = async (e) => {
+          e.stopPropagation();
+          const cmd = el.dataset.cmd;
+          const payload = {};
+          for (const [k, v] of Object.entries(el.dataset)) {
+            if (k.startsWith("arg")) {
+              const pk = k.slice(3, 4).toLowerCase() + k.slice(4);
+              payload[pk] = /^\d+(\.\d+)?$/.test(v) ? Number(v) : v;
+            }
+          }
+          await runCmd(cmd, payload);
+        };
+      });
+      const zSlider = q("zoom-slider");
+      if (zSlider) {
+        const applyZoomPreview = (value) => {
+          const z = Math.max(50, Math.min(200, Math.round(Number(value) || 100)));
+          if (state.snap) state.snap.zoom = z;
+          const lbl = q("zoom-value");
+          if (lbl) lbl.textContent = `${z}%`;
+          ui.scheduleCanvasDraw();
+          return z;
+        };
+        zSlider.oninput = (e) => applyZoomPreview(e.target.value);
+        zSlider.onchange = (e) => {
+          const z = applyZoomPreview(e.target.value);
+          runCmd("view.zoom", { value: z }, { silent: true });
+        };
+      }
+    }
+    return;
+  }
+
+  bindMenusAndDialogs(q);
+  bindFormulaBarOnce(q);
+  bindScrollOnce(q);
   bindCanvasGridHandlers(q);
 
   const ed = q("inline-editor");
-  if (ed) {
+  if (ed && ed.dataset.bound !== "1") {
+    ed.dataset.bound = "1";
     const autoGrowEditor = () => {
       if (!ed) return;
       ed.style.height = "auto";
@@ -381,58 +482,11 @@ export function bindEvents() {
     if (idx >= 0 && idx < state.snap.sheets.length - 1) runCmd("sheet.select", { name: state.snap.sheets[idx + 1].name }, { silent: true });
   };
 
-  // Scroll sync + live virtualized row windowing
+  // Sync scroll thumb position without tearing down persistent scroll listener
   const gs = q("grid-scroll"), thumb = q("h-scroll-thumb");
-  if (gs) {
-    if (state.gridScrollTop && gs.scrollTop !== state.gridScrollTop) gs.scrollTop = state.gridScrollTop;
-    if (state.gridScrollLeft && gs.scrollLeft !== state.gridScrollLeft) gs.scrollLeft = state.gridScrollLeft;
-    let scrollRaf = 0;
-    const sync = () => {
-      if (thumb) {
-        const max = Math.max(1, gs.scrollWidth - gs.clientWidth);
-        const pct = Math.min(1, gs.scrollLeft / max);
-        thumb.style.left = `${pct * 68}%`;
-      }
-      state.gridScrollTop = gs.scrollTop;
-      state.gridScrollLeft = gs.scrollLeft;
-      const rulerTopMove = document.getElementById("ruler-top-inner");
-      if (rulerTopMove) rulerTopMove.style.transform = `translateX(-${gs.scrollLeft}px)`;
-      const rulerLeftMove = document.getElementById("ruler-left-inner");
-      if (rulerLeftMove) rulerLeftMove.style.transform = `translateY(-${gs.scrollTop}px)`;
-      if (!scrollRaf && state.virtualMeta && state.snap) {
-        scrollRaf = requestAnimationFrame(() => {
-          scrollRaf = 0;
-          const s = state.snap;
-          const vm = state.virtualMeta;
-          const viewH = gs.clientHeight || 640;
-          const viewW = gs.clientWidth || 1280;
-          if (document.getElementById("grid-canvas")) {
-            drawCanvasGrid();
-            const rulerTopInner = document.getElementById("ruler-top-inner");
-            const rulerLeftInner = document.getElementById("ruler-left-inner");
-            if (rulerTopInner || rulerLeftInner) {
-              const ticks = buildRulerTicksHtml(s, vm.totalTableW, vm.rowMetrics, vm.scale, gs.scrollLeft, gs.scrollTop, viewW, viewH);
-              if (rulerTopInner) {
-                rulerTopInner.innerHTML = ticks.top;
-                rulerTopInner.style.transform = `translateX(-${gs.scrollLeft}px)`;
-              }
-              if (rulerLeftInner) {
-                rulerLeftInner.innerHTML = ticks.left;
-                rulerLeftInner.style.transform = `translateY(-${gs.scrollTop}px)`;
-              }
-            }
-            const traceActive = s.traceMode && s.traceMode !== "none";
-            const copyActive = !!(state.copyRange && state.copyRange.sheet === s.activeSheet);
-            if (traceActive || copyActive) drawTraceArrows();
-          }
-        });
-      }
-    };
-    gs.onscroll = sync;
-    if (thumb) {
-      const max = Math.max(1, gs.scrollWidth - gs.clientWidth);
-      thumb.style.left = `${Math.min(1, gs.scrollLeft / max) * 68}%`;
-    }
+  if (gs && thumb) {
+    const max = Math.max(1, gs.scrollWidth - gs.clientWidth);
+    thumb.style.left = `${Math.min(1, gs.scrollLeft / max) * 68}%`;
   }
 
   bindChartEvents();
@@ -477,7 +531,7 @@ export function bindGlobalListeners() {
   });
 
 document.addEventListener("click", (e) => {
-  if ((state.filterPop || state.ctxMenu || state.colorPop || state.borderPop || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.sheetListOpen) &&
+  if ((state.filterPop || state.ctxMenu || state.ctxPasteSub || state.colorPop || state.borderPop || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.sheetListOpen) &&
       !e.target.closest(".color-pop") &&
       !e.target.closest(".filter-pop") &&
       !e.target.closest(".flt-submenu") &&
@@ -506,7 +560,7 @@ document.addEventListener("click", (e) => {
 
 window.addEventListener("paste", (e) => {
   const tag = (e.target && e.target.tagName) || "";
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!(e.target && e.target.isContentEditable)) return;
   if (state.backstage || state.modal) return;
   const text = e.clipboardData && e.clipboardData.getData("text/plain");
   if (text != null && text !== "") {

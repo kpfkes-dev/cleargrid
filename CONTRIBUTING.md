@@ -6,6 +6,7 @@ Thank you for helping build ClearGrid, a clean-room, memory-safe (`#![forbid(uns
 
 - **Clean-room only:** Do not copy proprietary code, icons, themes, screenshots, or UI strings from Microsoft Excel or other closed-source spreadsheet suites. Base behavior on public specifications (ECMA-376, `[MS-XLSX]`, ISO/IEC 26300, IEEE-754, CLDR) or black-box observations.
 - **No `unsafe`:** The workspace enforces `#![forbid(unsafe_code)]`.
+- **Single UI target (`cleargrid-studio`):** `cleargrid-desktop` (`egui`) is **frozen/archived**. Do not add new features or UI parity work to `cleargrid-desktop`; keep fixes focused on core crates, `cleargrid-cli`, and `cleargrid-studio`.
 - **Small, focused PRs:** One bug fix, feature, or locale update per pull request.
 - **No third-party binaries in git:** Keep downloaded `.xlsx` corpora and scratch files under `tmp/` (gitignored).
 
@@ -24,7 +25,7 @@ node scripts/check_i18n_parity.mjs
 # Build ClearGrid Studio (Tauri v2 + WebView2, offline)
 cargo build --release -p cleargrid-studio --offline
 
-# Build the native egui fallback desktop client
+# Legacy egui desktop client (frozen/archived — compile checks only, no new features)
 cargo build --release -p cleargrid-desktop --offline
 ```
 

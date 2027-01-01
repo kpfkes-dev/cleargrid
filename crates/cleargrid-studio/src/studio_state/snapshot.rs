@@ -10,7 +10,7 @@ impl StudioState {
         )
     }
 
-    fn compute_stats(&self) -> SelectionStatsDto {
+    pub(super) fn compute_stats(&self) -> SelectionStatsDto {
         let (r0, c0, r1, c1) = self.selection_bounds();
         let key = StatsCacheKey {
             generation: self.content_generation,
@@ -34,24 +34,32 @@ impl StudioState {
     }
 
     fn compute_stats_uncached(&self, r0: u32, c0: u32, r1: u32, c1: u32) -> SelectionStatsDto {
+        const MAX_STATS_POPULATED: usize = 100_000;
         let mut count = 0usize;
         let mut num_count = 0usize;
         let mut sum = 0.0f64;
         let mut min = f64::INFINITY;
         let mut max = f64::NEG_INFINITY;
+        let mut truncated = false;
         let sheet = &self.active_sheet;
-        for r in r0..=r1.min(r0 + 200) {
-            for c in c0..=c1.min(c0 + 50) {
-                let raw = self.extras.get(sheet).and_then(|e| e.raw_cells.get(&(r, c)));
-                if raw.map(|s| !s.is_empty()).unwrap_or(false) {
-                    count += 1;
-                    if let Some(CellValue::Number(n)) = self.calc_cache.get(sheet).and_then(|m| m.get(&(r, c)))
-                        && n.is_finite() {
-                            num_count += 1;
-                            sum += *n;
-                            min = min.min(*n);
-                            max = max.max(*n);
-                        }
+        if let Some(ex) = self.extras.get(sheet) {
+            let cache = self.calc_cache.get(sheet);
+            for (&(r, c), raw) in ex.raw_cells.range((r0, 0)..=(r1, u32::MAX)) {
+                if c < c0 || c > c1 || raw.is_empty() {
+                    continue;
+                }
+                if count >= MAX_STATS_POPULATED {
+                    truncated = true;
+                    break;
+                }
+                count += 1;
+                if let Some(CellValue::Number(n)) = cache.and_then(|m| m.get(&(r, c)))
+                    && n.is_finite()
+                {
+                    num_count += 1;
+                    sum += *n;
+                    min = min.min(*n);
+                    max = max.max(*n);
                 }
             }
         }
@@ -62,6 +70,7 @@ impl StudioState {
             average: if num_count > 0 { sum / num_count as f64 } else { 0.0 },
             min: if num_count > 0 { min } else { 0.0 },
             max: if num_count > 0 { max } else { 0.0 },
+            truncated,
         }
     }
 
@@ -805,7 +814,6 @@ impl StudioState {
             .iter()
             .map(|code| Self::build_locale_dto(&locale_spec(code)))
             .collect();
-        let ui_strings = self.cached_ui_strings(&loc);
 
         WorkbookSnapshotDto {
             file_name: self.file_name.clone(),
@@ -863,7 +871,7 @@ impl StudioState {
             settings: self.settings.clone(),
             locale: Self::build_locale_dto(&loc),
             locales,
-            ui_strings,
+            content_generation: self.content_generation,
             trace_mode: self.trace_mode.clone(),
             trace_precedents: self.trace_precedents.clone(),
             trace_dependents: self.trace_dependents.clone(),
@@ -872,6 +880,85 @@ impl StudioState {
             draw_tool: self.draw_tool.clone(),
             draw_color: self.draw_color.clone(),
             date1904: self.pkg_date_system == DateSystem::Date1904,
+        }
+    }
+
+    pub fn i18n_bundle(&self) -> I18nBundleDto {
+        let loc = self.locale_spec();
+        let locales: Vec<LocaleInfoDto> = supported_locales()
+            .iter()
+            .map(|code| Self::build_locale_dto(&locale_spec(code)))
+            .collect();
+        let ui_strings = self.cached_ui_strings(&loc);
+        I18nBundleDto {
+            locale: Self::build_locale_dto(&loc),
+            locales,
+            ui_strings,
+        }
+    }
+
+    pub fn selection_delta(&self) -> SelectionDeltaDto {
+        let sheet_name = self.active_sheet.clone();
+        let ex = self.active_extra();
+        let empty_spill: BTreeMap<(u32, u32), (u32, u32)> = BTreeMap::new();
+        let spill_iter = self.spill_origins.get(&sheet_name).unwrap_or(&empty_spill);
+        let (r0, c0, r1, c1) = self.selection_bounds();
+        let active_meta = ex.meta.get(&(self.active_row, self.active_col));
+        let is_hidden_formula = ex.protected && active_meta.map(|m| m.hidden_formula).unwrap_or(false);
+        let active_raw = ex
+            .raw_cells
+            .get(&(self.active_row, self.active_col))
+            .cloned()
+            .or_else(|| {
+                spill_iter
+                    .get(&(self.active_row, self.active_col))
+                    .and_then(|o| ex.raw_cells.get(o).cloned())
+            })
+            .unwrap_or_default();
+        let active_formula = if is_hidden_formula && active_raw.starts_with('=') {
+            String::new()
+        } else {
+            active_raw
+        };
+        let (active_display, _, _, _) = self.format_display(&sheet_name, (self.active_row, self.active_col));
+        SelectionDeltaDto {
+            active_sheet: sheet_name,
+            active_row: self.active_row,
+            active_col: self.active_col,
+            active_addr: addr_a1(self.active_row, self.active_col),
+            sel_r0: r0,
+            sel_c0: c0,
+            sel_r1: r1,
+            sel_c1: c1,
+            sel_range: range_a1(r0, c0, r1, c1),
+            active_formula,
+            active_display,
+            active_eval_ms: self.active_eval_ms,
+            stats: self.compute_stats(),
+            status_message: self.status_message.clone(),
+        }
+    }
+
+    pub fn viewport_patch(&self, r0: u32, c0: u32, r1: u32, c1: u32) -> ViewportPatchDto {
+        let lo_r = r0.min(r1);
+        let hi_r = r0.max(r1);
+        let lo_c = c0.min(c1);
+        let hi_c = c0.max(c1);
+        let snap = self.snapshot();
+        let cells = snap
+            .cells
+            .into_iter()
+            .filter(|cell| {
+                let (rs, cs) = cell.merged_span.unwrap_or((1, 1));
+                let cr1 = cell.row.saturating_add(rs.saturating_sub(1));
+                let cc1 = cell.col.saturating_add(cs.saturating_sub(1));
+                cell.row <= hi_r && cr1 >= lo_r && cell.col <= hi_c && cc1 >= lo_c
+            })
+            .collect();
+        ViewportPatchDto {
+            sheet: snap.active_sheet,
+            generation: self.content_generation,
+            cells,
         }
     }
 }

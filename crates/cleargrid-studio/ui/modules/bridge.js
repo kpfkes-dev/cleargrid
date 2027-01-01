@@ -248,10 +248,83 @@ export function runCmd(cmd, payload, opts) {
   return p;
 }
 
+export async function fetchI18n() {
+  try {
+    const bundle = await invoke("get_i18n");
+    if (bundle && bundle.uiStrings) {
+      state.i18n = bundle;
+      window.__CG_UI_STRINGS__ = bundle.uiStrings;
+      if (state.snap) {
+        if (bundle.locale) state.snap.locale = bundle.locale;
+        if (bundle.locales) state.snap.locales = bundle.locales;
+      }
+    }
+    return bundle;
+  } catch (_) {
+    return null;
+  }
+}
+
+export async function fetchViewport(r0, c0, r1, c1) {
+  return invoke("get_viewport", { r0, c0, r1, c1 });
+}
+
+function applySelectionDelta(delta) {
+  const s = state.snap;
+  if (!s || !delta) return;
+  s.activeSheet = delta.activeSheet ?? s.activeSheet;
+  s.activeRow = delta.activeRow;
+  s.activeCol = delta.activeCol;
+  s.activeAddr = delta.activeAddr;
+  s.selR0 = delta.selR0;
+  s.selC0 = delta.selC0;
+  s.selR1 = delta.selR1;
+  s.selC1 = delta.selC1;
+  s.selRange = delta.selRange;
+  s.activeFormula = delta.activeFormula;
+  s.activeDisplay = delta.activeDisplay;
+  s.activeEvalMs = delta.activeEvalMs;
+  if (delta.stats) s.stats = delta.stats;
+  if (delta.statusMessage != null) s.statusMessage = delta.statusMessage;
+}
+
 export async function executeCmd(cmd, payload, opts, callToken) {
   try {
-    const res = await invoke("dispatch_command", { cmd, payload: payload || {} });
+    const pld = payload || {};
+    const useSelectDelta =
+      cmd === "cell.select" &&
+      state.snap &&
+      (!pld.sheet || pld.sheet === state.snap.activeSheet);
+
+    if (useSelectDelta) {
+      const delta = await invoke("select_cell", { payload: pld });
+      if (delta && delta.snapshot) {
+        // Legacy mock fallback
+        state.snap = delta.snapshot;
+      } else if (delta && delta.activeRow != null) {
+        if (state.optimisticActive) {
+          if (callToken === state.optimisticSeq) {
+            state.optimisticActive = null;
+            applySelectionDelta(delta);
+          } else {
+            applyOptimisticSnapshot(state.optimisticActive);
+            if (delta.stats) state.snap.stats = delta.stats;
+          }
+        } else {
+          applySelectionDelta(delta);
+        }
+      }
+      if (typeof ui.renderSelection === "function") ui.renderSelection();
+      else render();
+      return { ok: true, message: (delta && delta.statusMessage) || "", data: delta };
+    }
+
+    const prevLang = state.snap && state.snap.locale && state.snap.locale.code;
+    const res = await invoke("dispatch_command", { cmd, payload: pld });
     state.snap = res.snapshot;
+    if (cmd === "settings.language" || (cmd === "settings.save" && state.snap?.locale?.code !== prevLang)) {
+      await fetchI18n();
+    }
     if (state.optimisticActive) {
       const opt = state.optimisticActive;
       const authoritative = cmd === "sheet.select" || cmd.startsWith("file.") ||
