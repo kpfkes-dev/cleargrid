@@ -3,6 +3,24 @@ import { THEME_COLORS_GRID, STANDARD_COLORS, LINE_STYLES, BORDER_GLYPH_MAP } fro
 import { state, esc, ic, t, activeCell, activeNumericValue, isCellInMerge, safeCssColor, clampPopupPos } from "./state.js";
 import { formatLiveSample } from "./format_cells.js";
 
+function computeCtxMenuPos(x, y) {
+  const s = state.snap;
+  const showMini = s && s.settings && s.settings.showMiniToolbar !== false;
+  return clampPopupPos(x, y, showMini ? 336 : 228, showMini ? 390 : 320);
+}
+
+export function renderCtxPasteSubmenu() {
+  if (!state.ctxMenu || !state.ctxPasteSub) return "";
+  const { x, y, kind } = state.ctxMenu;
+  if (kind === "row" || kind === "col") return "";
+  const pos = computeCtxMenuPos(x, y);
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  const left = pos.left + 242 <= vw ? pos.left + 242 : Math.max(8, pos.left - 246);
+  const top = Math.min(pos.top + 120, Math.max(8, vh - 290));
+  return `<div class="paste-gallery-pop" style="left:${left}px;top:${top}px">${renderPasteGalleryInnerHtml()}</div>`;
+}
+
 export function renderContextMenu() {
   if (!state.ctxMenu) return "";
   const { x, y, kind, index } = state.ctxMenu;
@@ -31,7 +49,7 @@ export function renderContextMenu() {
   const ac = activeCell() || {};
   const s = state.snap;
   const showMini = s.settings.showMiniToolbar !== false;
-  const pos = clampPopupPos(x, y, showMini ? 336 : 228, showMini ? 390 : 320);
+  const pos = computeCtxMenuPos(x, y);
   const inMerge = isCellInMerge(s, s.activeRow, s.activeCol);
   return `<div class="ctx-wrap" style="left:${pos.left}px;top:${pos.top}px">
     ${showMini ? `<div class="mini-tb">
@@ -88,7 +106,6 @@ export function renderContextMenu() {
       <button class="ctx-item" data-open-fmt="Number" data-close-ctx="1"><span>${esc(t("ctx_format_cells"))}</span><span class="k">Ctrl+1</span></button>
       <button class="ctx-item" data-open-xray="trace" data-close-ctx="1"><span>${esc(t("ctx_xray"))}</span><span class="k">F9</span></button>
     </div>
-    ${state.ctxPasteSub ? `<div class="paste-gallery-pop" style="left:${pos.left + 242 <= (window.innerWidth || 1280) ? pos.left + 242 : Math.max(8, pos.left - 246)}px;top:${Math.min(pos.top + 120, Math.max(8, (window.innerHeight || 800) - 290))}px">${renderPasteGalleryInnerHtml()}</div>` : ""}
   </div>`;
 }
 

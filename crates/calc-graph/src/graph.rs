@@ -18,6 +18,7 @@ pub const VOLATILE_FUNCTIONS: &[&str] = &[
     "TODAY",
     "RAND",
     "RANDBETWEEN",
+    "RANDARRAY",
     "OFFSET",
     "INDIRECT",
     "INFO",
@@ -635,13 +636,25 @@ impl CalcEngine {
         max_d
     }
 
-    pub fn recalculate_volatile(&mut self) -> CalcReport {
+    fn mark_volatile_dirty(&mut self) {
         let vols: Vec<CellKey> = self.volatile_cells.iter().copied().collect();
         for v in vols {
             self.dirty.insert(v);
             self.mark_dependents_dirty(v);
         }
+    }
+
+    pub fn recalculate_volatile(&mut self) -> CalcReport {
+        self.mark_volatile_dirty();
         self.recalculate()
+    }
+
+    pub fn recalculate_volatile_with_handler(
+        &mut self,
+        handler: &dyn FunctionHandler,
+    ) -> CalcReport {
+        self.mark_volatile_dirty();
+        self.recalculate_with_handler(handler)
     }
 
     pub fn set_date_system(&mut self, date_system: DateSystem) {

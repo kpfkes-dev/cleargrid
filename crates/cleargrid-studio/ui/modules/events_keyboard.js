@@ -56,7 +56,7 @@ export function bindGlobalKeyboard() {
       if (state.ctxMenu || state.colorPop || state.borderPop || state.borderSubmenu || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.filterPop || state.sheetListOpen) { closePopups(); render(); return; }
       if (state.borderDrawMode) { state.borderDrawMode = null; state.borderDrawDrag = null; render(); return; }
       if (state.copyRange) { state.copyRange = null; drawTraceArrows(); return; }
-      if (state.modal) { state.modal = null; render(); return; }
+      if (state.modal) { state.modal = null; state.unsavedConfirm = null; state.inputPrompt = null; render(); return; }
       if (state.backstage) { state.backstage = false; render(); return; }
     }
     const tag = (e.target && e.target.tagName) || "";
@@ -64,20 +64,23 @@ export function bindGlobalKeyboard() {
     if (!inField && (state.backstage || state.modal)) return;
     const mod = e.ctrlKey || e.metaKey;
     const keyLower = String(e.key || "").toLowerCase();
-    // Global app shortcuts work even when a text field has focus.
+    // Command palette shortcut stays global.
     if (mod && keyLower === "k") { e.preventDefault(); state.modal = "palette"; state.commands = await invoke("list_commands"); render(); return; }
+    // Never intercept app/grid shortcuts while a modal or Backstage is open.
+    if (state.backstage || state.modal) return;
     if (mod && keyLower === "f") { e.preventDefault(); state.modal = "find"; render(); return; }
     if (mod && e.key === "1") { e.preventDefault(); openFormatCellsModal("Number"); return; }
     if (mod && keyLower === "s") { e.preventDefault(); runCmd("file.save", {}); return; }
     if (mod && keyLower === "o") { e.preventDefault(); runCmd("file.open", {}); return; }
+    // Leave native text editing shortcuts (Ctrl+A/Z/Y/X/C/V/B/I/U) inside inputs.
+    if (inField) return;
     if (mod && keyLower === "b") { e.preventDefault(); runCmd("home.bold", {}); return; }
     if (mod && keyLower === "i") { e.preventDefault(); runCmd("home.italic", {}); return; }
     if (mod && keyLower === "u") { e.preventDefault(); runCmd("home.underline", {}); return; }
-    // Leave native text editing shortcuts (Ctrl+A/Z/Y/X/C/V) inside inputs.
-    if (inField) return;
     if (mod && keyLower === "a") {
       e.preventDefault();
       const { maxR, maxC } = usedSheetBounds();
+      optimisticActive(0, 0, maxR, maxC);
       runCmd("cell.select", { row: 0, col: 0, rowEnd: maxR, colEnd: maxC }, { silent: true });
       return;
     }
@@ -162,32 +165,29 @@ export function bindGlobalKeyboard() {
       runCmd("cell.select", { row: state.snap.activeRow, col: targetC }, { silent: true });
       return;
     }
-    if (e.shiftKey && e.key === "ArrowDown") {
+    if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "ArrowRight" || e.key === "ArrowLeft")) {
       e.preventDefault();
-      const re = nextVisibleRow(state.snap.selR1, 1);
-      scrollCellIntoView(re, state.snap.selC1);
-      runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: re, colEnd: state.snap.selC1 }, { silent: true });
-      return;
-    }
-    if (e.shiftKey && e.key === "ArrowUp") {
-      e.preventDefault();
-      const re = nextVisibleRow(state.snap.selR1, -1);
-      scrollCellIntoView(re, state.snap.selC1);
-      runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: re, colEnd: state.snap.selC1 }, { silent: true });
-      return;
-    }
-    if (e.shiftKey && e.key === "ArrowRight") {
-      e.preventDefault();
-      const ce = nextVisibleCol(state.snap.selC1, 1);
-      scrollCellIntoView(state.snap.selR1, ce);
-      runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: ce }, { silent: true });
-      return;
-    }
-    if (e.shiftKey && e.key === "ArrowLeft") {
-      e.preventDefault();
-      const ce = nextVisibleCol(state.snap.selC1, -1);
-      scrollCellIntoView(state.snap.selR1, ce);
-      runCmd("cell.select", { row: state.snap.activeRow, col: state.snap.activeCol, rowEnd: state.snap.selR1, colEnd: ce }, { silent: true });
+      const s = state.snap;
+      const sh = s.activeSheet;
+      const anchor = (state.selAnchor && state.selAnchor.sheet === sh)
+        ? state.selAnchor
+        : { sheet: sh, row: s.activeRow, col: s.activeCol };
+      const focus = (state.selFocus && state.selFocus.sheet === sh)
+        ? state.selFocus
+        : {
+            sheet: sh,
+            row: anchor.row === s.selR0 ? s.selR1 : s.selR0,
+            col: anchor.col === s.selC0 ? s.selC1 : s.selC0,
+          };
+      let nextR = focus.row;
+      let nextC = focus.col;
+      if (e.key === "ArrowDown") nextR = nextVisibleRow(focus.row, 1);
+      else if (e.key === "ArrowUp") nextR = nextVisibleRow(focus.row, -1);
+      else if (e.key === "ArrowRight") nextC = nextVisibleCol(focus.col, 1);
+      else if (e.key === "ArrowLeft") nextC = nextVisibleCol(focus.col, -1);
+      optimisticActive(anchor.row, anchor.col, nextR, nextC);
+      scrollCellIntoView(nextR, nextC);
+      runCmd("cell.select", { row: anchor.row, col: anchor.col, rowEnd: nextR, colEnd: nextC }, { silent: true });
       return;
     }
     if (e.key === "ArrowDown") { e.preventDefault(); state.tabAnchorCol = null; const r = nextVisibleRow(state.snap.activeRow, 1), c = state.snap.activeCol; optimisticActive(r, c); scrollCellIntoView(r, c); runCmd("cell.select", { row: r, col: c }, { silent: true }); return; }

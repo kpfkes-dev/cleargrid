@@ -1,26 +1,32 @@
 # ClearGrid — Honest Excel / ECMA-376 Parity Audit
 
-Date: `2026-12-24`  
-Baseline: **Phase 1 + Phase 2 complete**, **502 unique functions** in `functions-core`, **`628/628` contract oracle vectors**, **live `EXCEL.EXE` v16.0 build 20625.0 COM differential sweep (including dedicated real-range `Ranges` tab)**.
+Date: `2027-01-01` (synced with [`docs/real_xlsx_corpus_100_report.md`](real_xlsx_corpus_100_report.md))  
+Baseline: **`v0.4.2-alpha`**, **505 unique catalog functions** (see stub/partial notes below), **`628/628` contract oracle vectors**, **synthetic + real-world 100-file `.xlsx` corpora**, and **live `EXCEL.EXE` v16.0 build 20625.0 COM differential sweep**.
 
 ## 1. Verification Tiers (No Self-Deception)
 
 | Tier | What It Actually Means | Status |
 |---|---|---|
 | **A. Contract Oracle (`tools/oracle_diff.py`)** | Automated JSON-RPC execution via `cleargrid-cli` against `contracts/<module>.json` (strict type, error code, epsilon, and 2D array comparison). | **628/628 vectors passing, 0 mismatches** across 14 modules (`functions-core`: `114/114`). |
-| **B. Rust Conformance / Unit Tests (`cargo test --workspace`)** | Verified directly in Rust against ECMA-376 / IEEE-754 / textbook identities inside `crates/*/tests/conformance_*.rs`. | **All passing (`0 failed; 0 ignored`)**. |
-| **C. Live Microsoft Excel COM Sweep (`tools/excel_com_sweep.py`)** | Automated side-by-side execution in real `EXCEL.EXE` v16.0 build 20625.0 (`Formula2` + `CalculateFull()` + real-range `Ranges` worksheet) vs `target/release/cleargrid-cli.exe` on **524 formulas covering all 502 functions**. | **`490 / 497` evaluated cases MATCH (`98.6%`)**, **`468` unique functions ALL MATCH**, **`7` mismatches** (6 host-locale/formatting + 1 known Excel `BESSELJ` inaccuracy), **`2` `EXCEL_UNSUPPORTED`** (`FLATTEN`, `JIS`), **`14` `REQUIRES_SHEET_CTX`**, **`6` `SANDBOX_OFFLINE`**, **`5` `NONDETERMINISTIC`**. |
-| **D. Intentionally Sandboxed Offline** | Network/external import functions that fail closed with `#CALC!` instead of making outbound network requests. | `WEBSERVICE`, `IMPORTCSV`, `IMPORTTEXT`, `IMPORTHTML`, `IMPORTXML`, `IMPORTRANGE`. |
+| **B. Rust Conformance / Unit Tests (`cargo test --workspace`)** | Verified directly in Rust against ECMA-376 / IEEE-754 / textbook identities inside `crates/*/tests/conformance_*.rs`. | **All passing** |
+| **C. Real-World 100 `.xlsx` Corpus ([`docs/real_xlsx_corpus_100_report.md`](real_xlsx_corpus_100_report.md))** | 100 external `.xlsx` files opened, recalculated, DEFLATE-saved, and reopened in live `EXCEL.EXE`. | **`100/100` open, `0` panics, `99/100` Excel round-trip (`CorruptLoad=0`), `93/100` clean all-pass, `31/35` formula files at 100%, `3,351 / 3,975` (`84.30%`) excl. vol/loc (`3,351 / 3,977` / `84.26%` strict), `624` real formula diffs.** |
+| **D. Synthetic 100 `.xlsx` Corpus ([`docs/xlsx_corpus_100_report.md`](xlsx_corpus_100_report.md))** | 100 clean-room generated stress workbooks. | **`100/100` open/save/Excel reopen, `98/100` formula parity (`015`/`016` open), `68/90` strict display match.** |
+| **E. Single-Cell Live Excel COM Sweep (`tools/excel_com_sweep.py`, 2026-12-24)** | Side-by-side execution of 524 synthetic single-formula cases covering 502 functions. | **`490 / 497` evaluated cases MATCH (`98.6%`), `7` mismatches** (6 host-locale/formatting + 1 `BESSELJ`), **`2` `EXCEL_UNSUPPORTED`**, **`14` `REQUIRES_SHEET_CTX`**, **`6` `SANDBOX_OFFLINE`**, **`5` `NONDETERMINISTIC`**. *Note: this synthetic sweep did NOT catch the 624 real-world formula diffs found later in Tier C.* |
+| **F. Stub, Partial & Offline Functions** | Included in the 505 catalog count, **NOT** full Excel implementations. | **Stubs:** `SHEET` (always `1`), `SHEETS` (always `1`), `AREAS` (always `1`), `INFO` (always `"ClearGrid"`), `CELL` (always `""`), `ASC`/`JIS`/`DBCS`/`BAHTTEXT` (return input unchanged). **Intentionally offline (`#CALC!`):** `WEBSERVICE`, `IMPORTCSV`, `IMPORTTEXT`, `IMPORTHTML`, `IMPORTXML`, `IMPORTRANGE`. |
 
-## 2. Live `EXCEL.EXE` Sweep Progression
+## 2. Known Real-World Formula & Display Gaps (`624` Diffs in Tier C)
 
-| Pass | `MATCH` | `MISMATCH` | `EXCEL_UNSUPPORTED` | Unique fns ALL MATCH | What Changed |
-|---|---|---|---|---|---|
-| Pass 1 (initial) | `411` | `61` | `27` | `390` | Baseline live sweep |
-| Pass 2 (core fixes) | `455` | `17` | `27` | `433` | Fixed `DATEVALUE`, `DATEDIF`, `WEEKNUM`, `YEARFRAC`, `CEILING.MATH`, `FLOOR.MATH`, `REPLACEB`, `SEARCHB`, `F.DIST`, `BETA.DIST`/`BETADIST`, `CHISQ.TEST`, `T.TEST`, `PERCENTRANK*`, `ERF*`/`CONFIDENCE*`, `FILTERXML`, `DROP`/`TAKE`/`FILTER`, locale-agnostic `IM*` |
-| **Pass 3 (final)** | **`490`** | **`7`** | **`2`** | **`468`** | Fixed exact ECMA-376 `PRICE`, `YIELD`, `ODDFPRICE`, `ODDFYIELD`, `ODDLPRICE`, `ODDLYIELD`, `AMORDEGRC`, `BESSELJ` recurrence, `GROUPBY`/`PIVOTBY` default `Total` row/col, and added real-range `Ranges` Excel tab for all 25 range-only functions (`SUMIF*`, `COUNTIF*`, `AVERAGEIF*`, `MAXIFS`, `MINIFS`, `RANK*`, `SUBTOTAL`, `AGGREGATE`, and all 12 `D*` functions) |
+The earlier `2026-12-24` claim of `"0 real ClearGrid numerical bugs"` was premature and is retracted. Real-world corpus testing (`2026-12-29`) surfaced these active gaps:
 
-## 3. All Remaining Mismatches (7 Total — 0 Real ClearGrid Numerical Bugs)
+| File | Result | Root Cause |
+|---|---|---|
+| `041_poi_FormulaEvalTestData.xlsx` | `1,023 / 1,295` (`79.0%`) vs Excel (`1,068 / 1,295` vs XML cache) | Legacy range-scalar broadcasting mismatch. |
+| `044_poi_NumberFormatTests.xlsx` | `109 / 325` (`33.5%`) vs orig XML cache (`0 / 325` vs RU Excel) | `TEXT()` fraction/pattern gaps. |
+| `051_umya_functions_2010.xlsx` | `507 / 517` (`98.1%`) | `1e-9`..`1e-12` precision at `ROUND(...,12)` for `NORM.INV`/`NORM.S.INV`/`HYPGEOM.DIST`/`VAR.S`. |
+| `038_poi_DateFormatTests.xlsx` | `45 / 45` vs orig XML cache (`26 / 45` vs RU Excel) | Host RU locale `am/pm` millisecond format differences. |
+| Synthetic `015` / `016` | `98 / 100` formula parity | `INDIRECT` / `OFFSET` range and blank-reference semantics. |
+
+## 3. Single-Cell COM Sweep Remaining Mismatches (7 Total from `2026-12-24`)
 
 | Case | Excel v16.0 | ClearGrid | Verdict |
 |---|---|---|---|
@@ -36,5 +42,5 @@ Baseline: **Phase 1 + Phase 2 complete**, **502 unique functions** in `functions
 - `FLATTEN` — Google Sheets compatibility function (`#NAME?` in Excel).
 - `JIS` — East Asian DBCS locale function (`#NAME?` in non-JP Excel).
 
-## 5. Ready for Phase 3
-Core formula parity is **verified against live `EXCEL.EXE` at `98.6%` (`490/497`)** with **0 real numerical or financial bugs remaining** across the 502-function suite.
+## 5. Status
+Real-world `.xlsx` corpus formula parity stands at **`3,351 / 3,975` (`84.30%`, `624` real formula diffs)** excl. vol/loc (`3,351 / 3,977` / `84.26%` strict). See [`docs/real_xlsx_corpus_100_report.md`](real_xlsx_corpus_100_report.md) for per-file breakdowns and next priorities.

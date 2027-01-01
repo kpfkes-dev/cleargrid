@@ -116,6 +116,32 @@ fn volatility_tracking() {
     assert_eq!(eng.eval_count(a1), 1);
     assert_eq!(eng.eval_count(b1), 1);
     assert_eq!(eng.eval_count(c1), 0);
+
+    // RANDARRAY must also be tracked as volatile, and recalculate_volatile_with_handler
+    // must forward the handler so volatile functions actually re-evaluate.
+    let d1 = key(0, 1, 4);
+    eng.set_formula(d1, "=RANDARRAY(1,1)").unwrap();
+    assert!(eng.is_volatile(d1));
+
+    struct CounterHandler(std::cell::Cell<f64>);
+    impl calc_graph::FunctionHandler for CounterHandler {
+        fn call(&self, name: &str, _args: &[CellValue]) -> Option<CellValue> {
+            if name.eq_ignore_ascii_case("RAND") || name.eq_ignore_ascii_case("RANDARRAY") {
+                let next = self.0.get() + 1.0;
+                self.0.set(next);
+                Some(CellValue::number(next))
+            } else {
+                None
+            }
+        }
+    }
+    let handler = CounterHandler(std::cell::Cell::new(0.0));
+    eng.recalculate_volatile_with_handler(&handler);
+    let first_a1 = eng.get_value(a1);
+    let first_d1 = eng.get_value(d1);
+    eng.recalculate_volatile_with_handler(&handler);
+    assert_ne!(eng.get_value(a1), first_a1);
+    assert_ne!(eng.get_value(d1), first_d1);
 }
 
 #[test]

@@ -94,13 +94,12 @@ All metrics below come from checked-in reports, benchmarks, or reproducible comm
 
 | Metric | Result | Source / Command |
 |---|---|---|
-| Workspace crates | `22` (`14` core, `3` binaries, `5` unwired Phase 3) | `Cargo.toml` |
+| Active workspace crates | `17` (`14` core, `3` binaries) | `Cargo.toml` |
 | Rust tests (`303` `#[test]` attrs) | `299 passed, 0 failed, 1 ignored` (`96` targets; 3 extra tests behind `--features parquet`) | `cargo test --workspace --locked --offline` |
 | Memory safety | `#![forbid(unsafe_code)]` across workspace | `Cargo.toml` |
-| Built-in function catalog | `505` unique functions | `crates/cleargrid-desktop/src/fn_catalog.rs` |
+| Built-in function catalog | `505` catalog entries (incl. `9` stubs & `6` offline `#CALC!` imports; `81` have full docs) | `crates/cleargrid-studio/src/fn_docs.rs` |
 | Studio i18n key parity | `9/9` locales, `718/718` keys (`missing=0, extra=0`) | `node scripts/check_i18n_parity.mjs` |
-| Black-box `EXCEL.EXE` COM parity | `50/50 MATCH, 0 DIFF` | `python scripts/parity_harness/run_parity.py` |
-| Real-world `.xlsx` corpus (`100` external books) | `100/100` open, `0` panics, `99/100` live `EXCEL.EXE` round-trip (`CorruptLoad=0`; Office 16 opens `97/100` originals), `93/100` clean all-pass, `31/35` formula files at 100%, `3,351/3,977` (84.26%) strict / `3,351/3,975` (84.30%) excl. vol/loc | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
+| Real-world `.xlsx` corpus (`100` external books) | `100/100` open, `0` panics, `99/100` live `EXCEL.EXE` round-trip (`CorruptLoad=0`; Office 16 opens `97/100` originals), `93/100` clean all-pass, `31/35` formula files at 100%, `3,351 / 3,975` (`84.30%`, `624` real formula diffs) excl. vol/loc / `3,351 / 3,977` (`84.26%`) strict | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
 | Real corpus wall time (baseline PR #33) | `11.19s` ClearGrid harness vs `26.39s` live `EXCEL.EXE` COM | [docs/real_xlsx_corpus_100_report.md](docs/real_xlsx_corpus_100_report.md) |
 | Synthetic `.xlsx` stress corpus (`100` books) | `100/100` open/save/Excel reopen, `98/100` formula parity, `68/90` strict display match, DEFLATE `-76.9%` (`4.34x`: `85,760,036` -> `19,781,664` bytes) | [docs/xlsx_corpus_100_report.md](docs/xlsx_corpus_100_report.md) |
 | Studio `<canvas>` HiDPI renderer | `1.94 ms` avg @ `dpr 2.0` (`30,000` cells, p50 `2.10 ms`, p95 `3.40 ms`, `515.5 FPS`) | WebView2 CDP benchmark (PR #28) |
@@ -158,8 +157,6 @@ flowchart TB
     Core --> CLI
 ```
 
-Five additional Phase 3 crates (`cleargrid-vba`, `cleargrid-etl`, `cleargrid-olap`, `cleargrid-sync`, `cleargrid-plugin-sdk`) sit in the workspace as standalone experimental prototypes with unit tests. They are **not wired** into `cleargrid-studio`, `cleargrid-desktop`, or `cleargrid-cli`.
-
 ---
 
 <details>
@@ -207,8 +204,8 @@ Five additional Phase 3 crates (`cleargrid-vba`, `cleargrid-etl`, `cleargrid-ola
 - **Real-world corpus status ([`docs/real_xlsx_corpus_100_report.md`](docs/real_xlsx_corpus_100_report.md)):** After closing Top-3 (`100/100` open, `0` panics, `99/100` live Excel round-trip), Priority 4 (PR #38, byte-for-byte `chartsheets` and `drawings` preservation on `036`/`074`/`075`/`076`/`095`), and Priority 5 (PR #39), results stand at **`93/100` clean all-pass**, **`31/35` formula files at 100%**, **`3,351/3,977` (`84.26%`) strict**, and **`3,351/3,975` (`84.30%`) excl. vol/loc** (`0` parse errors). Remaining diffs are mainly host RU-locale `TEXT()`/`NUMBER` formatting (`044`, `038`), legacy range-scalar broadcasting (`041`), and `1e-9`..`1e-12` precision at `ROUND(...,12)` (`051`).
 - **Remaining synthetic corpus gaps:** 2 synthetic workbooks (`015`, `016`) still differ on `INDIRECT`/`OFFSET` range and blank-reference edge cases; strict display parity is `68/90`.
 - **Two frontends, unequal maturity:** `cleargrid-studio` (Tauri v2) is the primary UI. `cleargrid-desktop` (`egui`/`glow`) is an experimental lightweight client sharing the same core engine.
-- **Unwired Phase 3 crates:** `cleargrid-vba`, `cleargrid-etl`, `cleargrid-olap`, `cleargrid-sync`, and `cleargrid-plugin-sdk` are standalone prototypes with unit tests only; do not treat them as shipped features.
-- **Studio rounding bug:** `format_thousands` and percentage arms in `cleargrid-studio` still use banker's rounding instead of Excel half-away-from-zero (tracked as good first issue [`#13`](https://github.com/kpfkes-dev/cleargrid/issues/13)).
+- **Function catalog caveats:** `SHEET`, `SHEETS`, `AREAS`, `INFO`, `CELL`, `ASC`, `JIS`, `DBCS`, and `BAHTTEXT` are currently stub implementations; `WEBSERVICE` and `IMPORT*` return `#CALC!` offline by design. Only `81` of `505` entries have detailed parameter documentation.
+- **Studio rounding:** Issue `#13` (half-away-from-zero rounding in `cleargrid-studio` formatting) is resolved in Wave 1 by delegating to `formatting-print-review::numfmt`.
 - **Arabic RTL grid direction:** Chrome, ribbon, formula bar, sheet tabs, and status bar mirror RTL (`dir="rtl"`). The grid container stays LTR so column letters, sticky headers, charts, and trace arrows stay aligned.
 - **OOXML scope:** Common structures round-trip cleanly, not every ECMA-376 extension (no PivotTable caches, slicers, SmartArt, or macro execution in Studio).
 - **Offline sandbox:** `WEBSERVICE` / `IMPORT*` stay disabled offline by design.
