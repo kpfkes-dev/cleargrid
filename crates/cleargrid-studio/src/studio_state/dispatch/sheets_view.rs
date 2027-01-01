@@ -66,44 +66,44 @@ impl StudioState {
                 }
                 let id = payload.get("id").and_then(Value::as_u64).unwrap_or(0) as u32;
                 let sheet_name = self.active_sheet.clone();
-                let will_update = self.active_extra().charts.iter().find(|c| c.id == id).is_some_and(|ch| {
-                    payload.get("x").and_then(Value::as_f64).is_some_and(|x| (x as f32) != ch.x)
-                        || payload.get("y").and_then(Value::as_f64).is_some_and(|y| (y as f32) != ch.y)
-                        || payload.get("w").and_then(Value::as_f64).is_some_and(|w| (w as f32).max(240.0) != ch.w)
-                        || payload.get("h").and_then(Value::as_f64).is_some_and(|h| (h as f32).max(150.0) != ch.h)
-                        || payload.get("title").and_then(Value::as_str).is_some_and(|t| {
-                            let t = t.trim();
-                            !t.is_empty() && t != ch.title
-                        })
-                        || payload.get("chartType").and_then(Value::as_str).is_some_and(|ct| ct != ch.chart_type)
-                        || payload.get("range").and_then(Value::as_str).is_some_and(|r| {
-                            let r = r.trim();
-                            !r.is_empty() && r != ch.range
-                        })
-                });
-                if will_update {
-                    self.push_undo();
-                    if let Some(ch) = self.active_extra_mut().charts.iter_mut().find(|c| c.id == id) {
-                        if let Some(x) = payload.get("x").and_then(Value::as_f64) { ch.x = x as f32; }
-                        if let Some(y) = payload.get("y").and_then(Value::as_f64) { ch.y = y as f32; }
-                        if let Some(w) = payload.get("w").and_then(Value::as_f64) { ch.w = (w as f32).max(240.0); }
-                        if let Some(h) = payload.get("h").and_then(Value::as_f64) { ch.h = (h as f32).max(150.0); }
-                        if let Some(title) = payload.get("title").and_then(Value::as_str) {
-                            let t = title.trim();
-                            if !t.is_empty() { ch.title = t.to_owned(); }
-                        }
-                        if let Some(ct) = payload.get("chartType").and_then(Value::as_str) {
-                            ch.chart_type = ct.to_owned();
-                        }
-                        if let Some(rng) = payload.get("range").and_then(Value::as_str) {
-                            let r = rng.trim();
-                            if !r.is_empty() {
-                                ch.range = r.to_owned();
-                                ch.subtitle = format!("{}!{}", sheet_name, r);
-                            }
+                let before = self.active_extra().charts.iter().find(|c| c.id == id).cloned();
+                let mut after = None;
+                if let Some(prev_ch) = before {
+                    let mut ch = prev_ch.clone();
+                    if let Some(x) = payload.get("x").and_then(Value::as_f64) { ch.x = x as f32; }
+                    if let Some(y) = payload.get("y").and_then(Value::as_f64) { ch.y = y as f32; }
+                    if let Some(w) = payload.get("w").and_then(Value::as_f64) { ch.w = (w as f32).max(240.0); }
+                    if let Some(h) = payload.get("h").and_then(Value::as_f64) { ch.h = (h as f32).max(150.0); }
+                    if let Some(title) = payload.get("title").and_then(Value::as_str) {
+                        let t = title.trim();
+                        if !t.is_empty() { ch.title = t.to_owned(); }
+                    }
+                    if let Some(ct) = payload.get("chartType").and_then(Value::as_str) {
+                        ch.chart_type = ct.to_owned();
+                    }
+                    if let Some(rng) = payload.get("range").and_then(Value::as_str) {
+                        let r = rng.trim();
+                        if !r.is_empty() {
+                            ch.range = r.to_owned();
+                            ch.subtitle = format!("{}!{}", sheet_name, r);
                         }
                     }
-                    self.dirty = true;
+                    let changed = ch.x != prev_ch.x
+                        || ch.y != prev_ch.y
+                        || ch.w != prev_ch.w
+                        || ch.h != prev_ch.h
+                        || ch.title != prev_ch.title
+                        || ch.chart_type != prev_ch.chart_type
+                        || ch.range != prev_ch.range;
+                    if changed {
+                        if let Some(slot) = self.active_extra_mut().charts.iter_mut().find(|c| c.id == id) {
+                            *slot = ch.clone();
+                        }
+                        after = Some((prev_ch, ch));
+                    }
+                }
+                if let Some((prev_ch, next_ch)) = after {
+                    self.push_chart_delta(sheet_name, prev_ch, next_ch);
                 }
                 format!("Updated chart #{}", id)
             }

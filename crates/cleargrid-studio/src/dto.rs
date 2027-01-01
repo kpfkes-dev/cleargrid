@@ -194,6 +194,43 @@ pub struct SelectionStatsDto {
     pub average: f64,
     pub min: f64,
     pub max: f64,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct I18nBundleDto {
+    pub locale: LocaleInfoDto,
+    pub locales: Vec<LocaleInfoDto>,
+    pub ui_strings: Arc<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelectionDeltaDto {
+    pub active_sheet: String,
+    pub active_row: u32,
+    pub active_col: u32,
+    pub active_addr: String,
+    pub sel_r0: u32,
+    pub sel_c0: u32,
+    pub sel_r1: u32,
+    pub sel_c1: u32,
+    pub sel_range: String,
+    pub active_formula: String,
+    pub active_display: String,
+    pub active_eval_ms: f64,
+    pub stats: SelectionStatsDto,
+    pub status_message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewportPatchDto {
+    pub sheet: String,
+    pub generation: u64,
+    pub cells: Vec<CellDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -445,7 +482,8 @@ pub struct WorkbookSnapshotDto {
     pub settings: SettingsDto,
     pub locale: LocaleInfoDto,
     pub locales: Vec<LocaleInfoDto>,
-    pub ui_strings: Arc<BTreeMap<String, String>>,
+    #[serde(default)]
+    pub content_generation: u64,
     pub trace_mode: String,
     pub trace_precedents: Vec<String>,
     pub trace_dependents: Vec<String>,

@@ -4,7 +4,6 @@ mod app;
 mod app_model;
 mod control;
 mod dialogs;
-mod fn_catalog;
 mod formula_bar;
 mod grid_editor;
 mod grid_interact;

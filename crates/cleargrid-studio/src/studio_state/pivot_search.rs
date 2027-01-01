@@ -1,6 +1,45 @@
 use super::*;
 
 impl StudioState {
+    pub(super) fn apply_to_selection_delta(&mut self, mut f: impl FnMut(&mut CellMeta)) {
+        let (r0, c0, r1, c1) = self.selection_bounds();
+        let sheet = self.active_sheet.clone();
+        let mut meta_changes = Vec::new();
+        {
+            let ex = self.active_extra_mut();
+            let area = u64::from(r1.saturating_sub(r0).saturating_add(1))
+                .saturating_mul(u64::from(c1.saturating_sub(c0).saturating_add(1)));
+            if area <= 100_000 {
+                for r in r0..=r1 {
+                    for c in c0..=c1 {
+                        let k = (r, c);
+                        let prev = ex.meta.get(&k).cloned();
+                        let m = ex.meta.entry(k).or_default();
+                        f(m);
+                        let next = m.clone();
+                        meta_changes.push((k, prev, Some(next)));
+                    }
+                }
+            } else {
+                let keys: BTreeSet<(u32, u32)> = ex
+                    .raw_cells
+                    .keys()
+                    .chain(ex.meta.keys())
+                    .copied()
+                    .filter(|&(r, c)| r >= r0 && r <= r1 && c >= c0 && c <= c1)
+                    .collect();
+                for k in keys {
+                    let prev = ex.meta.get(&k).cloned();
+                    let m = ex.meta.entry(k).or_default();
+                    f(m);
+                    let next = m.clone();
+                    meta_changes.push((k, prev, Some(next)));
+                }
+            }
+        }
+        self.push_cell_delta(sheet, Vec::new(), meta_changes);
+    }
+
     pub(super) fn apply_to_selection(&mut self, mut f: impl FnMut(&mut CellMeta)) {
         let (r0, c0, r1, c1) = self.selection_bounds();
         let ex = self.active_extra_mut();
@@ -245,22 +284,29 @@ impl StudioState {
         self.recalc_all();
     }
 
-    pub fn search_cells(&self, query: &str, case_sensitive: bool) -> Vec<FindMatchDto> {
+    pub fn search_cells_in(&self, query: &str, case_sensitive: bool, search_in: &str) -> Vec<FindMatchDto> {
         let q = if case_sensitive { query.to_owned() } else { query.to_lowercase() };
         if q.is_empty() {
             return Vec::new();
         }
+        let check_formulas = search_in != "values";
+        let check_values = search_in != "formulas";
         let mut out = Vec::new();
         for s_name in &self.sheets_order {
             if let Some(ex) = self.extras.get(s_name) {
                 for (&rc, raw) in &ex.raw_cells {
                     let (disp, _, _, _) = self.format_display(s_name, rc);
-                    let hit = if case_sensitive {
-                        raw.contains(&q) || disp.contains(&q)
+                    let raw_hit = check_formulas && if case_sensitive {
+                        raw.contains(&q)
                     } else {
-                        raw.to_lowercase().contains(&q) || disp.to_lowercase().contains(&q)
+                        raw.to_lowercase().contains(&q)
                     };
-                    if hit {
+                    let val_hit = check_values && if case_sensitive {
+                        disp.contains(&q)
+                    } else {
+                        disp.to_lowercase().contains(&q)
+                    };
+                    if raw_hit || val_hit {
                         out.push(FindMatchDto {
                             sheet: s_name.clone(),
                             addr: addr_a1(rc.0, rc.1),
@@ -274,14 +320,37 @@ impl StudioState {
         out
     }
 
+    #[cfg(test)]
     pub fn replace_cells(&mut self, find: &str, replace: &str, all: bool, case_sensitive: bool) -> usize {
+        self.replace_cells_in(find, replace, all, case_sensitive, "both", None, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn replace_cells_in(
+        &mut self,
+        find: &str,
+        replace: &str,
+        all: bool,
+        case_sensitive: bool,
+        search_in: &str,
+        target_sheet: Option<&str>,
+        target_addr: Option<&str>,
+    ) -> usize {
         if find.is_empty() {
             return 0;
         }
         let mut count = 0usize;
-        let mut pushed_undo = false;
-        let matches = self.search_cells(find, case_sensitive);
-        for m in matches {
+        let matches = self.search_cells_in(find, case_sensitive, search_in);
+        let candidates: Vec<FindMatchDto> = if !all && let (Some(ts), Some(ta)) = (target_sheet, target_addr) {
+            matches
+                .into_iter()
+                .filter(|m| m.sheet == ts && m.addr.eq_ignore_ascii_case(ta))
+                .collect()
+        } else {
+            matches
+        };
+        let mut per_sheet: BTreeMap<String, Vec<RawDelta>> = BTreeMap::new();
+        for m in candidates {
             if !all && count >= 1 {
                 break;
             }
@@ -299,27 +368,60 @@ impl StudioState {
                         } else {
                             replace_case_insensitive_utf8(raw, find, replace)
                         };
-                        (next != *raw).then_some(next)
+                        (next != *raw).then_some((raw.clone(), next))
                     });
-                if let Some(next) = next_opt {
-                    if !pushed_undo {
-                        self.push_undo();
-                        pushed_undo = true;
+                if let Some((prev, next)) = next_opt
+                    && let Some(ex) = self.extras.get_mut(&m.sheet)
+                {
+                    if next.is_empty() {
+                        ex.raw_cells.remove(&(r, c));
+                    } else {
+                        ex.raw_cells.insert((r, c), next.clone());
                     }
-                    if let Some(ex) = self.extras.get_mut(&m.sheet) {
-                        ex.raw_cells.insert((r, c), next);
-                        count += 1;
-                    }
+                    per_sheet.entry(m.sheet).or_default().push((
+                        (r, c),
+                        Some(prev),
+                        if next.is_empty() { None } else { Some(next) },
+                    ));
+                    count += 1;
                 }
             }
         }
         if count > 0 {
-            self.dirty = true;
+            if per_sheet.len() == 1 {
+                let (sheet, changes) = per_sheet.into_iter().next().expect("len == 1");
+                self.push_cell_delta(sheet, changes, Vec::new());
+            } else {
+                // Multi-sheet replace: group into one undo step via FullSnapshot fallback.
+                let mut before_extras = self.extras.clone();
+                for (sheet, changes) in &per_sheet {
+                    if let Some(ex) = before_extras.get_mut(sheet) {
+                        for &(rc, ref prev, _) in changes {
+                            match prev {
+                                Some(v) => { ex.raw_cells.insert(rc, v.clone()); }
+                                None => { ex.raw_cells.remove(&rc); }
+                            }
+                        }
+                    }
+                }
+                let mut frame = self.capture_undo_frame();
+                frame.extras = before_extras;
+                if self.undo_stack.len() >= history::MAX_UNDO_HISTORY {
+                    self.undo_stack.pop_front();
+                }
+                self.undo_stack.push_back(UndoEntry::FullSnapshot(Box::new(frame)));
+                self.redo_stack.clear();
+                self.rev_seq = self.rev_seq.wrapping_add(1);
+                self.edit_rev = self.rev_seq;
+                self.bump_content_generation();
+                self.sync_dirty_flag();
+            }
             self.recalc_all();
         }
         count
     }
 
+    #[cfg(test)]
     pub fn replace_cells_checked(
         &mut self,
         find: &str,
@@ -327,18 +429,48 @@ impl StudioState {
         all: bool,
         case_sensitive: bool,
     ) -> Result<usize, String> {
+        self.replace_cells_checked_in(find, replace, all, case_sensitive, "both", None, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn replace_cells_checked_in(
+        &mut self,
+        find: &str,
+        replace: &str,
+        all: bool,
+        case_sensitive: bool,
+        search_in: &str,
+        target_sheet: Option<&str>,
+        target_addr: Option<&str>,
+    ) -> Result<usize, String> {
         if find.is_empty() {
             return Ok(0);
         }
-        let matches = self.search_cells(find, case_sensitive);
-        let limit = if all { matches.len() } else { matches.len().min(1) };
-        if matches[..limit]
+        let matches = self.search_cells_in(find, case_sensitive, search_in);
+        let candidates: Vec<FindMatchDto> = if !all && let (Some(ts), Some(ta)) = (target_sheet, target_addr) {
+            matches
+                .into_iter()
+                .filter(|m| m.sheet == ts && m.addr.eq_ignore_ascii_case(ta))
+                .collect()
+        } else {
+            matches
+        };
+        let limit = if all { candidates.len() } else { candidates.len().min(1) };
+        if candidates[..limit]
             .iter()
             .any(|m| self.extras.get(&m.sheet).is_some_and(|ex| ex.protected))
         {
             return Err("Sheet is protected. Unprotect before editing.".to_owned());
         }
-        Ok(self.replace_cells(find, replace, all, case_sensitive))
+        Ok(self.replace_cells_in(
+            find,
+            replace,
+            all,
+            case_sensitive,
+            search_in,
+            target_sheet,
+            target_addr,
+        ))
     }
 
     pub fn sync_pivot_to_active_sheet(&mut self) {

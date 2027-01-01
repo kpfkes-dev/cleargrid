@@ -225,18 +225,33 @@ export function renderModal() {
   }
 
   if (state.modal === "find") {
-    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card">
-      <div class="modal-head"><span>${ic("search")} ${esc(t("mod_find_title"))}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
+    const matchCount = state.findMatches.length;
+    const curIdx = matchCount > 0 ? Math.max(0, Math.min(matchCount - 1, state.findIndex)) : -1;
+    const posLabel = matchCount > 0 ? `${curIdx + 1} / ${matchCount}` : "";
+    return `<div class="modal-backdrop" data-close-modal="1"><div class="modal-card" style="width:460px">
+      <div class="modal-head"><span>${ic("search")} ${esc(t("mod_find_title"))} ${posLabel ? `<span class="badge-pill gray" style="margin-left:6px">${esc(posLabel)}</span>` : ""}</span><button class="qat-btn" data-close-modal="1">${ic("x")}</button></div>
       <div class="modal-body" style="display:flex;flex-direction:column;gap:8px">
         <input class="field-input" id="find-inp" placeholder="${esc(t("mod_find_ph"))}" value="${esc(state.findQuery)}">
-        <input class="field-input" id="repl-inp" placeholder="${esc(t("mod_repl_ph"))}">
-        <div style="display:flex;gap:6px">
+        <input class="field-input" id="repl-inp" placeholder="${esc(t("mod_repl_ph"))}" value="${esc(state.findReplace || "")}">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11.5px">
+          <label class="ps-radio-lbl"><input type="checkbox" id="find-case" ${state.findCaseSensitive ? "checked" : ""}> ${esc(t("mod_match_case"))}</label>
+          <label style="display:inline-flex;align-items:center;gap:6px">${esc(t("mod_search_in"))}
+            <select class="rib-select" id="find-in">
+              <option value="both" ${state.findSearchIn === "both" ? "selected" : ""}>${esc(t("mod_in_both"))}</option>
+              <option value="formulas" ${state.findSearchIn === "formulas" ? "selected" : ""}>${esc(t("mod_in_formulas"))}</option>
+              <option value="values" ${state.findSearchIn === "values" ? "selected" : ""}>${esc(t("mod_in_values"))}</option>
+            </select>
+          </label>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn-secondary" id="btn-find-prev" ${matchCount ? "" : "disabled"}>${esc(t("mod_find_prev"))}</button>
+          <button class="btn-secondary" id="btn-find-next">${esc(t("mod_find_next"))}</button>
           <button class="btn-secondary" id="btn-find-go">${esc(t("mod_find_all"))}</button>
           <button class="btn-secondary" id="btn-repl-one">${esc(t("mod_replace"))}</button>
           <button class="btn-primary" id="btn-repl-all">${esc(t("mod_replace_all"))}</button>
         </div>
         <div class="fn-list" style="max-height:180px">
-          ${state.findMatches.map((m) => `<button class="fn-item" data-jump-cell="${esc(m.sheet)}!${esc(m.addr)}"><b>${esc(m.sheet)}!${esc(m.addr)}</b><span style="color:var(--text-muted)">${esc(m.display)}</span></button>`).join("") || `<div style="padding:10px;color:var(--text-muted)">${esc(t("mod_find_empty"))}</div>`}
+          ${state.findMatches.map((m, i) => `<button class="fn-item ${i === curIdx ? "active" : ""}" data-jump-cell="${esc(m.sheet)}!${esc(m.addr)}" data-find-idx="${i}"><b>${esc(m.sheet)}!${esc(m.addr)}</b><span style="color:var(--text-muted)">${esc(state.findSearchIn === "formulas" ? m.raw : m.display)}</span></button>`).join("") || `<div style="padding:10px;color:var(--text-muted)">${esc(t("mod_find_empty"))}</div>`}
         </div>
       </div>
     </div></div>`;

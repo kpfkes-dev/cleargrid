@@ -83,6 +83,38 @@ export function bindCanvasGridHandlers(q) {
     if (!canvas || canvas.dataset.delegated === "1") return;
     canvas.dataset.delegated = "1";
 
+    // Pointer capture safety: ensures drag/resize/selection never sticks if mouse leaves WebView2.
+    let activePointerId = null;
+    const releaseActivePointer = () => {
+      if (activePointerId != null) {
+        try {
+          if (typeof canvas.releasePointerCapture === "function") {
+            canvas.releasePointerCapture(activePointerId);
+          }
+        } catch (_) { /* pointer already released */ }
+        activePointerId = null;
+      }
+    };
+    const cleanupOnPointerLoss = () => {
+      releaseActivePointer();
+      if (state.colResizePreview || state.rowResizePreview || state.fillPreviewRange || state.draggingSel || state.borderDrawDrag) {
+        window.dispatchEvent(new Event("mouseup"));
+      }
+    };
+    canvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      activePointerId = e.pointerId;
+      try {
+        if (typeof canvas.setPointerCapture === "function" && e.pointerId != null) {
+          canvas.setPointerCapture(e.pointerId);
+        }
+      } catch (_) { /* unsupported or synthetic */ }
+    });
+    canvas.addEventListener("pointerup", releaseActivePointer);
+    canvas.addEventListener("pointercancel", cleanupOnPointerLoss);
+    canvas.addEventListener("lostpointercapture", cleanupOnPointerLoss);
+    window.addEventListener("blur", cleanupOnPointerLoss);
+
     canvas.addEventListener("mousemove", (e) => {
       if (state.draggingSel || state.borderDrawDrag || state.fillPreviewRange || state.colResizePreview || state.rowResizePreview) return;
       const hit = hitTestCanvas(e.clientX, e.clientY);

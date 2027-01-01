@@ -32,6 +32,7 @@ mod calc;
 mod demo;
 mod dispatch;
 mod formula_rewrite;
+mod history;
 mod io;
 mod pivot_search;
 mod snapshot;
@@ -39,6 +40,7 @@ mod templates;
 mod validation_filter;
 
 use self::borders::*;
+use self::history::{RawDelta, UndoEntry};
 use self::validation_filter::*;
 
 pub const DEFAULT_COL_W: u32 = 96;
@@ -305,8 +307,8 @@ pub struct StudioState {
     pub sel_c1: u32,
     pub active_eval_ms: f64,
     pub zoom: u16,
-    pub undo_stack: VecDeque<UndoFrame>,
-    pub redo_stack: VecDeque<UndoFrame>,
+    pub undo_stack: VecDeque<UndoEntry>,
+    pub redo_stack: VecDeque<UndoEntry>,
     pub(crate) content_generation: u64,
     pub(crate) ui_strings_cache: RefCell<Option<UiStringsCacheEntry>>,
     pub(crate) risk_cache: RefCell<Option<RiskCacheEntry>>,
@@ -418,11 +420,11 @@ impl StudioState {
     }
 
     fn push_undo(&mut self) {
-        if self.undo_stack.len() >= 100 {
+        if self.undo_stack.len() >= history::MAX_UNDO_HISTORY {
             self.undo_stack.pop_front();
         }
         let frame = self.capture_undo_frame();
-        self.undo_stack.push_back(frame);
+        self.undo_stack.push_back(UndoEntry::FullSnapshot(Box::new(frame)));
         self.redo_stack.clear();
         self.rev_seq = self.rev_seq.wrapping_add(1);
         self.edit_rev = self.rev_seq;

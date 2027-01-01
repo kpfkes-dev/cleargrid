@@ -50,71 +50,51 @@ impl StudioState {
         }
         match cmd {
             "home.bold" => {
-                self.push_undo();
                 let next = !self.active_extra().meta.get(&(self.active_row, self.active_col)).map(|m| m.bold).unwrap_or(false);
-                self.apply_to_selection(|m| m.bold = next);
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.bold = next);
                 msg = format!("Bold {}", if next { "ON" } else { "OFF" });
             }
             "home.italic" => {
-                self.push_undo();
                 let next = !self.active_extra().meta.get(&(self.active_row, self.active_col)).map(|m| m.italic).unwrap_or(false);
-                self.apply_to_selection(|m| m.italic = next);
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.italic = next);
                 msg = format!("Italic {}", if next { "ON" } else { "OFF" });
             }
             "home.underline" => {
-                self.push_undo();
                 let next = !self.active_extra().meta.get(&(self.active_row, self.active_col)).map(|m| m.underline).unwrap_or(false);
-                self.apply_to_selection(|m| m.underline = next);
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.underline = next);
                 msg = format!("Underline {}", if next { "ON" } else { "OFF" });
             }
             "home.strike" => {
-                self.push_undo();
                 let next = !self.active_extra().meta.get(&(self.active_row, self.active_col)).map(|m| m.strikethrough).unwrap_or(false);
-                self.apply_to_selection(|m| m.strikethrough = next);
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.strikethrough = next);
                 msg = format!("Strikethrough {}", if next { "ON" } else { "OFF" });
             }
             "home.font_family" => {
                 let fam = payload.get("value").and_then(Value::as_str).unwrap_or("Inter").to_owned();
-                self.push_undo();
-                self.apply_to_selection(|m| m.font_family = fam.clone());
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.font_family = fam.clone());
                 msg = format!("Font set to {}", fam);
             }
             "home.font_size" => {
                 let sz = payload.get("value").and_then(Value::as_u64).unwrap_or(11).clamp(6, 72) as u16;
-                self.push_undo();
-                self.apply_to_selection(|m| m.font_size = sz);
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.font_size = sz);
                 msg = format!("Font size {}pt", sz);
             }
             "home.font_inc" => {
-                self.push_undo();
-                self.apply_to_selection(|m| m.font_size = (m.font_size + 1).min(72));
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.font_size = (m.font_size + 1).min(72));
                 msg = "Increased font size".to_owned();
             }
             "home.font_dec" => {
-                self.push_undo();
-                self.apply_to_selection(|m| m.font_size = m.font_size.saturating_sub(1).max(6));
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.font_size = m.font_size.saturating_sub(1).max(6));
                 msg = "Decreased font size".to_owned();
             }
             "home.fg_color" => {
                 let col = payload.get("color").and_then(Value::as_str).unwrap_or("").to_owned();
-                self.push_undo();
-                self.apply_to_selection(|m| m.fg_color = col.clone());
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.fg_color = col.clone());
                 msg = format!("Font color {}", if col.is_empty() { "Auto" } else { &col });
             }
             "home.bg_color" => {
                 let col = payload.get("color").and_then(Value::as_str).unwrap_or("").to_owned();
-                self.push_undo();
-                self.apply_to_selection(|m| m.bg_color = col.clone());
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.bg_color = col.clone());
                 msg = format!("Fill color {}", if col.is_empty() { "None" } else { &col });
             }
             "home.border" => {
@@ -160,35 +140,25 @@ impl StudioState {
             }
             "home.align_h" => {
                 let a = payload.get("value").and_then(Value::as_str).unwrap_or("left").to_owned();
-                self.push_undo();
-                self.apply_to_selection(|m| m.h_align = a.clone());
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.h_align = a.clone());
                 msg = format!("Align {}", a);
             }
             "home.align_v" => {
                 let a = payload.get("value").and_then(Value::as_str).unwrap_or("middle").to_owned();
-                self.push_undo();
-                self.apply_to_selection(|m| m.v_align = a.clone());
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.v_align = a.clone());
                 msg = format!("Vertical align {}", a);
             }
             "home.indent_inc" => {
-                self.push_undo();
-                self.apply_to_selection(|m| m.indent = (m.indent + 1).min(8));
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.indent = (m.indent + 1).min(8));
                 msg = "Increased indent".to_owned();
             }
             "home.indent_dec" => {
-                self.push_undo();
-                self.apply_to_selection(|m| m.indent = m.indent.saturating_sub(1));
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.indent = m.indent.saturating_sub(1));
                 msg = "Decreased indent".to_owned();
             }
             "home.wrap" => {
-                self.push_undo();
                 let next = !self.active_extra().meta.get(&(self.active_row, self.active_col)).map(|m| m.wrap).unwrap_or(false);
-                self.apply_to_selection(|m| m.wrap = next);
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.wrap = next);
                 msg = format!("Wrap Text {}", if next { "ON" } else { "OFF" });
             }
             "home.merge" => {
@@ -269,56 +239,44 @@ impl StudioState {
             "home.num_fmt" => {
                 let fmt = payload.get("value").and_then(Value::as_str).unwrap_or("general").to_owned();
                 let custom = payload.get("custom").and_then(Value::as_str).unwrap_or("").to_owned();
-                self.push_undo();
-                self.apply_to_selection(|m| {
+                self.apply_to_selection_delta(|m| {
                     m.num_fmt = fmt.clone();
                     if !custom.is_empty() {
                         m.custom_fmt = custom.clone();
                     }
                 });
-                self.dirty = true;
                 msg = format!("Format: {}", if !custom.is_empty() { &custom } else { &fmt });
             }
             "home.currency" => {
-                self.push_undo();
-                self.apply_to_selection(|m| m.num_fmt = "currency".to_owned());
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.num_fmt = "currency".to_owned());
                 msg = "Applied Accounting Currency".to_owned();
             }
             "home.percent" => {
-                self.push_undo();
-                self.apply_to_selection(|m| m.num_fmt = "percent".to_owned());
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.num_fmt = "percent".to_owned());
                 msg = "Applied Percent Style".to_owned();
             }
             "home.comma" => {
-                self.push_undo();
-                self.apply_to_selection(|m| m.num_fmt = "comma".to_owned());
-                self.dirty = true;
+                self.apply_to_selection_delta(|m| m.num_fmt = "comma".to_owned());
                 msg = "Applied Comma Style".to_owned();
             }
             "home.dec_inc" => {
-                self.push_undo();
-                self.apply_to_selection(|m| {
+                self.apply_to_selection_delta(|m| {
                     m.num_fmt = match m.num_fmt.as_str() {
                         "integer" | "number0" => "number2".to_owned(),
                         "percent" => "percent2".to_owned(),
                         _ => "number2".to_owned(),
                     };
                 });
-                self.dirty = true;
                 msg = "Increased decimal places".to_owned();
             }
             "home.dec_dec" => {
-                self.push_undo();
-                self.apply_to_selection(|m| {
+                self.apply_to_selection_delta(|m| {
                     m.num_fmt = match m.num_fmt.as_str() {
                         "number2" | "comma" => "number0".to_owned(),
                         "percent2" | "percent1" => "percent".to_owned(),
                         _ => "integer".to_owned(),
                     };
                 });
-                self.dirty = true;
                 msg = "Decreased decimal places".to_owned();
             }
             "home.cond_fmt_add" => {
@@ -371,8 +329,7 @@ impl StudioState {
             }
             "home.cell_style" => {
                 let style = payload.get("style").and_then(Value::as_str).unwrap_or("accent");
-                self.push_undo();
-                self.apply_to_selection(|m| match style {
+                self.apply_to_selection_delta(|m| match style {
                     "good" => { m.bg_color = "#DCFCE7".to_owned(); m.fg_color = "#0F7643".to_owned(); m.bold = true; }
                     "bad" => { m.bg_color = "#FEE2E2".to_owned(); m.fg_color = "#DC2626".to_owned(); m.bold = true; }
                     "neutral" => { m.bg_color = "#FEF3C7".to_owned(); m.fg_color = "#92400E".to_owned(); }
@@ -380,7 +337,6 @@ impl StudioState {
                     "total" => { m.bold = true; m.border = "top_bottom".to_owned(); m.bg_color = "#F3F4F6".to_owned(); }
                     _ => { m.bg_color = "#EFF6FF".to_owned(); m.fg_color = "#1D4ED8".to_owned(); }
                 });
-                self.dirty = true;
                 msg = format!("Applied '{}' style", style);
             }
             "home.apply_format" => {

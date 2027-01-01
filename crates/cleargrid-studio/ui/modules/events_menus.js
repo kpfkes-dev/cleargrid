@@ -664,18 +664,118 @@ export function bindMenusAndDialogs(q) {
   };
 
   // Find & Replace
-  if (q("btn-find-go")) q("btn-find-go").onclick = async () => {
-    state.findQuery = q("find-inp").value;
-    state.findMatches = await invoke("find_in_workbook", { query: state.findQuery, caseSensitive: false });
+  const syncFindInputs = () => {
+    if (q("find-inp")) state.findQuery = q("find-inp").value;
+    if (q("repl-inp")) state.findReplace = q("repl-inp").value;
+    if (q("find-case")) state.findCaseSensitive = !!q("find-case").checked;
+    if (q("find-in")) state.findSearchIn = q("find-in").value || "both";
+  };
+  const jumpToFindMatch = async (match) => {
+    if (!match) return;
+    const m = String(match.addr || "").match(/^([A-Za-z]+)(\d+)$/);
+    if (!m) return;
+    let c = 0;
+    for (const ch of m[1].toUpperCase()) c = c * 26 + (ch.charCodeAt(0) - 64);
+    const r = Number(m[2]) - 1;
+    optimisticActive(r, c - 1);
+    await runCmd("cell.select", { sheet: match.sheet, row: r, col: c - 1 }, { silent: true });
+  };
+  const runFindSearch = async () => {
+    syncFindInputs();
+    state.findMatches = await invoke("find_in_workbook", {
+      query: state.findQuery,
+      caseSensitive: state.findCaseSensitive,
+      searchIn: state.findSearchIn,
+    });
+    if (state.findMatches.length === 0) state.findIndex = -1;
+    else if (state.findIndex < 0 || state.findIndex >= state.findMatches.length) state.findIndex = 0;
+    return state.findMatches;
+  };
+  const stepFindMatch = async (delta) => {
+    syncFindInputs();
+    if (!state.findMatches.length) {
+      await runFindSearch();
+      if (state.findMatches.length) await jumpToFindMatch(state.findMatches[0]);
+      render();
+      return;
+    }
+    const len = state.findMatches.length;
+    state.findIndex = (state.findIndex + delta + len) % len;
+    await jumpToFindMatch(state.findMatches[state.findIndex]);
     render();
   };
+  if (q("find-inp")) {
+    q("find-inp").oninput = (e) => {
+      state.findQuery = e.target.value;
+      state.findMatches = [];
+      state.findIndex = -1;
+    };
+    q("find-inp").onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        stepFindMatch(e.shiftKey ? -1 : 1);
+      }
+    };
+  }
+  if (q("repl-inp")) q("repl-inp").oninput = (e) => { state.findReplace = e.target.value; };
+  if (q("find-case")) q("find-case").onchange = async (e) => {
+    state.findCaseSensitive = !!e.target.checked;
+    if (state.findQuery) {
+      state.findIndex = 0;
+      await runFindSearch();
+    }
+    render();
+  };
+  if (q("find-in")) q("find-in").onchange = async (e) => {
+    state.findSearchIn = e.target.value || "both";
+    if (state.findQuery) {
+      state.findIndex = 0;
+      await runFindSearch();
+    }
+    render();
+  };
+  if (q("btn-find-go")) q("btn-find-go").onclick = async () => {
+    state.findIndex = 0;
+    await runFindSearch();
+    render();
+  };
+  if (q("btn-find-next")) q("btn-find-next").onclick = () => stepFindMatch(1);
+  if (q("btn-find-prev")) q("btn-find-prev").onclick = () => stepFindMatch(-1);
   if (q("btn-repl-one")) q("btn-repl-one").onclick = async () => {
-    const res = await invoke("replace_in_workbook", { find: q("find-inp").value, replace: q("repl-inp").value, all: false });
-    state.snap = res.snapshot; showToast(res.message); render();
+    syncFindInputs();
+    const target = state.findMatches[state.findIndex] || null;
+    try {
+      const res = await invoke("replace_in_workbook", {
+        find: state.findQuery,
+        replace: state.findReplace,
+        all: false,
+        caseSensitive: state.findCaseSensitive,
+        searchIn: state.findSearchIn,
+        targetSheet: target ? target.sheet : null,
+        targetAddr: target ? target.addr : null,
+      });
+      state.snap = res.snapshot;
+      showToast(res.message);
+      await runFindSearch();
+      if (state.findMatches.length) await jumpToFindMatch(state.findMatches[state.findIndex]);
+      render();
+    } catch (err) { showToast(String(err)); }
   };
   if (q("btn-repl-all")) q("btn-repl-all").onclick = async () => {
-    const res = await invoke("replace_in_workbook", { find: q("find-inp").value, replace: q("repl-inp").value, all: true });
-    state.snap = res.snapshot; showToast(res.message); render();
+    syncFindInputs();
+    try {
+      const res = await invoke("replace_in_workbook", {
+        find: state.findQuery,
+        replace: state.findReplace,
+        all: true,
+        caseSensitive: state.findCaseSensitive,
+        searchIn: state.findSearchIn,
+      });
+      state.snap = res.snapshot;
+      showToast(res.message);
+      await runFindSearch();
+      render();
+    } catch (err) { showToast(String(err)); }
   };
 
   // Comment / Link / Names / Goal Seek

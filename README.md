@@ -83,7 +83,7 @@ Exit codes: `0` clean, `1` error, `2` new unacked Risk X-Ray finding, `3` unacke
 - **Windows:** `cleargrid-studio.exe` built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
 - **Linux:** `ClearGrid.Studio_0.4.2-alpha_amd64.AppImage` (+ `.zsync` and `.sha256`) built by [`.github/workflows/linux-appimage.yml`](.github/workflows/linux-appimage.yml)
 - **macOS:** `aarch64` and `x86_64` binaries built by [`.github/workflows/release.yml`](.github/workflows/release.yml)
-- **Headless CLI:** `cleargrid-cli` (`2.97 MiB` on `v0.4.0-alpha` release / `6.57 MiB` with `--features parquet`) built alongside Studio and the experimental `egui` client `cleargrid-desktop`
+- **Headless CLI:** `cleargrid-cli` (`2.97 MiB` on `v0.4.0-alpha` release / `6.57 MiB` with `--features parquet`) built alongside Studio and the **frozen/archived** `egui` client `cleargrid-desktop`
 
 ---
 
@@ -149,7 +149,7 @@ flowchart TB
     end
 
     Studio["cleargrid-studio (Primary UI: Tauri v2 + HiDPI canvas)"]
-    Desktop["cleargrid-desktop (Experimental: egui / glow)"]
+    Desktop["cleargrid-desktop (Frozen/Archived: egui / glow)"]
     CLI["cleargrid-cli (Headless diff, xray, sql, mcp)"]
 
     Core --> Studio
@@ -203,7 +203,7 @@ flowchart TB
 
 - **Real-world corpus status ([`docs/real_xlsx_corpus_100_report.md`](docs/real_xlsx_corpus_100_report.md)):** After closing Top-3 (`100/100` open, `0` panics, `99/100` live Excel round-trip), Priority 4 (PR #38, byte-for-byte `chartsheets` and `drawings` preservation on `036`/`074`/`075`/`076`/`095`), and Priority 5 (PR #39), results stand at **`93/100` clean all-pass**, **`31/35` formula files at 100%**, **`3,351/3,977` (`84.26%`) strict**, and **`3,351/3,975` (`84.30%`) excl. vol/loc** (`0` parse errors). Remaining diffs are mainly host RU-locale `TEXT()`/`NUMBER` formatting (`044`, `038`), legacy range-scalar broadcasting (`041`), and `1e-9`..`1e-12` precision at `ROUND(...,12)` (`051`).
 - **Remaining synthetic corpus gaps:** 2 synthetic workbooks (`015`, `016`) still differ on `INDIRECT`/`OFFSET` range and blank-reference edge cases; strict display parity is `68/90`.
-- **Two frontends, unequal maturity:** `cleargrid-studio` (Tauri v2) is the primary UI. `cleargrid-desktop` (`egui`/`glow`) is an experimental lightweight client sharing the same core engine.
+- **Two frontends (`cleargrid-desktop` frozen/archived):** `cleargrid-studio` (Tauri v2) is the **only actively developed UI**. `cleargrid-desktop` (`egui`/`glow`) is **frozen/archived** as a read-only reference client — do not open feature PRs against it. Both share the same core engine (`functions-core::fn_catalog` is the single source of truth).
 - **Function catalog caveats:** `SHEET`, `SHEETS`, `AREAS`, `INFO`, `CELL`, `ASC`, `JIS`, `DBCS`, and `BAHTTEXT` are currently stub implementations; `WEBSERVICE` and `IMPORT*` return `#CALC!` offline by design. Only `81` of `505` entries have detailed parameter documentation.
 - **Studio rounding:** Issue `#13` (half-away-from-zero rounding in `cleargrid-studio` formatting) is resolved in Wave 1 by delegating to `formatting-print-review::numfmt`.
 - **Arabic RTL grid direction:** Chrome, ribbon, formula bar, sheet tabs, and status bar mirror RTL (`dir="rtl"`). The grid container stays LTR so column letters, sticky headers, charts, and trace arrows stay aligned.

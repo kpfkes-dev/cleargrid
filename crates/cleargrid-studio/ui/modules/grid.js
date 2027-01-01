@@ -58,7 +58,7 @@ export function buildRulerTicksHtml(s, totalTableW, rowMetrics, scale, scrollLef
   return { top: topParts.join(""), left: leftParts.join("") };
 }
 
-export function renderGrid() {
+export function renderGridParts() {
   const s = state.snap;
   const hiddenCols = new Set(s.hiddenCols || []);
   const scale = (s.zoom || 100) / 100;
@@ -102,7 +102,7 @@ export function renderGrid() {
     ["doughnut", t("chart_type_doughnut")], ["scatter", t("chart_type_scatter")],
   ];
   const CHART_HANDLES = [["n", "ns-resize"], ["s", "ns-resize"], ["e", "ew-resize"], ["w", "ew-resize"], ["nw", "nwse-resize"], ["ne", "nesw-resize"], ["sw", "nwse-resize"], ["se", "nwse-resize"]];
-  const charts = (s.charts || []).map((ch) => `
+  const chartsHtml = (s.charts || []).map((ch) => `
     <div class="chart-card ${state.selectedChart === ch.id ? "selected" : ""}" data-chart-id="${ch.id}" data-chart-move="${ch.id}" style="left:${ch.x}px;top:${ch.y}px;width:${ch.w}px;height:${ch.h}px">
       <div class="chart-head">
         <div><span class="chart-title" data-chart-title="${ch.id}" title="${esc(t("chart_rename_tip"))}">${esc(ch.title)}</span></div>
@@ -120,7 +120,7 @@ export function renderGrid() {
       ${CHART_HANDLES.map(([dir, cur]) => `<span class="chart-handle ${dir}" data-chart-resize="${ch.id}" data-resize-dir="${dir}" style="cursor:${cur}" aria-hidden="true"></span>`).join("")}
     </div>`).join("");
 
-  const strokes = (s.strokes || []).map((st) => {
+  const strokesHtml = (s.strokes || []).map((st) => {
     const pts = (st.points || []).map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
     return `<polyline points="${pts}" fill="none" stroke="${esc(safeCssColor(st.color) || "#0F7643")}" stroke-width="${st.width}" stroke-linecap="round" stroke-linejoin="round" opacity="${st.tool === "highlighter" ? 0.35 : 0.95}"/>`;
   }).join("");
@@ -128,16 +128,21 @@ export function renderGrid() {
   const sizerW = Math.min(MAX_SIZER_PX, totalTableW);
   const sizerH = Math.min(MAX_SIZER_PX, theadH + rowMetrics.totalH);
 
-  return `<div class="grid-shell ${showRuler ? "rulers-on" : ""}">
-    ${rulerHtml}
+  return { showRuler, rulerHtml, inlineEditorHtml, chartsHtml, strokesHtml, drawActive, sizerW, sizerH };
+}
+
+export function renderGrid() {
+  const parts = renderGridParts();
+  return `<div class="grid-shell ${parts.showRuler ? "rulers-on" : ""}" id="grid-shell">
+    <div id="grid-rulers-slot" style="display:contents">${parts.rulerHtml}</div>
     <div class="grid-container ${state.borderDrawMode ? `border-mode-${state.borderDrawMode}` : ""}" id="grid-scroll">
-      <div class="grid-sizer" id="grid-sizer" style="width:${sizerW}px;height:${sizerH}px"></div>
+      <div class="grid-sizer" id="grid-sizer" style="width:${parts.sizerW}px;height:${parts.sizerH}px"></div>
       <div class="grid-sticky-layer"><canvas id="grid-canvas" class="grid-canvas"></canvas></div>
-      <div class="chart-layer" id="chart-layer">${charts}</div>
+      <div class="chart-layer" id="chart-layer">${parts.chartsHtml}</div>
       <div class="trace-sticky-layer"><svg class="trace-overlay" id="trace-overlay"></svg></div>
-      <svg class="draw-overlay ${drawActive ? "active" : ""}" id="draw-overlay">${strokes}</svg>
+      <svg class="draw-overlay ${parts.drawActive ? "active" : ""}" id="draw-overlay">${parts.strokesHtml}</svg>
     </div>
-    ${inlineEditorHtml}
+    <div id="inline-editor-slot" style="display:contents">${parts.inlineEditorHtml}</div>
   </div>`;
 }
 

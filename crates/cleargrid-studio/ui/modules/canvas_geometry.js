@@ -8,10 +8,19 @@ export const MAX_EXCEL_ROWS = 1048576;
 export const MAX_EXCEL_COLS = 16384;
 export const MAX_SIZER_PX = 30000000;
 
-let cachedSnap = null;
-let cachedScale = -1;
-let cachedShowHeadings = null;
 let cachedGeo = null;
+let cachedGeoKey = {
+  cells: null,
+  colWidths: null,
+  rowHeights: null,
+  hiddenRows: null,
+  hiddenCols: null,
+  freezeRows: -1,
+  freezeCols: -1,
+  scale: -1,
+  showHeadings: null,
+  generation: -1,
+};
 let cachedTokensKey = "";
 let cachedTokens = null;
 
@@ -43,7 +52,9 @@ export function readThemeTokens() {
   const html = document.documentElement;
   const isDark = html.classList.contains("dark");
   const isHc = html.classList.contains("high-contrast");
-  const key = `${isDark ? 1 : 0}:${isHc ? 1 : 0}`;
+  const key = `${isDark ? 1 : 0}:${isHc ? 1 : 0}:${html.style.cssText || ""}`;
+  if (cachedTokens && cachedTokensKey === key) return cachedTokens;
+
   const cs = getComputedStyle(html);
   const v = (name, fb) => {
     const val = cs.getPropertyValue(name);
@@ -54,10 +65,8 @@ export function readThemeTokens() {
   const blue = v("--blue", isDark ? "#60A5FA" : "#2563EB");
   const coral = v("--coral", isDark ? "#F87171" : "#DC2626");
   const purple = v("--purple", isDark ? "#A78BFA" : "#7C3AED");
-  const keyFull = `${key}:${accent}:${v("--grid-bg", "")}:${v("--freeze-line", "")}`;
-  if (cachedTokens && cachedTokensKey === keyFull) return cachedTokens;
 
-  cachedTokensKey = keyFull;
+  cachedTokensKey = key;
   cachedTokens = {
     isDark,
     isHc,
@@ -96,8 +105,19 @@ export function readThemeTokens() {
 }
 
 export function invalidateCanvasCache() {
-  cachedSnap = null;
   cachedGeo = null;
+  cachedGeoKey = {
+    cells: null,
+    colWidths: null,
+    rowHeights: null,
+    hiddenRows: null,
+    hiddenCols: null,
+    freezeRows: -1,
+    freezeCols: -1,
+    scale: -1,
+    showHeadings: null,
+    generation: -1,
+  };
   cachedTokens = null;
   cachedTokensKey = "";
 }
@@ -177,8 +197,25 @@ export function buildGeometry(s) {
   const preview = state.colResizePreview;
   const rPreview = state.rowResizePreview;
   const hasPreview = !!(preview || rPreview);
+  const gen = s.contentGeneration == null ? -1 : s.contentGeneration;
 
-  if (!hasPreview && cachedGeo && cachedSnap === s && cachedScale === scale && cachedShowHeadings === showHeadings) {
+  // Reuse cached geometry when only selection/active cell changed.
+  if (
+    !hasPreview &&
+    cachedGeo &&
+    cachedGeoKey.cells === s.cells &&
+    cachedGeoKey.colWidths === s.colWidths &&
+    cachedGeoKey.rowHeights === s.rowHeights &&
+    cachedGeoKey.hiddenRows === s.hiddenRows &&
+    cachedGeoKey.hiddenCols === s.hiddenCols &&
+    cachedGeoKey.freezeRows === (s.freezeRows || 0) &&
+    cachedGeoKey.freezeCols === (s.freezeCols || 0) &&
+    cachedGeoKey.scale === scale &&
+    cachedGeoKey.showHeadings === showHeadings &&
+    cachedGeoKey.generation === gen &&
+    (s.activeRow || 0) < cachedGeo.numRows &&
+    (s.activeCol || 0) < cachedGeo.numCols
+  ) {
     return cachedGeo;
   }
 
@@ -357,10 +394,19 @@ export function buildGeometry(s) {
   };
 
   if (!hasPreview) {
-    cachedSnap = s;
-    cachedScale = scale;
-    cachedShowHeadings = showHeadings;
     cachedGeo = geo;
+    cachedGeoKey = {
+      cells: s.cells,
+      colWidths: s.colWidths,
+      rowHeights: s.rowHeights,
+      hiddenRows: s.hiddenRows,
+      hiddenCols: s.hiddenCols,
+      freezeRows: s.freezeRows || 0,
+      freezeCols: s.freezeCols || 0,
+      scale,
+      showHeadings,
+      generation: gen,
+    };
   }
   return geo;
 }

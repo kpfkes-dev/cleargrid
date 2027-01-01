@@ -77,6 +77,31 @@ function resolveBorderColor(edgeColor, strong, tokens) {
 
 const REF_COLORS = ["#2563EB", "#DC2626", "#7C3AED", "#D97706", "#0D9488", "#DB2777"];
 const patternCache = new Map();
+const textWidthCache = new Map();
+let textWidthCacheScale = -1;
+
+export function clearTextWidthCache() {
+  textWidthCache.clear();
+  textWidthCacheScale = -1;
+}
+
+function measureTextCached(ctx, text) {
+  if (!text) return 0;
+  const key = `${ctx.font}\0${text}`;
+  const hit = textWidthCache.get(key);
+  if (hit !== undefined) return hit;
+  if (textWidthCache.size > 4096) textWidthCache.clear();
+  const w = ctx.measureText(text).width;
+  textWidthCache.set(key, w);
+  return w;
+}
+
+export function setTextWidthCacheScale(scale) {
+  if (textWidthCacheScale !== scale) {
+    textWidthCache.clear();
+    textWidthCacheScale = scale;
+  }
+}
 
 function getBorderSpec(g, cache, r, c) {
   const k = `${r}:${c}`;
@@ -231,14 +256,14 @@ function drawBorderEdge(ctx, edge, x1, y1, x2, y2, isVertical, tokens) {
 
 function truncateText(ctx, text, maxW) {
   if (!text || maxW <= 0) return "";
-  if (ctx.measureText(text).width <= maxW) return text;
+  if (measureTextCached(ctx, text) <= maxW) return text;
   const ell = "…";
-  const ellW = ctx.measureText(ell).width;
+  const ellW = measureTextCached(ctx, ell);
   if (ellW >= maxW) return "";
   let lo = 0, hi = text.length;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (ctx.measureText(text.slice(0, mid)).width + ellW <= maxW) lo = mid;
+    if (measureTextCached(ctx, text.slice(0, mid)) + ellW <= maxW) lo = mid;
     else hi = mid - 1;
   }
   return lo > 0 ? text.slice(0, lo) + ell : "";
@@ -291,7 +316,7 @@ function drawWrappedText(ctx, text, x, y, w, h, hAlign, vAlign, fontPx, lineH, u
     let chunk = "";
     for (const ch of word) {
       const next = chunk + ch;
-      if (ctx.measureText(next).width <= w || !chunk) chunk = next;
+      if (measureTextCached(ctx, next) <= w || !chunk) chunk = next;
       else {
         lines.push(chunk);
         chunk = ch;
@@ -306,13 +331,13 @@ function drawWrappedText(ctx, text, x, y, w, h, hAlign, vAlign, fontPx, lineH, u
       const wd = words[i];
       if (!wd) continue;
       const next = cur ? cur + " " + wd : wd;
-      if (ctx.measureText(next).width <= w) {
+      if (measureTextCached(ctx, next) <= w) {
         cur = next;
       } else if (!cur) {
         cur = pushBrokenWord(wd);
       } else {
         lines.push(cur);
-        cur = ctx.measureText(wd).width <= w ? wd : pushBrokenWord(wd);
+        cur = measureTextCached(ctx, wd) <= w ? wd : pushBrokenWord(wd);
       }
     }
     lines.push(cur);
@@ -331,7 +356,7 @@ function drawWrappedText(ctx, text, x, y, w, h, hAlign, vAlign, fontPx, lineH, u
     if (ly + lineH < y) continue;
     if (ly - lineH > y + h) break;
     const line = lines[i];
-    const lw = ctx.measureText(line).width;
+    const lw = measureTextCached(ctx, line);
     let lx = x;
     if (hAlign === "center") lx = x + (w - lw) * 0.5;
     else if (hAlign === "right") lx = x + w - lw;
@@ -354,7 +379,7 @@ function drawRotatedText(ctx, text, deg, tx, y, tw, h, hAlign, vAlign, fontPx, u
   );
   const line = truncateText(ctx, text, Math.max(8, maxLen));
   if (!line) return;
-  const lw = ctx.measureText(line).width;
+  const lw = measureTextCached(ctx, line);
 
   const cx = tx + tw * 0.5;
   const cy = y + h * 0.5;
@@ -740,7 +765,7 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
     return extra;
   };
   const buildHashOverflow = (ctx, maxW) => {
-    const hashW = ctx.measureText("#").width;
+    const hashW = measureTextCached(ctx, "#");
     if (!(hashW > 0) || maxW < hashW * 0.5) return "#";
     const count = Math.max(1, Math.min(32, Math.floor(maxW / hashW)));
     return "#".repeat(count);
@@ -851,7 +876,7 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
         !isRotated && !cell.wrap && !cell.isError && !it.isMerge && !hasFilter &&
         hAlign === "left" && cell.kind !== "number" && cell.kind !== "array" &&
         disp !== "";
-      const measuredW = disp ? ctx.measureText(disp).width : 0;
+      const measuredW = disp ? measureTextCached(ctx, disp) : 0;
       const overflowExtraW = canOverflowRight
         ? computeOverflowWidth(r, c, w, measuredW + iconOffset + (cell.iconTier != null ? 12 : 0))
         : 0;
@@ -901,7 +926,7 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
             ? buildHashOverflow(ctx, tw)
             : (overflowExtraW > 0 && measuredW <= tw ? disp : truncateText(ctx, disp, tw));
           if (line) {
-            const lw = ctx.measureText(line).width;
+            const lw = measureTextCached(ctx, line);
             let lx = tx;
             if (hAlign === "center") lx = tx + (tw - lw) * 0.5;
             else if (hAlign === "right") lx = tx + tw - lw;

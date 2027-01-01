@@ -7,7 +7,10 @@ mod fn_docs;
 mod studio_helpers;
 mod studio_state;
 
-use dto::{CommandInfoDto, CommandResultDto, FindMatchDto, FnEntryDto, WorkbookSnapshotDto, XRayReportDto};
+use dto::{
+    CommandInfoDto, CommandResultDto, FindMatchDto, FnEntryDto, I18nBundleDto,
+    SelectionDeltaDto, ViewportPatchDto, WorkbookSnapshotDto, XRayReportDto,
+};
 use serde_json::Value;
 use std::sync::Mutex;
 use studio_state::StudioState;
@@ -19,6 +22,30 @@ struct AppHandleState(Mutex<StudioState>);
 fn get_snapshot(state: State<'_, AppHandleState>) -> Result<WorkbookSnapshotDto, String> {
     let guard = state.0.lock().map_err(|e| e.to_string())?;
     Ok(guard.snapshot())
+}
+
+#[tauri::command]
+fn get_i18n(state: State<'_, AppHandleState>) -> Result<I18nBundleDto, String> {
+    let guard = state.0.lock().map_err(|e| e.to_string())?;
+    Ok(guard.i18n_bundle())
+}
+
+#[tauri::command]
+fn select_cell(state: State<'_, AppHandleState>, payload: Option<Value>) -> Result<SelectionDeltaDto, String> {
+    let mut guard = state.0.lock().map_err(|e| e.to_string())?;
+    guard.dispatch_select_delta(&payload.unwrap_or_else(|| serde_json::json!({})))
+}
+
+#[tauri::command]
+fn get_viewport(
+    state: State<'_, AppHandleState>,
+    r0: u32,
+    c0: u32,
+    r1: u32,
+    c1: u32,
+) -> Result<ViewportPatchDto, String> {
+    let guard = state.0.lock().map_err(|e| e.to_string())?;
+    Ok(guard.viewport_patch(r0, c0, r1, c1))
 }
 
 #[tauri::command]
@@ -52,21 +79,38 @@ fn find_in_workbook(
     state: State<'_, AppHandleState>,
     query: String,
     case_sensitive: Option<bool>,
+    search_in: Option<String>,
 ) -> Result<Vec<FindMatchDto>, String> {
     let guard = state.0.lock().map_err(|e| e.to_string())?;
-    Ok(guard.search_cells(&query, case_sensitive.unwrap_or(false)))
+    Ok(guard.search_cells_in(
+        &query,
+        case_sensitive.unwrap_or(false),
+        search_in.as_deref().unwrap_or("both"),
+    ))
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 fn replace_in_workbook(
     state: State<'_, AppHandleState>,
     find: String,
     replace: String,
     all: Option<bool>,
     case_sensitive: Option<bool>,
+    search_in: Option<String>,
+    target_sheet: Option<String>,
+    target_addr: Option<String>,
 ) -> Result<CommandResultDto, String> {
     let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-    let cnt = guard.replace_cells_checked(&find, &replace, all.unwrap_or(false), case_sensitive.unwrap_or(false))?;
+    let cnt = guard.replace_cells_checked_in(
+        &find,
+        &replace,
+        all.unwrap_or(false),
+        case_sensitive.unwrap_or(false),
+        search_in.as_deref().unwrap_or("both"),
+        target_sheet.as_deref(),
+        target_addr.as_deref(),
+    )?;
     let msg = format!("Replaced {} occurrence(s)", cnt);
     guard.status_message = msg.clone();
     Ok(CommandResultDto {
@@ -156,6 +200,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
+            get_i18n,
+            select_cell,
+            get_viewport,
             dispatch_command,
             list_commands,
             search_functions,
@@ -2668,5 +2715,59 @@ mod tests {
         assert!(row2[0].is_empty() && row2[1].is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wave3_arch_delta_undo_ipc_search_and_stats() {
+        let mut st = StudioState::new_demo();
+        st.dispatch("file.new_blank", json!({})).unwrap();
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "10" })).unwrap();
+        assert!(st.undo_stack.back().unwrap().is_delta(), "cell.set must push delta undo");
+        st.dispatch("home.bold", json!({})).unwrap();
+        assert!(st.undo_stack.back().unwrap().is_delta(), "home.bold must push delta undo");
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert!(!st.active_extra().meta.get(&(0, 0)).is_some_and(|m| m.bold));
+        st.dispatch("home.redo", json!({})).unwrap();
+        assert!(st.active_extra().meta.get(&(0, 0)).is_some_and(|m| m.bold));
+
+        // Chart move uses compact ChartDelta.
+        st.dispatch("insert.chart_bar", json!({ "title": "Wave3" })).unwrap();
+        let ch_id = st.active_extra().charts[0].id;
+        st.dispatch("insert.chart_move", json!({ "id": ch_id, "x": 200.0, "y": 90.0 })).unwrap();
+        assert!(st.undo_stack.back().unwrap().is_delta(), "chart_move must push delta undo");
+        st.dispatch("home.undo", json!({})).unwrap();
+        assert_ne!(st.active_extra().charts[0].x, 200.0);
+
+        // Split IPC: i18n bundle, selection delta, viewport patch.
+        let i18n = st.i18n_bundle();
+        assert_eq!(i18n.locales.len(), 9);
+        assert!(!i18n.ui_strings.is_empty());
+
+        let delta = st.dispatch_select_delta(&json!({ "row": 0, "col": 0 })).unwrap();
+        assert_eq!(delta.active_addr, "A1");
+        assert_eq!(delta.active_formula, "10");
+
+        let vp = st.viewport_patch(0, 0, 2, 2);
+        assert!(vp.cells.iter().any(|c| c.addr == "A1"));
+
+        // Search in formulas vs values + case sensitivity.
+        st.dispatch("cell.set", json!({ "row": 1, "col": 0, "value": "=A1+5" })).unwrap();
+        let in_f = st.search_cells_in("A1", true, "formulas");
+        assert!(in_f.iter().any(|m| m.addr == "A2"));
+        let in_v = st.search_cells_in("15", true, "values");
+        assert!(in_v.iter().any(|m| m.addr == "A2"));
+        let miss_f = st.search_cells_in("15", true, "formulas");
+        assert!(miss_f.iter().all(|m| m.addr != "A2"));
+        let miss_cs = st.search_cells_in("a1", true, "formulas");
+        assert!(miss_cs.is_empty());
+
+        // Stats cover beyond 200x50 and report min/max cleanly.
+        st.dispatch("cell.set", json!({ "row": 250, "col": 60, "value": "99" })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 0, "col": 0, "rowEnd": 250, "colEnd": 60 })).unwrap();
+        let snap = st.snapshot();
+        assert_eq!(snap.stats.num_count, 3);
+        assert_eq!(snap.stats.min, 10.0);
+        assert_eq!(snap.stats.max, 99.0);
+        assert!(!snap.stats.truncated);
     }
 }

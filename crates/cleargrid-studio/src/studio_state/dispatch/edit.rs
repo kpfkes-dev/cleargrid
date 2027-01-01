@@ -306,6 +306,28 @@ fn shift_sheet_metadata_structural(ex: &mut SheetExtra, is_row: bool, at: u32, d
 }
 
 impl StudioState {
+    pub fn dispatch_select_delta(&mut self, payload: &Value) -> Result<SelectionDeltaDto, String> {
+        let r = parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row")?;
+        let c = parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col")?;
+        if let Some(sh) = payload.get("sheet").and_then(Value::as_str)
+            && self.sheets_order.iter().any(|s| s == sh)
+        {
+            self.active_sheet = sh.to_owned();
+        }
+        let r2 = parse_bounded_coord(payload.get("rowEnd"), r, MAX_EXCEL_ROWS, "rowEnd")?;
+        let c2 = parse_bounded_coord(payload.get("colEnd"), c, MAX_EXCEL_COLS, "colEnd")?;
+        let ar = parse_bounded_coord(payload.get("activeRow"), r, MAX_EXCEL_ROWS, "activeRow")?;
+        let ac = parse_bounded_coord(payload.get("activeCol"), c, MAX_EXCEL_COLS, "activeCol")?;
+        self.sel_r0 = r.min(r2);
+        self.sel_c0 = c.min(c2);
+        self.sel_r1 = r.max(r2);
+        self.sel_c1 = c.max(c2);
+        self.active_row = ar.clamp(self.sel_r0, self.sel_r1);
+        self.active_col = ac.clamp(self.sel_c0, self.sel_c1);
+        self.status_message = format!("Selected {}", range_a1(self.sel_r0, self.sel_c0, self.sel_r1, self.sel_c1));
+        Ok(self.selection_delta())
+    }
+
     pub(super) fn dispatch_edit(
         &mut self,
         cmd: &str,
@@ -408,7 +430,10 @@ impl StudioState {
                         .and_then(|e| e.meta.get(&(r, c)))
                         .is_some_and(|m| m.wrap);
                 if prev != val || needs_wrap {
-                    self.push_undo();
+                    let prev_raw_opt = if prev.is_empty() { None } else { Some(prev.clone()) };
+                    let next_raw_opt = if val.is_empty() { None } else { Some(val.clone()) };
+                    let mut raw_changes = Vec::new();
+                    let mut meta_changes = Vec::new();
                     if let Some(ex) = self.extras.get_mut(&target_sheet) {
                         if prev != val {
                             if val.is_empty() {
@@ -416,12 +441,21 @@ impl StudioState {
                             } else {
                                 ex.raw_cells.insert((r, c), val.clone());
                             }
+                            raw_changes.push(((r, c), prev_raw_opt, next_raw_opt));
                         }
                         if set_wrap {
-                            ex.meta.entry((r, c)).or_default().wrap = true;
+                            let prev_meta = ex.meta.get(&(r, c)).cloned();
+                            let next_meta = {
+                                let m = ex.meta.entry((r, c)).or_default();
+                                m.wrap = true;
+                                m.clone()
+                            };
+                            if prev_meta.as_ref().is_none_or(|pm| pm.wrap != next_meta.wrap) {
+                                meta_changes.push(((r, c), prev_meta, Some(next_meta)));
+                            }
                         }
                     }
-                    self.dirty = true;
+                    self.push_cell_delta(target_sheet, raw_changes, meta_changes);
                     if prev != val && self.settings.calc_mode != "manual" {
                         self.recalc_all();
                     }
@@ -442,33 +476,37 @@ impl StudioState {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
-                self.push_undo();
-                let m = self.active_extra_mut().meta.entry((r, c)).or_default();
-                let next = !m.checkbox.unwrap_or(false);
-                m.checkbox = Some(next);
-                self.active_extra_mut().raw_cells.insert((r, c), if next { "TRUE" } else { "FALSE" }.to_owned());
-                self.dirty = true;
+                let sheet = self.active_sheet.clone();
+                let (prev_raw, prev_meta, next_meta, next) = {
+                    let ex = self.active_extra_mut();
+                    let prev_raw = ex.raw_cells.get(&(r, c)).cloned();
+                    let prev_meta = ex.meta.get(&(r, c)).cloned();
+                    let m = ex.meta.entry((r, c)).or_default();
+                    let next = !m.checkbox.unwrap_or(false);
+                    m.checkbox = Some(next);
+                    let next_meta = m.clone();
+                    ex.raw_cells.insert((r, c), if next { "TRUE" } else { "FALSE" }.to_owned());
+                    (prev_raw, prev_meta, next_meta, next)
+                };
+                let next_raw = Some(if next { "TRUE" } else { "FALSE" }.to_owned());
+                self.push_cell_delta(
+                    sheet,
+                    vec![((r, c), prev_raw, next_raw)],
+                    vec![((r, c), prev_meta, Some(next_meta))],
+                );
                 self.recalc_all();
                 msg = format!("Checkbox {} = {}", addr_a1(r, c), next);
             }
             "home.undo" => {
-                let Some(frame) = self.undo_stack.pop_back() else {
+                if !self.undo_last() {
                     return Some(Ok(CommandResultDto { ok: true, message: "Nothing to undo".to_owned(), snapshot: self.snapshot(), data: None }));
-                };
-                let redo_frame = self.capture_undo_frame();
-                self.redo_stack.push_back(redo_frame);
-                self.restore_undo_frame(frame);
-                self.recalc_all();
+                }
                 msg = "Undid last action".to_owned();
             }
             "home.redo" => {
-                let Some(frame) = self.redo_stack.pop_back() else {
+                if !self.redo_last() {
                     return Some(Ok(CommandResultDto { ok: true, message: "Nothing to redo".to_owned(), snapshot: self.snapshot(), data: None }));
-                };
-                let undo_frame = self.capture_undo_frame();
-                self.undo_stack.push_back(undo_frame);
-                self.restore_undo_frame(frame);
-                self.recalc_all();
+                }
                 msg = "Redid action".to_owned();
             }
             "home.cancel_cut" => {
@@ -1013,17 +1051,43 @@ impl StudioState {
                     None
                 };
                 if has_raw || has_meta || next_dv.is_some() {
-                    self.push_undo();
-                    let ex = self.active_extra_mut();
-                    if has_raw {
-                        ex.raw_cells.retain(|k, _| !in_sel(k));
-                    }
-                    if has_meta {
-                        ex.meta.retain(|k, _| !in_sel(k));
-                    }
-                    if let Some(dv) = next_dv {
-                        ex.data_validations = dv;
-                        ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations).map(Arc::new);
+                    if next_dv.is_some() {
+                        self.push_undo();
+                        let ex = self.active_extra_mut();
+                        if has_raw {
+                            ex.raw_cells.retain(|k, _| !in_sel(k));
+                        }
+                        if has_meta {
+                            ex.meta.retain(|k, _| !in_sel(k));
+                        }
+                        if let Some(dv) = next_dv {
+                            ex.data_validations = dv;
+                            ex.pkg_data_validations_xml = serialize_data_validations_xml(&ex.data_validations).map(Arc::new);
+                        }
+                    } else {
+                        let sheet = self.active_sheet.clone();
+                        let mut raw_changes = Vec::new();
+                        let mut meta_changes = Vec::new();
+                        {
+                            let ex = self.active_extra_mut();
+                            if has_raw {
+                                let keys: Vec<(u32, u32)> = ex.raw_cells.keys().copied().filter(in_sel).collect();
+                                for k in keys {
+                                    if let Some(prev) = ex.raw_cells.remove(&k) {
+                                        raw_changes.push((k, Some(prev), None));
+                                    }
+                                }
+                            }
+                            if has_meta {
+                                let keys: Vec<(u32, u32)> = ex.meta.keys().copied().filter(in_sel).collect();
+                                for k in keys {
+                                    if let Some(prev) = ex.meta.remove(&k) {
+                                        meta_changes.push((k, Some(prev), None));
+                                    }
+                                }
+                            }
+                        }
+                        self.push_cell_delta(sheet, raw_changes, meta_changes);
                     }
                     self.dirty = true;
                     if has_raw {
@@ -1189,15 +1253,17 @@ impl StudioState {
                             "Selection too large to fill down ({area} cells; max 100,000)."
                         )));
                     }
-                    self.push_undo();
+                    let sheet = self.active_sheet.clone();
+                    let mut raw_changes = Vec::new();
                     for c in c0..=c1 {
                         let src = self.active_extra().raw_cells.get(&(r0, c)).cloned().unwrap_or_default();
                         for r in (r0 + 1)..=r1 {
                             let v = if src.starts_with('=') { shift_formula_refs(&src, (r - r0) as i64, 0) } else { src.clone() };
-                            self.active_extra_mut().raw_cells.insert((r, c), v);
+                            let prev = self.active_extra_mut().raw_cells.insert((r, c), v.clone());
+                            raw_changes.push(((r, c), prev, Some(v)));
                         }
                     }
-                    self.dirty = true;
+                    self.push_cell_delta(sheet, raw_changes, Vec::new());
                     self.recalc_all();
                     msg = format!("Filled down {}", range_a1(r0, c0, r1, c1));
                 } else {
@@ -1217,15 +1283,17 @@ impl StudioState {
                             "Selection too large to fill right ({area} cells; max 100,000)."
                         )));
                     }
-                    self.push_undo();
+                    let sheet = self.active_sheet.clone();
+                    let mut raw_changes = Vec::new();
                     for r in r0..=r1 {
                         let src = self.active_extra().raw_cells.get(&(r, c0)).cloned().unwrap_or_default();
                         for c in (c0 + 1)..=c1 {
                             let v = if src.starts_with('=') { shift_formula_refs(&src, 0, (c - c0) as i64) } else { src.clone() };
-                            self.active_extra_mut().raw_cells.insert((r, c), v);
+                            let prev = self.active_extra_mut().raw_cells.insert((r, c), v.clone());
+                            raw_changes.push(((r, c), prev, Some(v)));
                         }
                     }
-                    self.dirty = true;
+                    self.push_cell_delta(sheet, raw_changes, Vec::new());
                     self.recalc_all();
                     msg = format!("Filled right {}", range_a1(r0, c0, r1, c1));
                 } else {
@@ -1238,7 +1306,14 @@ impl StudioState {
                 }
                 let func = payload.get("func").and_then(Value::as_str).unwrap_or("SUM").to_ascii_uppercase();
                 let (r0, c0, r1, _c1) = self.selection_bounds();
-                self.push_undo();
+                let sel_before = (
+                    self.active_row,
+                    self.active_col,
+                    self.sel_r0,
+                    self.sel_c0,
+                    self.sel_r1,
+                    self.sel_c1,
+                );
                 let (tr, tc, formula) = if r1 > r0 {
                     (r1 + 1, c0, format!("={}({}:{})", func, addr_a1(r0, c0), addr_a1(r1, c0)))
                 } else if r0 > 0 {
@@ -1250,14 +1325,20 @@ impl StudioState {
                 } else {
                     (r0, c0, format!("={}(0)", func))
                 };
-                self.active_extra_mut().raw_cells.insert((tr, tc), formula.clone());
+                let sheet = self.active_sheet.clone();
+                let prev = self.active_extra_mut().raw_cells.insert((tr, tc), formula.clone());
                 self.active_row = tr;
                 self.active_col = tc;
                 self.sel_r0 = tr;
                 self.sel_c0 = tc;
                 self.sel_r1 = tr;
                 self.sel_c1 = tc;
-                self.dirty = true;
+                self.push_cell_delta_with_selection(
+                    sheet,
+                    vec![((tr, tc), prev, Some(formula.clone()))],
+                    Vec::new(),
+                    sel_before,
+                );
                 self.recalc_all();
                 msg = format!("Inserted {} in {}", formula, addr_a1(tr, tc));
             }

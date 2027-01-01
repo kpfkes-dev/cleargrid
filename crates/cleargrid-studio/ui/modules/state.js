@@ -23,6 +23,7 @@ export const ui = {
 
 export const state = {
   snap: null,
+  i18n: null, // { locale, locales, uiStrings } fetched once via get_i18n()
   tab: "Home",
   backstage: false,
   backstagePage: "home",
@@ -109,6 +110,10 @@ export const state = {
   fnSelected: "SUMIFS",
   paletteQuery: "",
   findQuery: "",
+  findReplace: "",
+  findCaseSensitive: false,
+  findSearchIn: "both",
+  findIndex: -1,
   findMatches: [],
   fmtTab: "Number",
   fmtCat: "Custom",

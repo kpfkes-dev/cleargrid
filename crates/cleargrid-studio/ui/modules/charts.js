@@ -14,7 +14,29 @@ export function bindChartEvents() {
       el.classList.toggle("selected", Number(el.dataset.chartId) === id);
     });
   };
+  const captureElPointer = (el, onCancel) => {
+    let pid = null;
+    const release = () => {
+      if (pid != null) {
+        try {
+          if (typeof el.releasePointerCapture === "function") el.releasePointerCapture(pid);
+        } catch (_) { /* already released */ }
+        pid = null;
+      }
+    };
+    el.addEventListener("pointerdown", (pe) => {
+      if (pe.button !== 0) return;
+      pid = pe.pointerId;
+      try {
+        if (typeof el.setPointerCapture === "function" && pe.pointerId != null) el.setPointerCapture(pe.pointerId);
+      } catch (_) { /* synthetic event */ }
+    });
+    el.addEventListener("pointerup", release);
+    el.addEventListener("pointercancel", () => { release(); onCancel(); });
+    el.addEventListener("lostpointercapture", () => { release(); onCancel(); });
+  };
   document.querySelectorAll("[data-chart-move]").forEach((card) => {
+    captureElPointer(card, () => window.dispatchEvent(new Event("mouseup")));
     card.onmousedown = (e) => {
       if (e.button !== 0) return;
       const id = Number(card.dataset.chartMove);
@@ -53,6 +75,7 @@ export function bindChartEvents() {
     };
   });
   document.querySelectorAll("[data-chart-resize]").forEach((handle) => {
+    captureElPointer(handle, () => window.dispatchEvent(new Event("mouseup")));
     handle.onmousedown = (e) => {
       if (e.button !== 0) return;
       e.preventDefault();

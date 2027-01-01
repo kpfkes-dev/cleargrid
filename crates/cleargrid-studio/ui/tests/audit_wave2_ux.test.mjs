@@ -187,7 +187,7 @@ test("corner header click selects used sheet bounds", async () => {
     stopPropagation() {},
   });
   await flush();
-  const sel = calls.find((c) => c.args.cmd === "cell.select");
+  const sel = calls.find((c) => c.invokeCmd === "select_cell" || c.args.cmd === "cell.select");
   assert.ok(sel);
   assert.deepEqual(sel.args.payload, { row: 0, col: 0, rowEnd: 4, colEnd: 3 });
 });

@@ -8,6 +8,7 @@ pub mod extended_pack2;
 pub mod extended_pack3;
 pub mod extended_pack4;
 pub mod extended_pack5;
+pub mod fn_catalog;
 pub mod helpers;
 pub mod logic_text_info;
 pub mod lookup_array;

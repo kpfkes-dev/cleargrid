@@ -922,7 +922,7 @@ pub fn show_insert_fn_dialog(
     }
     let mut chosen = None;
     let mut open = state.open;
-    let total = crate::fn_catalog::FUNCTION_CATALOG.len();
+    let total = functions_core::fn_catalog::FUNCTION_CATALOG.len();
     Window::new(format!("Insert Function ({total} functions)"))
         .open(&mut open)
         .collapsible(false)
@@ -938,7 +938,7 @@ pub fn show_insert_fn_dialog(
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
-                for (i, cat) in crate::fn_catalog::CATEGORIES.iter().enumerate() {
+                for (i, cat) in functions_core::fn_catalog::CATEGORIES.iter().enumerate() {
                     let active = state.category == i;
                     let btn = egui::Button::new(
                         egui::RichText::new(*cat)
@@ -956,8 +956,8 @@ pub fn show_insert_fn_dialog(
             ui.separator();
 
             let q = state.query.trim().to_ascii_uppercase();
-            let active_cat = crate::fn_catalog::CATEGORIES.get(state.category).copied().unwrap_or("All");
-            let matches: Vec<_> = crate::fn_catalog::FUNCTION_CATALOG
+            let active_cat = functions_core::fn_catalog::CATEGORIES.get(state.category).copied().unwrap_or("All");
+            let matches: Vec<_> = functions_core::fn_catalog::FUNCTION_CATALOG
                 .iter()
                 .filter(|e| {
                     (active_cat == "All" || e.category == active_cat)
@@ -1004,7 +1004,7 @@ pub fn show_insert_fn_dialog(
             });
 
             ui.separator();
-            let hint = crate::fn_catalog::syntax_hint(&state.selected);
+            let hint = functions_core::fn_catalog::syntax_hint(&state.selected);
             ui.label(egui::RichText::new(hint).monospace().size(11.5).color(tokens.text_primary));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
