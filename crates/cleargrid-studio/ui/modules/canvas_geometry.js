@@ -106,12 +106,23 @@ export function buildRowMetrics(s, hiddenRows, numRows, scale) {
   const baseH = Math.max(1, Math.round(20 * scale));
   const specials = new Map();
   const rh = s.rowHeights || {};
+  const rPreview = state.rowResizePreview;
   for (const key of Object.keys(rh)) {
     const r = Number(key);
     if (!Number.isInteger(r) || r < 0 || r >= numRows) continue;
     const custom = Number(rh[key]);
     const h = Math.max(0, Math.round((Number.isFinite(custom) && custom > 0 ? custom : 20) * scale));
     if (h !== baseH) specials.set(r, h);
+  }
+  if (rPreview && Number.isInteger(rPreview.row) && rPreview.row >= 0 && rPreview.row < numRows) {
+    const rowsToPreview = Array.isArray(rPreview.rows) && rPreview.rows.length ? rPreview.rows : [rPreview.row];
+    const ph = Math.max(16, Math.round(rPreview.height * scale));
+    for (const rr of rowsToPreview) {
+      if (Number.isInteger(rr) && rr >= 0 && rr < numRows && !hiddenRows.has(rr)) {
+        if (ph !== baseH) specials.set(rr, ph);
+        else specials.delete(rr);
+      }
+    }
   }
   for (const r of hiddenRows) {
     if (Number.isInteger(r) && r >= 0 && r < numRows) specials.set(r, 0);
@@ -164,8 +175,10 @@ export function buildGeometry(s) {
   const theadH = showHeadings ? THEAD_H : 0;
   const scale = Math.max(0.05, (s.zoom || 100) / 100);
   const preview = state.colResizePreview;
+  const rPreview = state.rowResizePreview;
+  const hasPreview = !!(preview || rPreview);
 
-  if (!preview && cachedGeo && cachedSnap === s && cachedScale === scale && cachedShowHeadings === showHeadings) {
+  if (!hasPreview && cachedGeo && cachedSnap === s && cachedScale === scale && cachedShowHeadings === showHeadings) {
     return cachedGeo;
   }
 
@@ -255,9 +268,12 @@ export function buildGeometry(s) {
   const colWArr = new Array(numCols);
   const colLeft = new Array(numCols + 1);
   let xAcc = 0;
+  const previewCols = preview
+    ? (Array.isArray(preview.cols) && preview.cols.length ? new Set(preview.cols) : new Set([preview.col]))
+    : null;
   for (let c = 0; c < numCols; c++) {
     let baseW = (s.colWidths && s.colWidths[c]) || 92;
-    if (preview && preview.col === c) baseW = preview.width;
+    if (previewCols && previewCols.has(c)) baseW = preview.width;
     const w = hiddenCols.has(c) ? 0 : Math.round(baseW * scale);
     colWArr[c] = w;
     colLeft[c] = xAcc;
@@ -340,7 +356,7 @@ export function buildGeometry(s) {
     rowAtY: rowAtYVisible,
   };
 
-  if (!preview) {
+  if (!hasPreview) {
     cachedSnap = s;
     cachedScale = scale;
     cachedShowHeadings = showHeadings;
@@ -538,10 +554,20 @@ export function hitTestCanvas(clientX, clientY) {
     return { kind: "col_hdr", col };
   }
 
-  // 4. Row header
+  // 4. Row header / resize handle
   if (g.showHeadings && x < g.headW) {
     const docY = y < g.theadH + g.frozenH ? (y - g.theadH) : (y - g.theadH + scrollTop);
     const row = g.rowAtY(docY);
+    const rowTopDoc = g.rowMetrics.topOf(row);
+    const rowBotDoc = g.rowMetrics.topOf(row + 1);
+    if (Math.abs(docY - rowBotDoc) <= 5) {
+      return { kind: "row_resize", row };
+    }
+    if (Math.abs(docY - rowTopDoc) <= 5 && row > 0) {
+      let prev = row - 1;
+      while (prev > 0 && g.rowMetrics.heightOf(prev) === 0) prev--;
+      if (g.rowMetrics.heightOf(prev) > 0) return { kind: "row_resize", row: prev };
+    }
     return { kind: "row_hdr", row };
   }
 

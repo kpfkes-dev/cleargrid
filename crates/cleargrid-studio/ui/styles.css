@@ -652,20 +652,25 @@ html.dark .border-glyph { border-color: #4B5563; }
 .cond-arrow.down { border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 6px solid #DC2626; }
 .cond-arrow.flat { border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent; border-left: 6px solid #D97706; }
 .inline-editor {
-  position: absolute; inset: 0; width: 100%; height: 100%; z-index: 12;
+  position: absolute; inset: 0; width: 100%; height: 100%; z-index: 30;
   border: 2px solid var(--accent); background: var(--grid-bg); color: var(--text);
-  padding: 0 4px; font-family: var(--font-mono); font-size: 11.5px; outline: none;
+  padding: 2px 4px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.3;
+  outline: none; resize: none; overflow: hidden; white-space: pre-wrap; word-break: break-word;
+  box-sizing: border-box;
 }
 
-/* Floating Chart Card */
+/* Floating Chart Layer (clipped to freeze-pane body) */
+.chart-layer {
+  position: absolute; inset: 0; z-index: 16; pointer-events: none; overflow: visible;
+}
 .chart-card {
-  position: absolute; z-index: 18;
+  position: absolute; z-index: 16; pointer-events: auto;
   background: var(--ribbon-bg); border: 1px solid var(--ribbon-border);
   border-radius: 10px; box-shadow: 0 4px 18px rgba(15, 23, 42, 0.1);
   display: flex; flex-direction: column; overflow: visible;
   cursor: move; user-select: none; transition: box-shadow 0.12s ease;
 }
-.chart-card.selected { z-index: 21; box-shadow: 0 6px 22px rgba(15, 23, 42, 0.16); }
+.chart-card.selected { z-index: 18; box-shadow: 0 6px 22px rgba(15, 23, 42, 0.16); }
 .chart-card.chart-moving, .chart-card.chart-resizing { cursor: grabbing; }
 .chart-head {
   padding: 8px 12px 2px 12px; display: flex; align-items: center; justify-content: space-between;
@@ -704,9 +709,9 @@ html.dark .border-glyph { border-color: #4B5563; }
 .chart-body svg { width: 100%; height: 100%; min-height: 100px; flex: 1; }
 
 /* Draw & Trace SVG Overlays */
-.trace-sticky-layer { position: sticky; top: 0; left: 0; width: 0; height: 0; overflow: visible; z-index: 17; pointer-events: none; }
+.trace-sticky-layer { position: sticky; top: 0; left: 0; width: 0; height: 0; overflow: visible; z-index: 22; pointer-events: none; }
 .trace-overlay { position: absolute; top: 0; left: 0; pointer-events: none; overflow: hidden; }
-.draw-overlay { position: absolute; inset: 0; z-index: 19; pointer-events: none; }
+.draw-overlay { position: absolute; inset: 0; z-index: 24; pointer-events: none; }
 .draw-overlay.active { pointer-events: auto; cursor: crosshair; }
 
 /* Right Pane (PivotTable Fields) */

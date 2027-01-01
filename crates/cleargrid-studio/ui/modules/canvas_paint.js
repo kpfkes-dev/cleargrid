@@ -717,19 +717,66 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
     }
   }
 
-  // 5. Cell content (text, rotation, underlineStyle, icon tiers, checkboxes, sparklines, comment tri, AutoFilter button)
+  // 5. Cell content (text, overflow, ###, rotation, underlineStyle, icon tiers, checkboxes, sparklines, comment tri, AutoFilter button)
   const padXBase = Math.max(3, Math.round(5 * scale));
-  for (let i = 0; i < collectCells.length; i++) {
-    const it = collectCells[i];
-    const { c, x, y, w, h, cell } = it;
+  const cellIsOccupied = (row, col) => {
+    if (g.mergeMap.has(`${row}:${col}`)) return true;
+    const neighbor = g.map.get(`${row}:${col}`);
+    if (!neighbor) return false;
+    if (neighbor.checkbox != null || (neighbor.sparkline && neighbor.sparkline.length > 1)) return true;
+    const d = neighbor.display != null ? String(neighbor.display) : "";
+    const rw = neighbor.raw != null ? String(neighbor.raw) : "";
+    return d !== "" || rw !== "";
+  };
+  const computeOverflowWidth = (row, col, baseW, neededW) => {
+    if (neededW <= baseW) return 0;
+    let extra = 0;
+    for (let nc = col + 1; nc < g.numCols && extra + baseW < neededW + padXBase * 2; nc++) {
+      const ncw = g.colWArr[nc];
+      if (ncw <= 0) continue;
+      if (cellIsOccupied(row, nc)) break;
+      extra += ncw;
+    }
+    return extra;
+  };
+  const buildHashOverflow = (ctx, maxW) => {
+    const hashW = ctx.measureText("#").width;
+    if (!(hashW > 0) || maxW < hashW * 0.5) return "#";
+    const count = Math.max(1, Math.min(32, Math.floor(maxW / hashW)));
+    return "#".repeat(count);
+  };
+  // Also include off-screen left text cells that overflow into the visible quadrant.
+  const overflowLeftItems = [];
+  for (let r = rStart; r <= rEnd; r++) {
+    const rh = g.rowMetrics.heightOf(r);
+    if (rh <= 0) continue;
+    const ry = g.rowMetrics.topOf(r) + offY;
+    for (let lc = cStart - 1; lc >= Math.max(0, cStart - 24); lc--) {
+      if (g.colWArr[lc] <= 0) continue;
+      if (g.mergeMap.has(`${r}:${lc}`)) break;
+      const lcell = g.map.get(`${r}:${lc}`);
+      if (lcell) {
+        const lhAlign = lcell.hAlign && lcell.hAlign !== "auto"
+          ? lcell.hAlign
+          : (lcell.kind === "number" || lcell.kind === "array" ? "right" : lcell.kind === "bool" ? "center" : "left");
+        if (lhAlign === "left" && !lcell.wrap && !lcell.isError && !Number(lcell.textRotation || 0) && lcell.checkbox == null && !(lcell.sparkline && lcell.sparkline.length > 1) && !lcell.inFilterRow && lcell.display) {
+          overflowLeftItems.push({ r, c: lc, r1: r, c1: lc, x: g.colLeft[lc] + offX, y: ry, w: g.colWArr[lc], h: rh, cell: lcell, isMerge: false, isOverflowOnly: true });
+        }
+        break;
+      }
+    }
+  }
+  const paintItems = overflowLeftItems.length ? overflowLeftItems.concat(collectCells) : collectCells;
+  for (let i = 0; i < paintItems.length; i++) {
+    const it = paintItems[i];
+    const { r, c, x, y, w, h, cell, isOverflowOnly } = it;
     if (!cell || w < 2 || h < 2) continue;
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x, y, w, h);
-    ctx.clip();
-
-    if (cell.checkbox != null) {
+    if (cell.checkbox != null && !isOverflowOnly) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
       const sz = Math.max(10, Math.min(14, Math.round(13 * scale)));
       const bx = Math.round(x + (w - sz) * 0.5) + 0.5;
       const by = Math.round(y + (h - sz) * 0.5) + 0.5;
@@ -750,7 +797,12 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
         ctx.lineTo(bx + sz * 0.78, by + sz * 0.28);
         ctx.stroke();
       }
-    } else if (cell.sparkline && cell.sparkline.length > 1) {
+      ctx.restore();
+    } else if (cell.sparkline && cell.sparkline.length > 1 && !isOverflowOnly) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
       const pts = cell.sparkline;
       const mn = Math.min(...pts), mx = Math.max(...pts), sp = Math.max(1e-6, mx - mn);
       const sw = Math.max(4, w - padXBase * 2);
@@ -765,6 +817,7 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
         else ctx.lineTo(px, py);
       }
       ctx.stroke();
+      ctx.restore();
     } else {
       const disp = cell.display != null ? String(cell.display) : "";
       const hasFilter = !!cell.inFilterRow;
@@ -792,7 +845,24 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
       ctx.textBaseline = "middle";
 
       let iconOffset = 0;
-      if (cell.iconTier != null) {
+      const textRot = Number(cell.textRotation || 0);
+      const isRotated = textRot !== 0 && Number.isFinite(textRot);
+      const canOverflowRight =
+        !isRotated && !cell.wrap && !cell.isError && !it.isMerge && !hasFilter &&
+        hAlign === "left" && cell.kind !== "number" && cell.kind !== "array" &&
+        disp !== "";
+      const measuredW = disp ? ctx.measureText(disp).width : 0;
+      const overflowExtraW = canOverflowRight
+        ? computeOverflowWidth(r, c, w, measuredW + iconOffset + (cell.iconTier != null ? 12 : 0))
+        : 0;
+      if (isOverflowOnly && overflowExtraW <= 0) continue;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w + overflowExtraW, h);
+      ctx.clip();
+
+      if (cell.iconTier != null && !isOverflowOnly) {
         const iw = 9;
         const ix = innerX + 1;
         const iy = y + h * 0.5;
@@ -815,18 +885,21 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
         iconOffset = iw + 3;
       }
 
-      if (disp && innerW > 2) {
+      if (disp && (innerW > 2 || overflowExtraW > 0)) {
         const tx = innerX + (hAlign === "left" ? iconOffset : 0);
-        const tw = Math.max(0, innerW - iconOffset);
+        const tw = Math.max(0, innerW - iconOffset + overflowExtraW);
         const underlineStyle = resolveUnderlineStyle(cell);
         const strike = !!cell.strikethrough;
-        const textRot = Number(cell.textRotation || 0);
-        if (textRot !== 0 && Number.isFinite(textRot)) {
+        if (isRotated) {
           drawRotatedText(ctx, disp, textRot, tx, y, tw, h, hAlign, vAlign, fontPx, underlineStyle, strike, fg);
-        } else if (cell.wrap && h > fontPx * 1.8 && (disp.includes(" ") || disp.includes("\n") || ctx.measureText(disp).width > tw)) {
+        } else if (cell.wrap && h > fontPx * 1.8 && (disp.includes(" ") || disp.includes("\n") || measuredW > tw)) {
           drawWrappedText(ctx, disp, tx, y + 1, tw, h - 2, hAlign, vAlign, fontPx, fontPx * 1.25, underlineStyle, strike, fg);
         } else {
-          const line = truncateText(ctx, disp, tw);
+          const isNumericOrDate = cell.kind === "number" && !cell.isError;
+          const overflowsCell = measuredW > tw;
+          const line = isNumericOrDate && overflowsCell
+            ? buildHashOverflow(ctx, tw)
+            : (overflowExtraW > 0 && measuredW <= tw ? disp : truncateText(ctx, disp, tw));
           if (line) {
             const lw = ctx.measureText(line).width;
             let lx = tx;
@@ -840,7 +913,10 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
           }
         }
       }
+      ctx.restore();
     }
+
+    if (isOverflowOnly) continue;
 
     if (cell.comment) {
       ctx.fillStyle = tokens.amber;
@@ -856,8 +932,6 @@ export function drawQuadrant(ctx, s, g, tokens, qClip, rStart, rEnd, cStart, cEn
       const fRect = getFilterBtnRect(x, y, w, h, scale);
       drawFilterButton(ctx, fRect, activeFilterCols.has(c), tokens);
     }
-
-    ctx.restore();
   }
 
   // 6. Multi-cell selection border perimeter

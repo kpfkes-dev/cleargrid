@@ -31,14 +31,57 @@ export function positionInlineEditor() {
   const ed = document.getElementById("inline-editor");
   const gs = document.getElementById("grid-scroll");
   if (!ed || !gs || !state.editing || !state.snap) return;
+  const g = buildGeometry(state.snap);
   const vr = getCellViewportRect(state.editing.row, state.editing.col, gs.scrollLeft, gs.scrollTop, true);
   if (!vr) return;
   const offX = gs.offsetLeft || 0;
   const offY = gs.offsetTop || 0;
-  ed.style.left = `${offX + vr.x}px`;
-  ed.style.top = `${offY + vr.y}px`;
-  ed.style.width = `${Math.max(40, vr.w)}px`;
-  ed.style.height = `${Math.max(18, vr.h)}px`;
+  const left = offX + vr.x;
+  const top = offY + vr.y;
+  const width = Math.max(40, vr.w);
+  const minH = Math.max(18, vr.h);
+  ed.dataset.minH = String(minH);
+  ed.style.left = `${left}px`;
+  ed.style.top = `${top}px`;
+  ed.style.width = `${width}px`;
+  const curH = Math.max(minH, ed.scrollHeight || minH);
+  ed.style.height = `${curH}px`;
+
+  // Clip inline editor cleanly to freeze panes and scroll viewport bounds.
+  const viewW = gs.clientWidth || 1280;
+  const viewH = gs.clientHeight || 640;
+  const clipLeft = offX + g.headW + (state.editing.col < g.freezeCols ? 0 : g.frozenW);
+  const clipTop = offY + g.theadH + (state.editing.row < g.freezeRows ? 0 : g.frozenH);
+  const clipRight = offX + viewW;
+  const clipBottom = offY + viewH;
+  const ct = Math.max(0, clipTop - top);
+  const cl = Math.max(0, clipLeft - left);
+  const cr = Math.max(0, (left + width) - clipRight);
+  const cb = Math.max(0, (top + curH) - clipBottom);
+  if (ct + cb >= curH || cl + cr >= width) {
+    ed.style.visibility = "hidden";
+  } else {
+    ed.style.visibility = "visible";
+    ed.style.clipPath = (ct > 0 || cl > 0 || cr > 0 || cb > 0)
+      ? `inset(${ct}px ${cr}px ${cb}px ${cl}px)`
+      : "";
+  }
+}
+
+export function updateChartLayerClip(g, scrollLeft, scrollTop, viewW, viewH) {
+  const layer = document.getElementById("chart-layer");
+  if (!layer || !g) return;
+  const sizerW = Math.min(MAX_SIZER_PX, g.totalTableW);
+  const sizerH = Math.min(MAX_SIZER_PX, g.theadH + g.rowMetrics.totalH);
+  const layerW = Math.max(sizerW, viewW);
+  const layerH = Math.max(sizerH, viewH);
+  layer.style.width = `${layerW}px`;
+  layer.style.height = `${layerH}px`;
+  const top = Math.max(0, scrollTop + g.theadH + g.frozenH);
+  const left = Math.max(0, scrollLeft + g.headW + g.frozenW);
+  const right = Math.max(0, layerW - (scrollLeft + viewW));
+  const bottom = Math.max(0, layerH - (scrollTop + viewH));
+  layer.style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`;
 }
 
 export function drawCanvasGrid() {
@@ -194,6 +237,7 @@ export function drawCanvasGrid() {
   }
 
   if (state.editing) positionInlineEditor();
+  updateChartLayerClip(g, scrollLeft, scrollTop, viewW, viewH);
 
   lastFrameMs = performance.now() - t0;
   window.__CG_CANVAS_STATS__ = {

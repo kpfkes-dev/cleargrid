@@ -37,14 +37,18 @@ export const state = {
   unsavedConfirm: null, // { cmd, payload, message }
   selAnchor: null, // { sheet, row, col } fixed anchor for Shift+Arrow range selection
   selFocus: null, // { sheet, row, col } moving extent for Shift+Arrow range selection
-  editing: null, // { sheet, row, col, text }
+  inputMode: "ready", // "ready" | "enter" | "edit" | "point"
+  pointRefRange: null, // { inputId, start, end, value, sheet, r0, c0 } active ref token in point mode
+  editing: null, // { sheet, row, col, text, entryMode: "enter"|"edit", wrap?: boolean }
   pendingCommit: null, // promise for an in-flight edit commit
-  optimisticActive: null, // local { row, col, rowEnd, colEnd } selection until cell.select IPC resolves
+  optimisticActive: null, // local { row, col, rowEnd, colEnd, activeRow?, activeCol? } selection until cell.select IPC resolves
   optimisticSeq: 0,
   suppressGridClick: false, // ignore the synthetic click fired after a drag-selection mouseup
   suppressGridClickTimer: null,
   suppressNextClick: false, // canvas click consumed by a drag/resize/handle gesture
+  suppressFxBlur: false, // transient guard while interacting with canvas/fx buttons/sheet tabs
   lastColResizeClick: { col: -1, ts: 0 },
+  lastRowResizeClick: { row: -1, ts: 0 },
   formulaCell: null, // { sheet, row, col } target captured when formula bar gains focus
   fxOriginal: null,
   formulaPending: null, // { sheet, row, col, value, original } synchronous formula-bar commit
@@ -53,6 +57,7 @@ export const state = {
   tabAnchorCol: null,
   draggingSel: null, // { r0, c0, r1, c1 }
   copyRange: null, // { sheet, r0, c0, r1, c1 }
+  cutMode: false, // true when copyRange originated from home.cut (deferred delete on paste)
   formulaFocused: false,
   fnAc: null, // { items, idx, sig, x, y }
   ctxMenu: null, // { x, y }
@@ -95,6 +100,7 @@ export const state = {
   lastCopyTsv: "",
   virtualMeta: null,
   colResizePreview: null, // { col, width }
+  rowResizePreview: null, // { row, height }
   fillPreviewRange: null, // { r0, c0, r1, c1 }
   commands: [],
   fnResults: [],

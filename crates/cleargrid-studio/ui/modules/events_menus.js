@@ -276,7 +276,7 @@ export function bindMenusAndDialogs(q) {
       const r = Number(el.dataset.dvR), c = Number(el.dataset.dvC);
       const val = el.dataset.dvPick;
       state.dvPop = null;
-      runCmd("cell.set", { row: r, col: c, value: val });
+      runCmd("cell.set", { sheet: state.snap && state.snap.activeSheet, row: r, col: c, value: val });
     };
   });
   document.querySelectorAll("[data-open-fn-cat]").forEach((el) => { el.onclick = async () => { state.modal = "fn"; state.fnCat = el.dataset.openFnCat; state.fnQuery = ""; await loadFunctions(); }; });

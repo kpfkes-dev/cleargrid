@@ -92,7 +92,7 @@ export function renderGrid() {
     <div class="ruler-top" id="ruler-top"><div class="ruler-inner" id="ruler-top-inner" style="width:${totalTableW}px;transform:translateX(-${scrollLeft}px)">${rulerTicks.top}</div></div>
     <div class="ruler-left" id="ruler-left"><div class="ruler-inner" id="ruler-left-inner" style="height:${theadH + rowMetrics.totalH}px;transform:translateY(-${scrollTop}px)">${rulerTicks.left}</div></div>` : "";
   const inlineEditorHtml = state.editing
-    ? `<input id="inline-editor" class="inline-editor" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(state.editing.text)}">`
+    ? `<textarea id="inline-editor" class="inline-editor" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">${esc(state.editing.text)}</textarea>`
     : "";
 
   const dark = document.documentElement.classList.contains("dark");
@@ -133,8 +133,8 @@ export function renderGrid() {
     <div class="grid-container ${state.borderDrawMode ? `border-mode-${state.borderDrawMode}` : ""}" id="grid-scroll">
       <div class="grid-sizer" id="grid-sizer" style="width:${sizerW}px;height:${sizerH}px"></div>
       <div class="grid-sticky-layer"><canvas id="grid-canvas" class="grid-canvas"></canvas></div>
+      <div class="chart-layer" id="chart-layer">${charts}</div>
       <div class="trace-sticky-layer"><svg class="trace-overlay" id="trace-overlay"></svg></div>
-      ${charts}
       <svg class="draw-overlay ${drawActive ? "active" : ""}" id="draw-overlay">${strokes}</svg>
     </div>
     ${inlineEditorHtml}

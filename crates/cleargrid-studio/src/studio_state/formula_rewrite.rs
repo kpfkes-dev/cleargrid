@@ -125,6 +125,200 @@ impl StudioState {
             nr.refers_to = rewrite_deleted_sheet_refs_in_formula(&nr.refers_to, &deleted_lo);
         }
     }
+
+    /// Rewrite incoming formulas referencing any cut-moved cell (simultaneously,
+    /// so overlapping cut/paste moves never double-rewrite).
+    pub(super) fn rewrite_moved_cell_refs(
+        &mut self,
+        moves: &BTreeMap<(String, u32, u32), (String, u32, u32)>,
+    ) {
+        if moves.is_empty() {
+            return;
+        }
+        let sheets: Vec<String> = self.sheets_order.clone();
+        for sh in sheets {
+            let sh_lo = sh.to_lowercase();
+            let Some(ex) = self.extras.get_mut(&sh) else { continue };
+            let keys: Vec<(u32, u32)> = ex
+                .raw_cells
+                .iter()
+                .filter(|(_, v)| v.starts_with('='))
+                .map(|(&k, _)| k)
+                .collect();
+            for k in keys {
+                if let Some(raw) = ex.raw_cells.get(&k).cloned() {
+                    let updated = rewrite_moved_refs_in_formula(&raw, &sh_lo, moves);
+                    if updated != raw {
+                        ex.raw_cells.insert(k, updated);
+                    }
+                }
+            }
+        }
+        for nr in &mut self.named_ranges {
+            let updated = rewrite_moved_refs_in_formula(&nr.refers_to, "", moves);
+            if updated != nr.refers_to {
+                nr.refers_to = updated;
+            }
+        }
+        for nr in &mut self.pkg_defined_names {
+            let scope_lo = nr
+                .scope_sheet
+                .and_then(|idx| self.sheets_order.get(idx))
+                .map(|s| s.to_lowercase())
+                .unwrap_or_default();
+            let updated = rewrite_moved_refs_in_formula(&nr.refers_to, &scope_lo, moves);
+            if updated != nr.refers_to {
+                nr.refers_to = updated;
+            }
+        }
+    }
+}
+
+fn rewrite_moved_refs_in_formula(
+    formula: &str,
+    formula_sheet_lo: &str,
+    moves: &BTreeMap<(String, u32, u32), (String, u32, u32)>,
+) -> String {
+    let bytes = formula.as_bytes();
+    let mut out = String::with_capacity(formula.len() + 8);
+    let mut i = 0usize;
+    let mut in_str = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            in_str = !in_str;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if in_str {
+            let ch = formula[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+
+        let mut ref_start = i;
+        let mut prefix_len = 0usize;
+        let mut ref_sheet_lo = formula_sheet_lo.to_owned();
+        let mut has_prefix = false;
+
+        if b == b'\'' {
+            let mut j = i + 1;
+            let mut clean = String::new();
+            let mut closed = false;
+            while j < bytes.len() {
+                if bytes[j] == b'\'' {
+                    if bytes.get(j + 1) == Some(&b'\'') {
+                        clean.push('\'');
+                        j += 2;
+                        continue;
+                    }
+                    j += 1;
+                    closed = true;
+                    break;
+                }
+                let ch = formula[j..].chars().next().unwrap();
+                clean.push(ch);
+                j += ch.len_utf8();
+            }
+            if closed && bytes.get(j) == Some(&b'!') {
+                ref_sheet_lo = clean.to_lowercase();
+                prefix_len = (j + 1) - i;
+                ref_start = j + 1;
+                has_prefix = true;
+            } else {
+                out.push_str(&formula[i..j]);
+                i = j;
+                continue;
+            }
+        } else if let Some(excl) = formula[i..].find('!') {
+            let cand = &formula[i..i + excl];
+            let valid_unquoted = !cand.is_empty()
+                && cand.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.');
+            if valid_unquoted {
+                ref_sheet_lo = cand.to_lowercase();
+                prefix_len = excl + 1;
+                ref_start = i + prefix_len;
+                has_prefix = true;
+            }
+        }
+
+        if let Some((r1, c1, ar1, ac1, len1)) = parse_single_ref(&formula[ref_start..]) {
+            let prev_ok = if has_prefix || i == 0 {
+                true
+            } else {
+                formula[..i]
+                    .chars()
+                    .next_back()
+                    .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_')
+            };
+            if prev_ok {
+                let after1 = ref_start + len1;
+                if bytes.get(after1) == Some(&b':')
+                    && let Some((r2, c2, ar2, ac2, len2)) = parse_single_ref(&formula[after1 + 1..])
+                {
+                    let end_pos = after1 + 1 + len2;
+                    let next_ok = formula[end_pos..]
+                        .chars()
+                        .next()
+                        .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
+                    if next_ok {
+                        let m1 = moves.get(&(ref_sheet_lo.clone(), r1, c1));
+                        let m2 = moves.get(&(ref_sheet_lo.clone(), r2, c2));
+                        if let (Some((dst_sh1, nr1, nc1)), Some((dst_sh2, nr2, nc2))) = (m1, m2)
+                            && dst_sh1.eq_ignore_ascii_case(dst_sh2)
+                        {
+                            if dst_sh1.to_lowercase() != formula_sheet_lo {
+                                out.push_str(&format_sheet_prefix(dst_sh1));
+                            } else if has_prefix {
+                                out.push_str(&formula[i..ref_start]);
+                            }
+                            out.push_str(&fmt_ref(*nr1, *nc1, ar1, ac1));
+                            out.push(':');
+                            out.push_str(&fmt_ref(*nr2, *nc2, ar2, ac2));
+                            i = end_pos;
+                            continue;
+                        }
+                        if has_prefix {
+                            out.push_str(&formula[i..ref_start]);
+                        }
+                        out.push_str(&formula[ref_start..end_pos]);
+                        i = end_pos;
+                        continue;
+                    }
+                } else {
+                    let next_ok = formula[after1..]
+                        .chars()
+                        .next()
+                        .is_none_or(|ch| !ch.is_alphanumeric() && ch != '_' && ch != '(');
+                    if next_ok
+                        && let Some((dst_sh, nr, nc)) = moves.get(&(ref_sheet_lo.clone(), r1, c1))
+                    {
+                        if dst_sh.to_lowercase() != formula_sheet_lo {
+                            out.push_str(&format_sheet_prefix(dst_sh));
+                        } else if has_prefix {
+                            out.push_str(&formula[i..ref_start]);
+                        }
+                        out.push_str(&fmt_ref(*nr, *nc, ar1, ac1));
+                        i = after1;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        if prefix_len > 0 {
+            out.push_str(&formula[i..ref_start]);
+            i = ref_start;
+            continue;
+        }
+        let ch = formula[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 fn rewrite_deleted_sheet_refs_in_formula(formula: &str, target_lo: &str) -> String {

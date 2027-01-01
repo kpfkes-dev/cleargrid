@@ -25,23 +25,27 @@ export function renderContextMenu() {
   if (!state.ctxMenu) return "";
   const { x, y, kind, index } = state.ctxMenu;
   if (kind === "row") {
-    const pos = clampPopupPos(x, y, 228, 128);
+    const hasHidden = !!(state.snap && state.snap.hiddenRows && state.snap.hiddenRows.length > 0);
+    const pos = clampPopupPos(x, y, 228, hasHidden ? 156 : 128);
     return `<div class="ctx-wrap" style="left:${pos.left}px;top:${pos.top}px">
       <div class="ctx-menu">
         <button class="ctx-item" data-cmd="home.insert_row" data-arg-row="${index}" data-close-ctx="1"><span>${esc(t("ctx_insert_row"))}</span></button>
         <button class="ctx-item" data-cmd="home.delete_row" data-arg-row="${index}" data-close-ctx="1"><span>${esc(t("ctx_delete_row"))}</span></button>
         <button class="ctx-item" data-cmd="home.hide_row" data-arg-row="${index}" data-close-ctx="1"><span>${esc(t("ctx_hide_row"))}</span></button>
+        ${hasHidden ? `<button class="ctx-item" data-cmd="home.unhide_row" data-arg-all="1" data-close-ctx="1"><span>${esc(t("ctx_unhide_row"))}</span></button>` : ""}
         <button class="ctx-item" data-ctx-row-height="${index}"><span>${esc(t("ctx_row_height"))}</span></button>
       </div>
     </div>`;
   }
   if (kind === "col") {
-    const pos = clampPopupPos(x, y, 228, 128);
+    const hasHidden = !!(state.snap && state.snap.hiddenCols && state.snap.hiddenCols.length > 0);
+    const pos = clampPopupPos(x, y, 228, hasHidden ? 156 : 128);
     return `<div class="ctx-wrap" style="left:${pos.left}px;top:${pos.top}px">
       <div class="ctx-menu">
         <button class="ctx-item" data-cmd="home.insert_col" data-arg-col="${index}" data-close-ctx="1"><span>${esc(t("ctx_insert_col"))}</span></button>
         <button class="ctx-item" data-cmd="home.delete_col" data-arg-col="${index}" data-close-ctx="1"><span>${esc(t("ctx_delete_col"))}</span></button>
         <button class="ctx-item" data-cmd="home.hide_col" data-arg-col="${index}" data-close-ctx="1"><span>${esc(t("ctx_hide_col"))}</span></button>
+        ${hasHidden ? `<button class="ctx-item" data-cmd="home.unhide_col" data-arg-all="1" data-close-ctx="1"><span>${esc(t("ctx_unhide_col"))}</span></button>` : ""}
         <button class="ctx-item" data-ctx-col-width="${index}"><span>${esc(t("ctx_col_width"))}</span></button>
       </div>
     </div>`;

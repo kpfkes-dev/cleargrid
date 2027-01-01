@@ -4,7 +4,7 @@ import { updateRefHighlightsOnGrid, cancelFnAc, updateFnAutocomplete } from "./f
 import { optimisticActive, cancelInlineEdit, buildSelectionTsv, normalizeTsv, writeOsClipboard, runCmd, openXray } from "./bridge.js";
 import { openFormatCellsModal } from "./format_cells.js";
 import { drawTraceArrows } from "./grid.js";
-import { scrollCellIntoView } from "./canvas_grid.js";
+import { scrollCellIntoView, getGridGeometry } from "./canvas_grid.js";
 import { MAX_EXCEL_ROWS, MAX_EXCEL_COLS } from "./canvas_geometry.js";
 
 const render = () => ui.render();
@@ -13,22 +13,112 @@ function getHiddenSet(list) {
   return new Set(Array.isArray(list) ? list : []);
 }
 
-function nextVisibleRow(startRow, delta) {
+function getMergeAt(row, col) {
+  const g = state.snap ? getGridGeometry(state.snap) : null;
+  return g ? g.mergeMap.get(`${row}:${col}`) || null : null;
+}
+
+function nextVisibleRow(startRow, delta, colHint) {
   const hidden = getHiddenSet(state.snap && state.snap.hiddenRows);
   const maxR = MAX_EXCEL_ROWS - 1;
-  let r = startRow + delta;
+  const c = colHint != null ? colHint : (state.snap ? state.snap.activeCol : 0);
+  let r = startRow;
+  const startMerge = getMergeAt(startRow, c);
+  if (startMerge) {
+    r = delta > 0 ? startMerge.r1 + delta : startMerge.r0 + delta;
+  } else {
+    r = startRow + delta;
+  }
   while (r >= 0 && r <= maxR && hidden.has(r)) r += delta;
   if (r < 0 || r > maxR) return Math.max(0, Math.min(maxR, startRow));
+  const destMerge = getMergeAt(r, c);
+  if (destMerge) return destMerge.r0;
   return r;
 }
 
-function nextVisibleCol(startCol, delta) {
+function nextVisibleCol(startCol, delta, rowHint) {
   const hidden = getHiddenSet(state.snap && state.snap.hiddenCols);
   const maxC = MAX_EXCEL_COLS - 1;
-  let c = startCol + delta;
+  const r = rowHint != null ? rowHint : (state.snap ? state.snap.activeRow : 0);
+  let c = startCol;
+  const startMerge = getMergeAt(r, startCol);
+  if (startMerge) {
+    c = delta > 0 ? startMerge.c1 + delta : startMerge.c0 + delta;
+  } else {
+    c = startCol + delta;
+  }
   while (c >= 0 && c <= maxC && hidden.has(c)) c += delta;
   if (c < 0 || c > maxC) return Math.max(0, Math.min(maxC, startCol));
+  const destMerge = getMergeAt(r, c);
+  if (destMerge) return destMerge.c0;
   return c;
+}
+
+function isPopulatedAt(r, c) {
+  const cells = (state.snap && state.snap.cells) || [];
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i];
+    if (cell.row === r && cell.col === c) {
+      return String(cell.raw == null ? "" : cell.raw) !== "" || String(cell.display == null ? "" : cell.display) !== "";
+    }
+  }
+  return false;
+}
+
+function jumpEdge(startR, startC, dr, dc) {
+  const maxR = MAX_EXCEL_ROWS - 1;
+  const maxC = MAX_EXCEL_COLS - 1;
+  const bounds = usedSheetBounds();
+  const limitR = dr > 0 ? Math.max(bounds.maxR, startR) : 0;
+  const limitC = dc > 0 ? Math.max(bounds.maxC, startC) : 0;
+  const step = (r, c) => dr !== 0
+    ? { r: nextVisibleRow(r, dr, c), c }
+    : { r, c: nextVisibleCol(c, dc, r) };
+  const first = step(startR, startC);
+  if (first.r === startR && first.c === startC) return first;
+  const curFilled = isPopulatedAt(startR, startC);
+  const nextFilled = isPopulatedAt(first.r, first.c);
+  if (curFilled && nextFilled) {
+    let cur = first;
+    while (true) {
+      const nxt = step(cur.r, cur.c);
+      if (nxt.r === cur.r && nxt.c === cur.c) return cur;
+      if (!isPopulatedAt(nxt.r, nxt.c)) return cur;
+      cur = nxt;
+    }
+  }
+  let cur = first;
+  while (!isPopulatedAt(cur.r, cur.c)) {
+    if (dr > 0 && cur.r >= limitR) return { r: limitR === maxR ? maxR : Math.min(maxR, bounds.maxR), c: cur.c };
+    if (dr < 0 && cur.r <= 0) return { r: 0, c: cur.c };
+    if (dc > 0 && cur.c >= limitC) return { r: cur.r, c: limitC === maxC ? maxC : Math.min(maxC, bounds.maxC) };
+    if (dc < 0 && cur.c <= 0) return { r: cur.r, c: 0 };
+    const nxt = step(cur.r, cur.c);
+    if (nxt.r === cur.r && nxt.c === cur.c) return cur;
+    cur = nxt;
+  }
+  return cur;
+}
+
+function pageRowDelta(dir) {
+  const gs = document.getElementById("grid-scroll");
+  const g = state.snap ? getGridGeometry(state.snap) : null;
+  if (!gs || !g) return dir * 20;
+  const visH = Math.max(40, (gs.clientHeight || 640) - g.theadH - g.frozenH);
+  const step = Math.max(1, Math.floor(visH / Math.max(12, g.rowMetrics.baseH)));
+  return dir * step;
+}
+
+function formatNowDate() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+function formatNowTime() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 function usedSheetBounds() {
@@ -55,7 +145,14 @@ export function bindGlobalKeyboard() {
       if (state.fnAc) { cancelFnAc(); return; }
       if (state.ctxMenu || state.colorPop || state.borderPop || state.borderSubmenu || state.numFmtPop || state.freezePop || state.mergePop || state.pastePop || state.dvPop || state.filterPop || state.sheetListOpen) { closePopups(); render(); return; }
       if (state.borderDrawMode) { state.borderDrawMode = null; state.borderDrawDrag = null; render(); return; }
-      if (state.copyRange) { state.copyRange = null; drawTraceArrows(); return; }
+      if (state.copyRange || state.cutMode) {
+        const wasCut = !!state.cutMode;
+        state.copyRange = null;
+        state.cutMode = false;
+        if (wasCut) runCmd("home.cancel_cut", {}, { silent: true });
+        drawTraceArrows();
+        return;
+      }
       if (state.modal) { state.modal = null; state.unsavedConfirm = null; state.inputPrompt = null; render(); return; }
       if (state.backstage) { state.backstage = false; render(); return; }
     }
@@ -84,10 +181,42 @@ export function bindGlobalKeyboard() {
       runCmd("cell.select", { row: 0, col: 0, rowEnd: maxR, colEnd: maxC }, { silent: true });
       return;
     }
-    if (mod && keyLower === "z") { e.preventDefault(); runCmd("home.undo", {}); return; }
+    if (mod && keyLower === "z") {
+      e.preventDefault();
+      runCmd(e.shiftKey ? "home.redo" : "home.undo", {});
+      return;
+    }
     if (mod && keyLower === "y") { e.preventDefault(); runCmd("home.redo", {}); return; }
+    if (mod && keyLower === "d") { e.preventDefault(); runCmd("home.fill_down", {}); return; }
+    if (mod && keyLower === "r") { e.preventDefault(); runCmd("home.fill_right", {}); return; }
+    if (e.altKey && !mod && (e.key === "=" || e.code === "Equal")) { e.preventDefault(); runCmd("home.autosum", { func: "SUM" }); return; }
+    if (mod && (e.code === "Backquote" || e.key === "~" || e.key === "`")) { e.preventDefault(); runCmd("formulas.show_formulas", {}); return; }
+    if (mod && (e.code === "Semicolon" || e.key === ";" || e.key === ":")) {
+      e.preventDefault();
+      const s = state.snap;
+      const val = e.shiftKey ? formatNowTime() : formatNowDate();
+      runCmd("cell.set", { sheet: s.activeSheet, row: s.activeRow, col: s.activeCol, value: val });
+      return;
+    }
+    if (e.key === " " && mod && !e.shiftKey) {
+      e.preventDefault();
+      const s = state.snap;
+      const { maxR } = usedSheetBounds();
+      optimisticActive(0, s.selC0, maxR, s.selC1, s.activeRow, s.activeCol);
+      runCmd("cell.select", { row: 0, col: s.selC0, rowEnd: maxR, colEnd: s.selC1, activeRow: s.activeRow, activeCol: s.activeCol }, { silent: true });
+      return;
+    }
+    if (e.key === " " && e.shiftKey && !mod) {
+      e.preventDefault();
+      const s = state.snap;
+      const { maxC } = usedSheetBounds();
+      optimisticActive(s.selR0, 0, s.selR1, maxC, s.activeRow, s.activeCol);
+      runCmd("cell.select", { row: s.selR0, col: 0, rowEnd: s.selR1, colEnd: maxC, activeRow: s.activeRow, activeCol: s.activeCol }, { silent: true });
+      return;
+    }
     if (mod && keyLower === "c") {
       e.preventDefault();
+      state.cutMode = false;
       state.copyRange = { sheet: state.snap.activeSheet, r0: state.snap.selR0, c0: state.snap.selC0, r1: state.snap.selR1, c1: state.snap.selC1 };
       const syncTsv = buildSelectionTsv();
       if (syncTsv) { state.lastCopyTsv = normalizeTsv(syncTsv); writeOsClipboard(syncTsv); }
@@ -96,6 +225,7 @@ export function bindGlobalKeyboard() {
     }
     if (mod && keyLower === "x") {
       e.preventDefault();
+      state.cutMode = true;
       state.copyRange = { sheet: state.snap.activeSheet, r0: state.snap.selR0, c0: state.snap.selC0, r1: state.snap.selR1, c1: state.snap.selC1 };
       const syncTsv = buildSelectionTsv();
       if (syncTsv) { state.lastCopyTsv = normalizeTsv(syncTsv); writeOsClipboard(syncTsv); }
@@ -105,6 +235,7 @@ export function bindGlobalKeyboard() {
     if (mod && keyLower === "v") {
       e.preventDefault();
       state.copyRange = null;
+      state.cutMode = false;
       runCmd("home.paste", {});
       return;
     }
@@ -113,7 +244,8 @@ export function bindGlobalKeyboard() {
       const ac = activeCell();
       if (ac && ac.spillOrigin) { showToast(t("spill_readonly", { origin: ac.spillOrigin })); return; }
       state.tabAnchorCol = null;
-      state.editing = { sheet: state.snap.activeSheet, row: state.snap.activeRow, col: state.snap.activeCol, text: ac ? ac.raw : "" };
+      state.inputMode = "edit";
+      state.editing = { sheet: state.snap.activeSheet, row: state.snap.activeRow, col: state.snap.activeCol, text: ac ? ac.raw : "", entryMode: "edit" };
       cancelFnAc();
       render();
       const ed = document.getElementById("inline-editor");
@@ -122,12 +254,56 @@ export function bindGlobalKeyboard() {
     }
     if (e.key === "F9") { e.preventDefault(); openXray("trace"); return; }
     if (e.key === "Delete") { e.preventDefault(); runCmd("home.clear_contents", {}); return; }
+    if (e.key === "PageDown" || e.key === "PageUp") {
+      e.preventDefault();
+      const s = state.snap;
+      const dir = e.key === "PageDown" ? 1 : -1;
+      const delta = pageRowDelta(dir);
+      const hidden = getHiddenSet(s && s.hiddenRows);
+      if (e.shiftKey) {
+        const sh = s.activeSheet;
+        const anchor = (state.selAnchor && state.selAnchor.sheet === sh)
+          ? state.selAnchor
+          : { sheet: sh, row: s.activeRow, col: s.activeCol };
+        const focus = (state.selFocus && state.selFocus.sheet === sh)
+          ? state.selFocus
+          : { sheet: sh, row: anchor.row === s.selR0 ? s.selR1 : s.selR0, col: anchor.col === s.selC0 ? s.selC1 : s.selC0 };
+        let nextR = Math.max(0, Math.min(MAX_EXCEL_ROWS - 1, focus.row + delta));
+        if (hidden.has(nextR)) nextR = nextVisibleRow(nextR, dir, focus.col);
+        optimisticActive(anchor.row, anchor.col, nextR, focus.col);
+        scrollCellIntoView(nextR, focus.col);
+        runCmd("cell.select", { row: anchor.row, col: anchor.col, rowEnd: nextR, colEnd: focus.col }, { silent: true });
+      } else {
+        state.tabAnchorCol = null;
+        let nextR = Math.max(0, Math.min(MAX_EXCEL_ROWS - 1, s.activeRow + delta));
+        if (hidden.has(nextR)) nextR = nextVisibleRow(nextR, dir, s.activeCol);
+        optimisticActive(nextR, s.activeCol);
+        scrollCellIntoView(nextR, s.activeCol);
+        runCmd("cell.select", { row: nextR, col: s.activeCol }, { silent: true });
+      }
+      return;
+    }
     if (e.key === "Enter") {
       e.preventDefault();
+      const s = state.snap;
+      if (s.selR1 > s.selR0 || s.selC1 > s.selC0) {
+        let nr = s.activeRow, nc = s.activeCol;
+        if (!e.shiftKey) {
+          nr = nextVisibleRow(nr, 1, nc);
+          if (nr > s.selR1 || nr === s.activeRow) { nr = s.selR0; nc = nc + 1 > s.selC1 ? s.selC0 : nc + 1; }
+        } else {
+          nr = nextVisibleRow(nr, -1, nc);
+          if (nr < s.selR0 || nr === s.activeRow) { nr = s.selR1; nc = nc - 1 < s.selC0 ? s.selC1 : nc - 1; }
+        }
+        optimisticActive(s.selR0, s.selC0, s.selR1, s.selC1, nr, nc);
+        scrollCellIntoView(nr, nc);
+        runCmd("cell.select", { row: s.selR0, col: s.selC0, rowEnd: s.selR1, colEnd: s.selC1, activeRow: nr, activeCol: nc }, { silent: true });
+        return;
+      }
       const nextRow = e.shiftKey
-        ? nextVisibleRow(state.snap.activeRow, -1)
-        : nextVisibleRow(state.snap.activeRow, 1);
-      const nextCol = e.shiftKey ? state.snap.activeCol : (state.tabAnchorCol != null ? state.tabAnchorCol : state.snap.activeCol);
+        ? nextVisibleRow(s.activeRow, -1)
+        : nextVisibleRow(s.activeRow, 1);
+      const nextCol = e.shiftKey ? s.activeCol : (state.tabAnchorCol != null ? state.tabAnchorCol : s.activeCol);
       state.tabAnchorCol = null;
       optimisticActive(nextRow, nextCol);
       scrollCellIntoView(nextRow, nextCol);
@@ -136,13 +312,28 @@ export function bindGlobalKeyboard() {
     }
     if (e.key === "Tab") {
       e.preventDefault();
-      if (state.tabAnchorCol == null) state.tabAnchorCol = state.snap.activeCol;
+      const s = state.snap;
+      if (s.selR1 > s.selR0 || s.selC1 > s.selC0) {
+        let nr = s.activeRow, nc = s.activeCol;
+        if (!e.shiftKey) {
+          nc = nextVisibleCol(nc, 1, nr);
+          if (nc > s.selC1 || nc === s.activeCol) { nc = s.selC0; nr = nr + 1 > s.selR1 ? s.selR0 : nr + 1; }
+        } else {
+          nc = nextVisibleCol(nc, -1, nr);
+          if (nc < s.selC0 || nc === s.activeCol) { nc = s.selC1; nr = nr - 1 < s.selR0 ? s.selR1 : nr - 1; }
+        }
+        optimisticActive(s.selR0, s.selC0, s.selR1, s.selC1, nr, nc);
+        scrollCellIntoView(nr, nc);
+        runCmd("cell.select", { row: s.selR0, col: s.selC0, rowEnd: s.selR1, colEnd: s.selC1, activeRow: nr, activeCol: nc }, { silent: true });
+        return;
+      }
+      if (state.tabAnchorCol == null) state.tabAnchorCol = s.activeCol;
       const nextCol = e.shiftKey
-        ? nextVisibleCol(state.snap.activeCol, -1)
-        : nextVisibleCol(state.snap.activeCol, 1);
-      optimisticActive(state.snap.activeRow, nextCol);
-      scrollCellIntoView(state.snap.activeRow, nextCol);
-      runCmd("cell.select", { row: state.snap.activeRow, col: nextCol }, { silent: true });
+        ? nextVisibleCol(s.activeCol, -1)
+        : nextVisibleCol(s.activeCol, 1);
+      optimisticActive(s.activeRow, nextCol);
+      scrollCellIntoView(s.activeRow, nextCol);
+      runCmd("cell.select", { row: s.activeRow, col: nextCol }, { silent: true });
       return;
     }
     if (e.key === "Home") {
@@ -165,6 +356,32 @@ export function bindGlobalKeyboard() {
       runCmd("cell.select", { row: state.snap.activeRow, col: targetC }, { silent: true });
       return;
     }
+    if (mod && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+      e.preventDefault();
+      const s = state.snap;
+      const dr = e.key === "ArrowDown" ? 1 : (e.key === "ArrowUp" ? -1 : 0);
+      const dc = e.key === "ArrowRight" ? 1 : (e.key === "ArrowLeft" ? -1 : 0);
+      if (e.shiftKey) {
+        const sh = s.activeSheet;
+        const anchor = (state.selAnchor && state.selAnchor.sheet === sh)
+          ? state.selAnchor
+          : { sheet: sh, row: s.activeRow, col: s.activeCol };
+        const focus = (state.selFocus && state.selFocus.sheet === sh)
+          ? state.selFocus
+          : { sheet: sh, row: anchor.row === s.selR0 ? s.selR1 : s.selR0, col: anchor.col === s.selC0 ? s.selC1 : s.selC0 };
+        const dest = jumpEdge(focus.row, focus.col, dr, dc);
+        optimisticActive(anchor.row, anchor.col, dest.r, dest.c);
+        scrollCellIntoView(dest.r, dest.c);
+        runCmd("cell.select", { row: anchor.row, col: anchor.col, rowEnd: dest.r, colEnd: dest.c }, { silent: true });
+      } else {
+        state.tabAnchorCol = null;
+        const dest = jumpEdge(s.activeRow, s.activeCol, dr, dc);
+        optimisticActive(dest.r, dest.c);
+        scrollCellIntoView(dest.r, dest.c);
+        runCmd("cell.select", { row: dest.r, col: dest.c }, { silent: true });
+      }
+      return;
+    }
     if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "ArrowRight" || e.key === "ArrowLeft")) {
       e.preventDefault();
       const s = state.snap;
@@ -181,10 +398,10 @@ export function bindGlobalKeyboard() {
           };
       let nextR = focus.row;
       let nextC = focus.col;
-      if (e.key === "ArrowDown") nextR = nextVisibleRow(focus.row, 1);
-      else if (e.key === "ArrowUp") nextR = nextVisibleRow(focus.row, -1);
-      else if (e.key === "ArrowRight") nextC = nextVisibleCol(focus.col, 1);
-      else if (e.key === "ArrowLeft") nextC = nextVisibleCol(focus.col, -1);
+      if (e.key === "ArrowDown") nextR = nextVisibleRow(focus.row, 1, focus.col);
+      else if (e.key === "ArrowUp") nextR = nextVisibleRow(focus.row, -1, focus.col);
+      else if (e.key === "ArrowRight") nextC = nextVisibleCol(focus.col, 1, focus.row);
+      else if (e.key === "ArrowLeft") nextC = nextVisibleCol(focus.col, -1, focus.row);
       optimisticActive(anchor.row, anchor.col, nextR, nextC);
       scrollCellIntoView(nextR, nextC);
       runCmd("cell.select", { row: anchor.row, col: anchor.col, rowEnd: nextR, colEnd: nextC }, { silent: true });
@@ -217,7 +434,8 @@ export function bindGlobalKeyboard() {
       const ac = activeCell();
       if (ac && ac.spillOrigin) { showToast(t("spill_readonly", { origin: ac.spillOrigin })); return; }
       state.tabAnchorCol = null;
-      state.editing = { sheet: state.snap.activeSheet, row: state.snap.activeRow, col: state.snap.activeCol, text: e.key };
+      state.inputMode = "enter";
+      state.editing = { sheet: state.snap.activeSheet, row: state.snap.activeRow, col: state.snap.activeCol, text: e.key, entryMode: "enter" };
       cancelFnAc();
       render();
       const ed = document.getElementById("inline-editor");
