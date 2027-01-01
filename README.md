@@ -67,7 +67,7 @@ Replacing a live formula (`B1 f A1*2` with cached result `20`) with a hardcoded 
 Drop in the composite action [`action.yml`](action.yml) (ready-to-copy workflow: [`docs/examples/cleargrid-pr-diff.yml`](docs/examples/cleargrid-pr-diff.yml)):
 
 ```yaml
-- uses: kpfkes-dev/cleargrid@v0.4.2-alpha
+- uses: kpfkes-dev/cleargrid@main # switch to next release tag after v0.4.2-alpha
   with:
     before: /tmp/model.prev.xlsx
     after: model.xlsx

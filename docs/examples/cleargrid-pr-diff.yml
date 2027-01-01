@@ -21,7 +21,7 @@ jobs:
         run: git show "HEAD^:model.xlsx" > /tmp/model.prev.xlsx
 
       - name: Diff workbook and run Risk X-Ray
-        uses: kpfkes-dev/cleargrid@v0.4.2-alpha
+        uses: kpfkes-dev/cleargrid@main # switch to next release tag after v0.4.2-alpha
         with:
           before: /tmp/model.prev.xlsx
           after: model.xlsx
