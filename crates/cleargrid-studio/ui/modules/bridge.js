@@ -1,22 +1,24 @@
 // ClearGrid Studio — Optimistic selection, inline edit commit/cancel, OS clipboard, IPC command queue
 import { state, invoke, ui, showToast, applyThemeAndLocale, localizedStatus, closePopups, cellMap } from "./state.js";
-import { cancelFnAc } from "./formula.js";
+import { cancelFnAc, isPointModeReady, clearPointRef } from "./formula.js";
 
 const render = () => ui.render();
 
 // Optimistically update the active cell/range so input arriving before the
 // async cell.select IPC resolves still targets the cell the user selected.
-export function optimisticActive(row, col, rowEnd, colEnd) {
+export function optimisticActive(row, col, rowEnd, colEnd, activeRow, activeCol) {
   const s = state.snap;
   if (!s) return;
   const rEnd = rowEnd == null ? row : rowEnd;
   const cEnd = colEnd == null ? col : colEnd;
-  state.optimisticActive = { row, col, rowEnd: rEnd, colEnd: cEnd };
-  state.selAnchor = { sheet: s.activeSheet, row, col };
+  const actR = activeRow == null ? row : activeRow;
+  const actC = activeCol == null ? col : activeCol;
+  state.optimisticActive = { row, col, rowEnd: rEnd, colEnd: cEnd, activeRow: actR, activeCol: actC };
+  state.selAnchor = { sheet: s.activeSheet, row: activeRow == null ? row : actR, col: activeCol == null ? col : actC };
   state.selFocus = { sheet: s.activeSheet, row: rEnd, col: cEnd };
   state.optimisticSeq += 1;
-  s.activeRow = row;
-  s.activeCol = col;
+  s.activeRow = actR;
+  s.activeCol = actC;
   s.selR0 = Math.min(row, rEnd);
   s.selR1 = Math.max(row, rEnd);
   s.selC0 = Math.min(col, cEnd);
@@ -28,13 +30,15 @@ export function applyOptimisticSnapshot(opt) {
   if (!s || !opt) return;
   const rEnd = opt.rowEnd == null ? opt.row : opt.rowEnd;
   const cEnd = opt.colEnd == null ? opt.col : opt.colEnd;
-  s.activeRow = opt.row;
-  s.activeCol = opt.col;
+  const actR = opt.activeRow == null ? opt.row : opt.activeRow;
+  const actC = opt.activeCol == null ? opt.col : opt.activeCol;
+  s.activeRow = actR;
+  s.activeCol = actC;
   s.selR0 = Math.min(opt.row, rEnd);
   s.selR1 = Math.max(opt.row, rEnd);
   s.selC0 = Math.min(opt.col, cEnd);
   s.selC1 = Math.max(opt.col, cEnd);
-  const oc = (s.cells || []).find((c) => c.row === opt.row && c.col === opt.col);
+  const oc = (s.cells || []).find((c) => c.row === actR && c.col === actC);
   s.activeFormula = oc ? oc.raw : "";
 }
 
@@ -84,13 +88,30 @@ export function commitInlineEdit(nav, renderNow) {
   if (!edit) return Promise.resolve();
   const ed = document.getElementById("inline-editor");
   const value = ed ? ed.value : String(edit.text == null ? "" : edit.text);
+  const sheet = edit.sheet || (state.snap && state.snap.activeSheet);
+  const wantsWrap = !!(edit.wrap || String(value).includes("\n"));
   state.editing = null;
+  state.inputMode = "ready";
+  clearPointRef();
   cancelFnAc();
-  if (nav) optimisticActive(nav.row, nav.col);
+  if (nav) {
+    if (nav.keepRange && state.snap) {
+      optimisticActive(state.snap.selR0, state.snap.selC0, state.snap.selR1, state.snap.selC1, nav.row, nav.col);
+    } else {
+      optimisticActive(nav.row, nav.col);
+    }
+  }
   if (renderNow) render();
+  const setPayload = { sheet, row: edit.row, col: edit.col, value };
+  if (wantsWrap) setPayload.wrap = true;
   const p = (async () => {
-    await runCmd("cell.set", { row: edit.row, col: edit.col, value });
-    if (nav) await runCmd("cell.select", { row: nav.row, col: nav.col }, { silent: true });
+    await runCmd("cell.set", setPayload);
+    if (nav) {
+      const selPayload = nav.keepRange && state.snap
+        ? { row: state.snap.selR0, col: state.snap.selC0, rowEnd: state.snap.selR1, colEnd: state.snap.selC1, activeRow: nav.row, activeCol: nav.col }
+        : { row: nav.row, col: nav.col };
+      await runCmd("cell.select", selPayload, { silent: true });
+    }
   })();
   return trackPendingCommit(p);
 }
@@ -103,10 +124,16 @@ export function flushActiveEdits() {
     const edit = state.editing;
     const ed = document.getElementById("inline-editor");
     const value = ed ? ed.value : String(edit.text == null ? "" : edit.text);
+    const sheet = edit.sheet || (state.snap && state.snap.activeSheet);
+    const wantsWrap = !!(edit.wrap || String(value).includes("\n"));
     state.editing = null;
+    state.inputMode = "ready";
+    clearPointRef();
     cancelFnAc();
+    const setPayload = { sheet, row: edit.row, col: edit.col, value };
+    if (wantsWrap) setPayload.wrap = true;
     trackPendingCommit((async () => {
-      await runCmd("cell.set", { row: edit.row, col: edit.col, value });
+      await runCmd("cell.set", setPayload);
     })());
   }
   ui.flushPendingEdit();
@@ -115,6 +142,8 @@ export function flushActiveEdits() {
 export function cancelInlineEdit() {
   if (!state.editing) return;
   state.editing = null;
+  state.inputMode = "ready";
+  clearPointRef();
   state.tabAnchorCol = null;
   cancelFnAc();
   render();
@@ -174,7 +203,32 @@ export async function readOsClipboard() {
 
 let cmdQueue = Promise.resolve();
 export function runCmd(cmd, payload, opts) {
-  flushActiveEdits();
+  const keepForPoint = cmd === "sheet.select" && isPointModeReady();
+  if (keepForPoint) {
+    // Switching sheets while picking a cross-sheet formula reference:
+    // promote inline edit to formula bar so the original sheet/cell stays bound.
+    if (state.editing) {
+      const edit = state.editing;
+      const edEl = document.getElementById("inline-editor");
+      const txt = edEl ? edEl.value : String(edit.text == null ? "" : edit.text);
+      const origCell = state.snap && state.snap.cells.find((x) => x.row === edit.row && x.col === edit.col);
+      state.editing = null;
+      state.formulaFocused = true;
+      state.formulaCell = { sheet: edit.sheet || state.snap.activeSheet, row: edit.row, col: edit.col };
+      state.fxOriginal = origCell ? origCell.raw : "";
+      state.inputMode = "point";
+      const fInp = document.getElementById("formula-input");
+      if (fInp) {
+        fInp.value = txt;
+        if (state.pointRefRange && state.pointRefRange.inputId === "inline-editor") {
+          state.pointRefRange.inputId = "formula-input";
+        }
+      }
+      if (edEl && edEl.remove) edEl.remove();
+    }
+  } else {
+    flushActiveEdits();
+  }
   const callToken = state.optimisticSeq;
   const exec = async () => {
     let nextPayload = payload || {};
@@ -259,11 +313,20 @@ export async function executeCmd(cmd, payload, opts, callToken) {
         r1: state.snap.selR1,
         c1: state.snap.selC1,
       };
+      state.cutMode = cmd === "home.cut";
       const tsv = res.data && typeof res.data.tsv === "string" ? res.data.tsv : "";
       if (tsv) {
         state.lastCopyTsv = normalizeTsv(tsv);
         writeOsClipboard(tsv);
       }
+    }
+    if (cmd === "home.cancel_cut") {
+      state.cutMode = false;
+      state.copyRange = null;
+    }
+    if (cmd === "home.paste" || cmd.startsWith("home.paste_")) {
+      state.cutMode = false;
+      state.copyRange = null;
     }
     if (cmd === "formulas.xray" || cmd === "formulas.heatmap") {
       state.xray = res.data;

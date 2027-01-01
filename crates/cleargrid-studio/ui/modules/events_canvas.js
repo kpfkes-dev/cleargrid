@@ -1,11 +1,70 @@
 // ClearGrid Studio — Canvas grid pointer, drag-selection, resize, fill-handle, and context-menu handlers
 import { state, ui, t, showToast, closePopups } from "./state.js";
-import { updateRefHighlightsOnGrid, cancelFnAc } from "./formula.js";
+import { updateRefHighlightsOnGrid, cancelFnAc, isPointModeReady, insertOrReplacePointRef, clearPointRef } from "./formula.js";
 import { optimisticActive, commitInlineEdit, runCmd } from "./bridge.js";
 import { findDvRule, resolveDvItems } from "./data_validation.js";
-import { scheduleCanvasDraw, hitTestCanvas } from "./canvas_grid.js";
+import { scheduleCanvasDraw, hitTestCanvas, getGridGeometry, drawCanvasGrid } from "./canvas_grid.js";
+import { MAX_EXCEL_ROWS, MAX_EXCEL_COLS } from "./canvas_geometry.js";
 
 const render = () => ui.render();
+
+function startAutoScroll(getState, onStep) {
+  let rafId = 0;
+  let lastEv = null;
+  const stop = () => {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    lastEv = null;
+  };
+  const tick = () => {
+    rafId = 0;
+    if (!lastEv || !getState()) return;
+    const scrollEl = document.getElementById("grid-scroll");
+    const canvas = document.getElementById("grid-canvas");
+    if (!scrollEl || !canvas || !state.snap) return;
+    const rect = canvas.getBoundingClientRect();
+    const g = getGridGeometry(state.snap);
+    if (!g) return;
+    const minX = rect.left + g.headW + g.frozenW;
+    const maxX = rect.right;
+    const minY = rect.top + g.theadH + g.frozenH;
+    const maxY = rect.bottom;
+    const pad = 18;
+    let dx = 0, dy = 0;
+    if (lastEv.clientX > maxX - pad) dx = Math.min(48, Math.max(8, Math.round((lastEv.clientX - (maxX - pad)) * 0.45)));
+    else if (lastEv.clientX < minX + pad) dx = -Math.min(48, Math.max(8, Math.round(((minX + pad) - lastEv.clientX) * 0.45)));
+    if (lastEv.clientY > maxY - pad) dy = Math.min(48, Math.max(8, Math.round((lastEv.clientY - (maxY - pad)) * 0.45)));
+    else if (lastEv.clientY < minY + pad) dy = -Math.min(48, Math.max(8, Math.round(((minY + pad) - lastEv.clientY) * 0.45)));
+    if (dx !== 0 || dy !== 0) {
+      const prevL = scrollEl.scrollLeft;
+      const prevT = scrollEl.scrollTop;
+      scrollEl.scrollLeft = Math.max(0, prevL + dx);
+      scrollEl.scrollTop = Math.max(0, prevT + dy);
+      state.gridScrollLeft = scrollEl.scrollLeft;
+      state.gridScrollTop = scrollEl.scrollTop;
+      const cx = Math.max(minX + 2, Math.min(maxX - 2, lastEv.clientX));
+      const cy = Math.max(minY + 2, Math.min(maxY - 2, lastEv.clientY));
+      const hit = hitTestCanvas(cx, cy);
+      if (hit && (hit.kind === "cell" || hit.kind === "filter_arrow" || hit.kind === "checkbox")) {
+        onStep(hit);
+      } else {
+        drawCanvasGrid();
+      }
+      if (scrollEl.scrollLeft !== prevL || scrollEl.scrollTop !== prevT) {
+        rafId = requestAnimationFrame(tick);
+      }
+    }
+  };
+  const update = (ev) => {
+    lastEv = { clientX: ev.clientX, clientY: ev.clientY };
+    if (!rafId && typeof requestAnimationFrame === "function") {
+      rafId = requestAnimationFrame(tick);
+    }
+  };
+  return { update, stop };
+}
 
 function sheetSelectionBounds() {
   const s = state.snap;
@@ -25,12 +84,13 @@ export function bindCanvasGridHandlers(q) {
     canvas.dataset.delegated = "1";
 
     canvas.addEventListener("mousemove", (e) => {
-      if (state.draggingSel || state.borderDrawDrag || state.fillPreviewRange || state.colResizePreview) return;
+      if (state.draggingSel || state.borderDrawDrag || state.fillPreviewRange || state.colResizePreview || state.rowResizePreview) return;
       const hit = hitTestCanvas(e.clientX, e.clientY);
       if (!hit) { canvas.style.cursor = ""; return; }
       if (hit.kind === "col_resize") canvas.style.cursor = "col-resize";
+      else if (hit.kind === "row_resize") canvas.style.cursor = "row-resize";
       else if (hit.kind === "fill_handle") canvas.style.cursor = "crosshair";
-      else if (hit.kind === "filter_arrow" || hit.kind === "dv_arrow" || hit.kind === "checkbox") canvas.style.cursor = "pointer";
+      else if (hit.kind === "filter_arrow" || hit.kind === "dv_arrow" || hit.kind === "checkbox" || hit.kind === "corner") canvas.style.cursor = "pointer";
       else canvas.style.cursor = "";
     });
 
@@ -38,6 +98,17 @@ export function bindCanvasGridHandlers(q) {
       if (e.button !== 0) return;
       const hit = hitTestCanvas(e.clientX, e.clientY);
       if (!hit) return;
+
+      if (hit.kind === "corner") {
+        e.stopPropagation();
+        e.preventDefault();
+        closePopups();
+        const { maxR, maxC } = sheetSelectionBounds();
+        state.suppressNextClick = true;
+        optimisticActive(0, 0, maxR, maxC);
+        runCmd("cell.select", { row: 0, col: 0, rowEnd: maxR, colEnd: maxC }, { silent: true });
+        return;
+      }
 
       if (hit.kind === "col_resize") {
         e.stopPropagation();
@@ -51,13 +122,17 @@ export function bindCanvasGridHandlers(q) {
           return;
         }
         state.lastColResizeClick = { col, ts: now };
+        const s = state.snap;
+        const cols = (s.selC1 > s.selC0 && col >= s.selC0 && col <= s.selC1)
+          ? Array.from({ length: s.selC1 - s.selC0 + 1 }, (_, i) => s.selC0 + i)
+          : [col];
         const startX = e.clientX;
-        const scale = Math.max(0.05, (state.snap.zoom || 100) / 100);
-        const startW = (state.snap.colWidths && state.snap.colWidths[col]) || 92;
+        const scale = Math.max(0.05, (s.zoom || 100) / 100);
+        const startW = (s.colWidths && s.colWidths[col]) || 92;
         let lastW = startW;
         const mv = (ev) => {
-          lastW = Math.max(42, Math.min(480, Math.round(startW + (ev.clientX - startX) / scale)));
-          state.colResizePreview = { col, width: lastW };
+          lastW = Math.max(40, Math.min(480, Math.round(startW + (ev.clientX - startX) / scale)));
+          state.colResizePreview = { col, cols, width: lastW };
           scheduleCanvasDraw();
         };
         const up = () => {
@@ -65,7 +140,50 @@ export function bindCanvasGridHandlers(q) {
           window.removeEventListener("mouseup", up);
           state.colResizePreview = null;
           if (lastW !== startW) {
-            runCmd("home.set_col_width", { col, width: lastW }, { silent: true });
+            const payload = cols.length > 1 ? { col, cols, width: lastW } : { col, width: lastW };
+            runCmd("home.set_col_width", payload, { silent: true });
+          } else {
+            scheduleCanvasDraw();
+          }
+        };
+        window.addEventListener("mousemove", mv);
+        window.addEventListener("mouseup", up);
+        state.suppressNextClick = true;
+        return;
+      }
+
+      if (hit.kind === "row_resize") {
+        e.stopPropagation();
+        e.preventDefault();
+        const row = hit.row;
+        const now = Date.now();
+        if (state.lastRowResizeClick && state.lastRowResizeClick.row === row && now - state.lastRowResizeClick.ts < 350) {
+          state.lastRowResizeClick = { row: -1, ts: 0 };
+          state.suppressNextClick = true;
+          runCmd("home.autofit_row", { row });
+          return;
+        }
+        state.lastRowResizeClick = { row, ts: now };
+        const s = state.snap;
+        const rows = (s.selR1 > s.selR0 && row >= s.selR0 && row <= s.selR1)
+          ? Array.from({ length: s.selR1 - s.selR0 + 1 }, (_, i) => s.selR0 + i)
+          : [row];
+        const startY = e.clientY;
+        const scale = Math.max(0.05, (s.zoom || 100) / 100);
+        const startH = (s.rowHeights && s.rowHeights[row]) || 20;
+        let lastH = startH;
+        const mv = (ev) => {
+          lastH = Math.max(16, Math.min(160, Math.round(startH + (ev.clientY - startY) / scale)));
+          state.rowResizePreview = { row, rows, height: lastH };
+          scheduleCanvasDraw();
+        };
+        const up = () => {
+          window.removeEventListener("mousemove", mv);
+          window.removeEventListener("mouseup", up);
+          state.rowResizePreview = null;
+          if (lastH !== startH) {
+            const payload = rows.length > 1 ? { row, rows, height: lastH } : { row, height: lastH };
+            runCmd("home.set_row_height", payload, { silent: true });
           } else {
             scheduleCanvasDraw();
           }
@@ -83,9 +201,7 @@ export function bindCanvasGridHandlers(q) {
         const sr1 = state.snap.selR1, sc1 = state.snap.selC1;
         let tr0 = sr0, tc0 = sc0, tr1 = sr1, tc1 = sc1;
         state.fillPreviewRange = { r0: sr0, c0: sc0, r1: sr1, c1: sc1 };
-        const mv = (ev) => {
-          const ch = hitTestCanvas(ev.clientX, ev.clientY);
-          if (!ch || (ch.kind !== "cell" && ch.kind !== "filter_arrow" && ch.kind !== "checkbox")) return;
+        const applyFillHit = (ch) => {
           // Allow extending the fill in all four directions from the seed selection.
           tr0 = Math.min(sr0, ch.row);
           tr1 = Math.max(sr1, ch.row);
@@ -94,7 +210,15 @@ export function bindCanvasGridHandlers(q) {
           state.fillPreviewRange = { r0: tr0, c0: tc0, r1: tr1, c1: tc1 };
           scheduleCanvasDraw();
         };
+        const scroller = startAutoScroll(() => !!state.fillPreviewRange, applyFillHit);
+        const mv = (ev) => {
+          scroller.update(ev);
+          const ch = hitTestCanvas(ev.clientX, ev.clientY);
+          if (!ch || (ch.kind !== "cell" && ch.kind !== "filter_arrow" && ch.kind !== "checkbox")) return;
+          applyFillHit(ch);
+        };
         const up = () => {
+          scroller.stop();
           window.removeEventListener("mousemove", mv);
           window.removeEventListener("mouseup", up);
           state.fillPreviewRange = null;
@@ -212,6 +336,38 @@ export function bindCanvasGridHandlers(q) {
         return;
       }
 
+      // Point mode: clicking/dragging grid cells inserts or replaces the active formula ref token.
+      if (!state.borderDrawMode && isPointModeReady()) {
+        e.preventDefault();
+        e.stopPropagation();
+        state.suppressFxBlur = true;
+        state.suppressNextClick = true;
+        const pointSheet = state.snap.activeSheet;
+        const anchorR = r, anchorC = c;
+        let activePoint = true;
+        insertOrReplacePointRef(anchorR, anchorC, anchorR, anchorC, pointSheet);
+        const applyPointHit = (h2) => {
+          insertOrReplacePointRef(anchorR, anchorC, h2.row, h2.col, pointSheet);
+        };
+        const scroller = startAutoScroll(() => activePoint, applyPointHit);
+        const mvPoint = (ev) => {
+          scroller.update(ev);
+          const h2 = hitTestCanvas(ev.clientX, ev.clientY);
+          if (!h2 || (h2.kind !== "cell" && h2.kind !== "filter_arrow" && h2.kind !== "checkbox")) return;
+          applyPointHit(h2);
+        };
+        const upPoint = () => {
+          activePoint = false;
+          scroller.stop();
+          window.removeEventListener("mousemove", mvPoint);
+          window.removeEventListener("mouseup", upPoint);
+          setTimeout(() => { state.suppressFxBlur = false; }, 0);
+        };
+        window.addEventListener("mousemove", mvPoint);
+        window.addEventListener("mouseup", upPoint);
+        return;
+      }
+
       if (state.editing && (state.editing.row !== r || state.editing.col !== c)) {
         commitInlineEdit(null, false);
       }
@@ -219,16 +375,23 @@ export function bindCanvasGridHandlers(q) {
       state.draggingSel = { r0: r, c0: c, r1: r, c1: c };
       optimisticActive(r, c);
       scheduleCanvasDraw();
-      const mvSel = (ev) => {
+      const applySelHit = (h2) => {
         if (!state.draggingSel) return;
-        const h2 = hitTestCanvas(ev.clientX, ev.clientY);
-        if (!h2 || h2.kind !== "cell") return;
         if (state.draggingSel.r1 === h2.row && state.draggingSel.c1 === h2.col) return;
         state.draggingSel.r1 = h2.row;
         state.draggingSel.c1 = h2.col;
         scheduleCanvasDraw();
       };
+      const scroller = startAutoScroll(() => !!state.draggingSel, applySelHit);
+      const mvSel = (ev) => {
+        if (!state.draggingSel) return;
+        scroller.update(ev);
+        const h2 = hitTestCanvas(ev.clientX, ev.clientY);
+        if (!h2 || (h2.kind !== "cell" && h2.kind !== "filter_arrow" && h2.kind !== "checkbox")) return;
+        applySelHit(h2);
+      };
       const upSel = () => {
+        scroller.stop();
         window.removeEventListener("mousemove", mvSel);
         window.removeEventListener("mouseup", upSel);
       };
@@ -273,7 +436,9 @@ export function bindCanvasGridHandlers(q) {
       }
       optimisticActive(r, c);
       state.tabAnchorCol = null;
-      state.editing = { sheet: state.snap.activeSheet, row: r, col: c, text: cell ? cell.raw : "" };
+      state.inputMode = "edit";
+      clearPointRef();
+      state.editing = { sheet: state.snap.activeSheet, row: r, col: c, text: cell ? cell.raw : "", entryMode: "edit" };
       cancelFnAc();
       render();
       const ed = q("inline-editor");

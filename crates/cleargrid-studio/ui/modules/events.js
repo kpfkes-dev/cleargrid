@@ -1,6 +1,6 @@
 // ClearGrid Studio — Event wiring orchestrator (delegates to events_menus, events_canvas, events_keyboard)
 import { state, ui, t, closePopups, safeCssColor } from "./state.js";
-import { activeFormulaHighlightText, highlightFormulaHtml, updateRefHighlightsOnGrid, currentFnAc, cancelFnAc, updateFnAutocomplete, renderFnAc, applyFnAutocomplete, cycleRefAbsMode } from "./formula.js";
+import { activeFormulaHighlightText, highlightFormulaHtml, updateRefHighlightsOnGrid, currentFnAc, cancelFnAc, updateFnAutocomplete, renderFnAc, applyFnAutocomplete, cycleRefAbsMode, clearPointRef } from "./formula.js";
 import { optimisticActive, trackPendingCommit, commitInlineEdit, cancelInlineEdit, runCmd, openXray } from "./bridge.js";
 import { openFormatCellsModal } from "./format_cells.js";
 import { buildRulerTicksHtml, drawTraceArrows } from "./grid.js";
@@ -33,8 +33,10 @@ export function bindEvents() {
       const pend = state.formulaPending;
       state.formulaPending = null;
       if (commit && pend && pend.value !== pend.original) {
+        const payload = { sheet: pend.sheet, row: pend.row, col: pend.col, value: pend.value };
+        if (String(pend.value).includes("\n")) payload.wrap = true;
         trackPendingCommit((async () => {
-          await runCmd("cell.set", { row: pend.row, col: pend.col, value: pend.value });
+          await runCmd("cell.set", payload);
         })());
       }
       return pend;
@@ -50,6 +52,8 @@ export function bindEvents() {
         state.formulaFocused = false;
         state.formulaCell = null;
         state.fxOriginal = null;
+        state.inputMode = "ready";
+        clearPointRef();
         cancelFnAc();
         state.formulaPending = { sheet: target.sheet, row: target.row, col: target.col, value, original };
       }
@@ -59,14 +63,19 @@ export function bindEvents() {
       clearFormulaPending(false);
       const target = state.formulaCell || { sheet: state.snap.activeSheet, row: state.snap.activeRow, col: state.snap.activeCol };
       const value = fInp.value;
+      const sheet = target.sheet || state.snap.activeSheet;
       state.formulaCell = null;
       state.fxOriginal = null;
       state.formulaFocused = false;
+      state.inputMode = "ready";
+      clearPointRef();
       cancelFnAc();
       if (nav) { optimisticActive(nav.row, nav.col); scrollCellIntoView(nav.row, nav.col); }
       fInp.blur();
+      const setPayload = { sheet, row: target.row, col: target.col, value };
+      if (String(value).includes("\n")) setPayload.wrap = true;
       const p = (async () => {
-        await runCmd("cell.set", { row: target.row, col: target.col, value });
+        await runCmd("cell.set", setPayload);
         if (nav) await runCmd("cell.select", { row: nav.row, col: nav.col }, { silent: true });
       })();
       return trackPendingCommit(p);
@@ -77,6 +86,8 @@ export function bindEvents() {
       state.formulaCell = null;
       state.fxOriginal = null;
       state.formulaFocused = false;
+      state.inputMode = "ready";
+      clearPointRef();
       cancelFnAc();
       fInp.value = restore;
       syncFormulaHl();
@@ -97,6 +108,10 @@ export function bindEvents() {
         state.formulaFocused = true;
         state.formulaCell = { sheet: edit.sheet || state.snap.activeSheet, row: edit.row, col: edit.col };
         state.fxOriginal = origCell ? origCell.raw : "";
+        if (state.inputMode !== "point") state.inputMode = "edit";
+        if (state.pointRefRange && state.pointRefRange.inputId === "inline-editor") {
+          state.pointRefRange.inputId = "formula-input";
+        }
         if (edEl) edEl.remove();
         fInp.value = txt;
         syncFormulaHl();
@@ -107,13 +122,28 @@ export function bindEvents() {
       state.formulaFocused = true;
       state.formulaCell = { sheet: state.snap.activeSheet, row: state.snap.activeRow, col: state.snap.activeCol };
       state.fxOriginal = fInp.value;
+      state.inputMode = "edit";
+      clearPointRef();
       syncFormulaHl();
     };
-    fInp.onblur = () => {
+    fInp.onblur = (e) => {
+      if (state.suppressFxBlur) return;
+      const rt = (e && e.relatedTarget) || null;
+      const isFormulaVal = String(fInp.value || "").startsWith("=");
+      if (rt && (rt.id === "fx-ok" || rt.id === "fx-cancel" || rt.closest?.(".fx-actions") || rt.id === "grid-canvas" || (isFormulaVal && (rt.dataset?.sheet || rt.id === "btn-sheet-prev" || rt.id === "btn-sheet-next")))) {
+        return;
+      }
       const target = state.formulaCell;
       if (!target) {
         state.formulaFocused = false;
+        state.inputMode = "ready";
+        clearPointRef();
         cancelFnAc();
+        syncFormulaHl();
+        return;
+      }
+      // Keep unfinished formula alive when clicking grid cells / fx controls / sheet tabs.
+      if (isFormulaVal && state.inputMode === "point") {
         syncFormulaHl();
         return;
       }
@@ -122,6 +152,8 @@ export function bindEvents() {
       state.formulaFocused = false;
       state.formulaCell = null;
       state.fxOriginal = null;
+      state.inputMode = "ready";
+      clearPointRef();
       cancelFnAc();
       // Commit synchronously to the sheet/cell captured at focus time.
       state.formulaPending = { sheet: target.sheet, row: target.row, col: target.col, value, original };
@@ -129,6 +161,8 @@ export function bindEvents() {
       syncFormulaHl();
     };
     fInp.oninput = () => {
+      clearPointRef();
+      if (state.inputMode === "point") state.inputMode = "edit";
       syncFormulaHl();
       updateFnAutocomplete(fInp, fInp.value);
     };
@@ -137,6 +171,11 @@ export function bindEvents() {
       if (e.key === "F4") {
         e.preventDefault();
         if (cycleRefAbsMode(fInp)) syncFormulaHl();
+        return;
+      }
+      if (e.key === "F2") {
+        e.preventDefault();
+        state.inputMode = state.inputMode === "edit" ? "enter" : "edit";
         return;
       }
       const ac = currentFnAc(fInp);
@@ -167,8 +206,17 @@ export function bindEvents() {
         cancelFormulaBar();
       }
     };
-    if (q("fx-ok")) q("fx-ok").onclick = () => commitFormulaBar(null);
-    if (q("fx-cancel")) q("fx-cancel").onclick = () => cancelFormulaBar();
+    const guardFxBtn = (btn) => {
+      if (!btn) return;
+      btn.onmousedown = (e) => {
+        e.preventDefault();
+        state.suppressFxBlur = true;
+        setTimeout(() => { state.suppressFxBlur = false; }, 0);
+      };
+    };
+    if (q("fx-ok")) { guardFxBtn(q("fx-ok")); q("fx-ok").onclick = () => commitFormulaBar(null); }
+    if (q("fx-cancel")) { guardFxBtn(q("fx-cancel")); q("fx-cancel").onclick = () => cancelFormulaBar(); }
+    document.querySelectorAll(".fx-actions [data-open-modal='fn']").forEach(guardFxBtn);
   }
   if (q("name-box")) q("name-box").onkeydown = (e) => {
     if (e.key === "Enter") {
@@ -200,8 +248,19 @@ export function bindEvents() {
 
   const ed = q("inline-editor");
   if (ed) {
+    const autoGrowEditor = () => {
+      if (!ed) return;
+      ed.style.height = "auto";
+      const minH = Number(ed.dataset.minH) || 20;
+      const maxH = Math.max(minH, (window.innerHeight || 720) - 180);
+      ed.style.height = `${Math.min(maxH, Math.max(minH, ed.scrollHeight))}px`;
+    };
+    autoGrowEditor();
     ed.oninput = () => {
       if (state.editing) state.editing.text = ed.value;
+      clearPointRef();
+      if (state.inputMode === "point") state.inputMode = state.editing && state.editing.entryMode === "edit" ? "edit" : "enter";
+      autoGrowEditor();
       updateFnAutocomplete(ed, ed.value);
       updateRefHighlightsOnGrid(ed.value);
     };
@@ -213,6 +272,27 @@ export function bindEvents() {
         cycleRefAbsMode(ed);
         return;
       }
+      if (e.key === "F2") {
+        e.preventDefault();
+        if (state.editing) {
+          state.editing.entryMode = state.editing.entryMode === "edit" ? "enter" : "edit";
+          state.inputMode = state.editing.entryMode;
+        }
+        return;
+      }
+      if (e.key === "Enter" && e.altKey) {
+        e.preventDefault();
+        const sPos = ed.selectionStart != null ? ed.selectionStart : ed.value.length;
+        const ePos = ed.selectionEnd != null ? ed.selectionEnd : sPos;
+        ed.value = ed.value.slice(0, sPos) + "\n" + ed.value.slice(ePos);
+        ed.setSelectionRange(sPos + 1, sPos + 1);
+        if (state.editing) {
+          state.editing.text = ed.value;
+          state.editing.wrap = true;
+        }
+        autoGrowEditor();
+        return;
+      }
       const ac = currentFnAc(ed);
       if (ac && ac.items && ac.items.length) {
         if (e.key === "ArrowDown") { e.preventDefault(); ac.idx = (ac.idx + 1) % ac.items.length; renderFnAc(); return; }
@@ -222,6 +302,19 @@ export function bindEvents() {
       }
       const edit = state.editing;
       if (!edit) return;
+      const mode = edit.entryMode || state.inputMode || "edit";
+      if (mode === "enter" && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault();
+        let nextRow = edit.row, nextCol = edit.col;
+        if (e.key === "ArrowDown") nextRow = Math.min(MAX_EXCEL_ROWS - 1, edit.row + 1);
+        else if (e.key === "ArrowUp") nextRow = Math.max(0, edit.row - 1);
+        else if (e.key === "ArrowRight") nextCol = Math.min(MAX_EXCEL_COLS - 1, edit.col + 1);
+        else if (e.key === "ArrowLeft") nextCol = Math.max(0, edit.col - 1);
+        state.tabAnchorCol = null;
+        scrollCellIntoView(nextRow, nextCol);
+        commitInlineEdit({ row: nextRow, col: nextCol }, true);
+        return;
+      }
       if (e.key === "Enter") {
         e.preventDefault();
         const { row, col } = edit;
@@ -243,17 +336,30 @@ export function bindEvents() {
       }
     };
     ed.onblur = (e) => {
+      if (state.suppressFxBlur) return;
       const edit = state.editing;
       if (!edit) return;
       const rt = (e && e.relatedTarget) || document.activeElement;
-      if (rt && (rt.id === "formula-input" || rt.id === "inline-editor")) return;
+      if (rt && (rt.id === "formula-input" || rt.id === "inline-editor" || rt.id === "fx-ok" || rt.id === "fx-cancel" || rt.id === "grid-canvas")) return;
+      if (state.inputMode === "point" && String(ed.value || "").startsWith("=")) return;
       commitInlineEdit(null, false);
       cancelFnAc();
     };
   }
 
-  // Sheet tabs
+  // Sheet tabs (preserve point-mode formula when clicking sheet tabs)
   document.querySelectorAll("[data-sheet]").forEach((el) => {
+    el.onmousedown = (e) => {
+      if (state.editing || state.formulaFocused) {
+        const val = (state.editing && document.getElementById("inline-editor")?.value) ||
+          (state.formulaFocused && document.getElementById("formula-input")?.value) || "";
+        if (String(val).startsWith("=")) {
+          e.preventDefault();
+          state.suppressFxBlur = true;
+          setTimeout(() => { state.suppressFxBlur = false; }, 0);
+        }
+      }
+    };
     el.onclick = () => { state.sheetListOpen = false; runCmd("sheet.select", { name: el.dataset.sheet }, { silent: true }); };
     el.ondblclick = () => {
       openInputModal({
@@ -406,6 +512,7 @@ window.addEventListener("paste", (e) => {
   if (text != null && text !== "") {
     e.preventDefault();
     state.copyRange = null;
+    state.cutMode = false;
     runCmd("home.paste", { externalText: text });
   }
 });

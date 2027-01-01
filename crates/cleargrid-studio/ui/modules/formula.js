@@ -1,9 +1,111 @@
 // ClearGrid Studio — Formula ref highlighting, autocomplete, signature tooltip, F4 abs/rel cycling
-import { state, ui, invoke, esc, parseRefToken } from "./state.js";
+import { state, ui, invoke, esc, colLetters, parseRefToken } from "./state.js";
+
+export function canEnterPointMode(inputEl) {
+  if (!inputEl) return false;
+  const val = String(inputEl.value || "");
+  if (!val.startsWith("=")) return false;
+  const pos = inputEl.selectionStart != null ? inputEl.selectionStart : val.length;
+  if (pos <= 0) return false;
+  const before = val.slice(0, pos);
+  return /[=+\-*/^&(,;<>:]\s*$/.test(before);
+}
+
+export function activeFormulaInput() {
+  if (state.editing) {
+    const ed = document.getElementById("inline-editor");
+    if (ed) return { el: ed, target: { sheet: state.editing.sheet || (state.snap && state.snap.activeSheet), row: state.editing.row, col: state.editing.col } };
+  }
+  if (state.formulaFocused && state.formulaCell) {
+    const fInp = document.getElementById("formula-input");
+    if (fInp) return { el: fInp, target: state.formulaCell };
+  }
+  return null;
+}
+
+export function isPointModeReady() {
+  const active = activeFormulaInput();
+  if (!active) return false;
+  const val = String(active.el.value || "");
+  if (!val.startsWith("=")) return false;
+  if (state.inputMode === "point") return true;
+  if (state.pointRefRange && state.pointRefRange.inputId === active.el.id && state.pointRefRange.value === val) return true;
+  return canEnterPointMode(active.el);
+}
+
+export function formatSheetPrefixJs(sheetName, editSheet) {
+  if (!sheetName || sheetName === editSheet) return "";
+  if (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(sheetName)) return `${sheetName}!`;
+  return `'${String(sheetName).replace(/'/g, "''")}'!`;
+}
+
+export function formatPointRef(sheetName, editSheet, r0, c0, r1, c1) {
+  const loR = Math.min(r0, r1), hiR = Math.max(r0, r1);
+  const loC = Math.min(c0, c1), hiC = Math.max(c0, c1);
+  const prefix = formatSheetPrefixJs(sheetName, editSheet);
+  const a = `${colLetters(loC)}${loR + 1}`;
+  if (loR === hiR && loC === hiC) return `${prefix}${a}`;
+  const b = `${colLetters(hiC)}${hiR + 1}`;
+  return `${prefix}${a}:${b}`;
+}
+
+export function insertOrReplacePointRef(r0, c0, r1, c1, sheetName) {
+  const active = activeFormulaInput();
+  if (!active) return false;
+  const { el, target } = active;
+  const val = String(el.value || "");
+  if (!val.startsWith("=")) return false;
+  const refSheet = sheetName || (state.snap && state.snap.activeSheet) || target.sheet;
+  const refText = formatPointRef(refSheet, target.sheet, r0, c0, r1, c1);
+  const pr = state.pointRefRange;
+  let start, end;
+  if (pr && pr.inputId === el.id && pr.value === val) {
+    start = pr.start;
+    end = pr.end;
+  } else if (canEnterPointMode(el)) {
+    start = el.selectionStart != null ? el.selectionStart : val.length;
+    end = el.selectionEnd != null ? el.selectionEnd : start;
+  } else {
+    return false;
+  }
+  const nextVal = val.slice(0, start) + refText + val.slice(end);
+  const nextEnd = start + refText.length;
+  el.value = nextVal;
+  if (state.editing && el.id === "inline-editor") state.editing.text = nextVal;
+  state.inputMode = "point";
+  state.pointRefRange = {
+    inputId: el.id,
+    start,
+    end: nextEnd,
+    value: nextVal,
+    sheet: refSheet,
+    r0: Math.min(r0, r1),
+    c0: Math.min(c0, c1),
+  };
+  if (typeof el.focus === "function") el.focus();
+  if (typeof el.setSelectionRange === "function") el.setSelectionRange(nextEnd, nextEnd);
+  const fWrap = document.getElementById("formula-hl-wrap");
+  const fMirror = document.getElementById("formula-hl-mirror");
+  if (el.id === "formula-input") {
+    if (fWrap) fWrap.classList.toggle("hl-active", true);
+    if (fMirror) fMirror.innerHTML = highlightFormulaHtml(nextVal);
+  }
+  updateRefHighlightsOnGrid(nextVal);
+  cancelFnAc();
+  return true;
+}
+
+export function clearPointRef() {
+  state.pointRefRange = null;
+}
 
 export function activeFormulaHighlightText() {
   if (state.editing && String(state.editing.text || "").startsWith("=")) return state.editing.text;
-  if (state.formulaFocused && state.snap && String(state.snap.activeFormula || "").startsWith("=")) return state.snap.activeFormula;
+  if (state.formulaFocused) {
+    const fInp = document.getElementById("formula-input");
+    if (fInp && String(fInp.value || "").startsWith("=")) return fInp.value;
+    if (state.snap && String(state.snap.activeFormula || "").startsWith("=")) return state.snap.activeFormula;
+  }
   return "";
 }
 

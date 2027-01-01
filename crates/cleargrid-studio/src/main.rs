@@ -2638,13 +2638,17 @@ mod tests {
             .dispatch("sheet.delete", json!({ "name": st_prot.active_sheet }))
             .is_err());
 
-        // C4: cut clears metadata, and large selection >100k keeps TSV grid structure.
+        // C4: cut defers deletion until paste, clears source metadata on paste, and large selection >100k keeps TSV grid structure.
         let mut st_cut = StudioState::new_demo();
         st_cut.dispatch("file.new_blank", json!({})).unwrap();
         st_cut.dispatch("home.apply_format", json!({ "bold": true })).unwrap();
         assert!(st_cut.active_extra().meta.contains_key(&(0, 0)));
         st_cut.dispatch("home.cut", json!({})).unwrap();
+        assert!(st_cut.active_extra().meta.contains_key(&(0, 0)));
+        st_cut.dispatch("cell.select", json!({ "row": 0, "col": 1 })).unwrap();
+        st_cut.dispatch("home.paste", json!({})).unwrap();
         assert!(!st_cut.active_extra().meta.contains_key(&(0, 0)));
+        assert!(st_cut.active_extra().meta.get(&(0, 1)).is_some_and(|m| m.bold));
 
         let mut st_tsv = StudioState::new_demo();
         st_tsv.dispatch("file.new_blank", json!({})).unwrap();

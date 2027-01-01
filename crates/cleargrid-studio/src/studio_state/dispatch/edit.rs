@@ -335,15 +335,32 @@ impl StudioState {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
-                self.active_row = r;
-                self.active_col = c;
+                let ar = match parse_bounded_coord(payload.get("activeRow"), r, MAX_EXCEL_ROWS, "activeRow") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
+                let ac = match parse_bounded_coord(payload.get("activeCol"), c, MAX_EXCEL_COLS, "activeCol") {
+                    Ok(v) => v,
+                    Err(e) => return Some(Err(e)),
+                };
                 self.sel_r0 = r.min(r2);
                 self.sel_c0 = c.min(c2);
                 self.sel_r1 = r.max(r2);
                 self.sel_c1 = c.max(c2);
+                self.active_row = ar.clamp(self.sel_r0, self.sel_r1);
+                self.active_col = ac.clamp(self.sel_c0, self.sel_c1);
                 msg = format!("Selected {}", range_a1(self.sel_r0, self.sel_c0, self.sel_r1, self.sel_c1));
             }
             "cell.set" => {
+                let target_sheet = if let Some(sh) = payload.get("sheet").and_then(Value::as_str) {
+                    if self.sheets_order.iter().any(|s| s == sh) {
+                        sh.to_owned()
+                    } else {
+                        return Some(Err(format!("Sheet not found: {sh}")));
+                    }
+                } else {
+                    self.active_sheet.clone()
+                };
                 let r = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
@@ -352,43 +369,60 @@ impl StudioState {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
-                let is_locked = self.active_extra().meta.get(&(r, c)).map(|m| m.locked).unwrap_or(true);
-                if self.active_extra().protected && is_locked {
+                let (is_protected, is_locked, prev) = {
+                    let ex = self.extras.get(&target_sheet).expect("target sheet exists");
+                    let locked = ex.meta.get(&(r, c)).map(|m| m.locked).unwrap_or(true);
+                    let prev_val = ex.raw_cells.get(&(r, c)).cloned().unwrap_or_default();
+                    (ex.protected, locked, prev_val)
+                };
+                if is_protected && is_locked {
                     return Some(Err("Sheet is protected. Unprotect before editing.".to_owned()));
                 }
                 let val = payload.get("value").and_then(Value::as_str).unwrap_or("").to_owned();
-                let prev = self.active_extra().raw_cells.get(&(r, c)).cloned().unwrap_or_default();
+                let set_wrap = payload.get("wrap").and_then(Value::as_bool).unwrap_or(false) || val.contains('\n');
                 let bypass = payload.get("bypassValidation").and_then(Value::as_bool).unwrap_or(false);
-                if !bypass && prev != val {
-                    let sheet = self.active_sheet.clone();
-                    if let Err((rule, reason)) = self.validate_cell_value(&sheet, r, c, &val) {
-                        return Some(Ok(CommandResultDto {
-                            ok: false,
-                            message: reason.clone(),
-                            snapshot: self.snapshot(),
-                            data: Some(json!({
-                                "validationError": {
-                                    "row": r,
-                                    "col": c,
-                                    "addr": addr_a1(r, c),
-                                    "attempted": val,
-                                    "previous": prev,
-                                    "rule": rule,
-                                    "message": reason,
-                                }
-                            })),
-                        }));
-                    }
+                if !bypass && prev != val
+                    && let Err((rule, reason)) = self.validate_cell_value(&target_sheet, r, c, &val)
+                {
+                    return Some(Ok(CommandResultDto {
+                        ok: false,
+                        message: reason.clone(),
+                        snapshot: self.snapshot(),
+                        data: Some(json!({
+                            "validationError": {
+                                "row": r,
+                                "col": c,
+                                "addr": addr_a1(r, c),
+                                "attempted": val,
+                                "previous": prev,
+                                "rule": rule,
+                                "message": reason,
+                            }
+                        })),
+                    }));
                 }
-                if prev != val {
+                let needs_wrap = set_wrap
+                    && !self
+                        .extras
+                        .get(&target_sheet)
+                        .and_then(|e| e.meta.get(&(r, c)))
+                        .is_some_and(|m| m.wrap);
+                if prev != val || needs_wrap {
                     self.push_undo();
-                    if val.is_empty() {
-                        self.active_extra_mut().raw_cells.remove(&(r, c));
-                    } else {
-                        self.active_extra_mut().raw_cells.insert((r, c), val.clone());
+                    if let Some(ex) = self.extras.get_mut(&target_sheet) {
+                        if prev != val {
+                            if val.is_empty() {
+                                ex.raw_cells.remove(&(r, c));
+                            } else {
+                                ex.raw_cells.insert((r, c), val.clone());
+                            }
+                        }
+                        if set_wrap {
+                            ex.meta.entry((r, c)).or_default().wrap = true;
+                        }
                     }
                     self.dirty = true;
-                    if self.settings.calc_mode != "manual" {
+                    if prev != val && self.settings.calc_mode != "manual" {
                         self.recalc_all();
                     }
                     msg = format!("Updated {} to {}", addr_a1(r, c), if val.is_empty() { "(empty)" } else { &val });
@@ -437,6 +471,14 @@ impl StudioState {
                 self.recalc_all();
                 msg = "Redid action".to_owned();
             }
+            "home.cancel_cut" => {
+                if self.clip_is_cut {
+                    self.clip_is_cut = false;
+                    self.clipboard.clear();
+                    self.clip_tsv.clear();
+                }
+                msg = "Cancelled cut".to_owned();
+            }
             "home.copy" | "home.cut" => {
                 const MAX_CLIPBOARD_CELLS: u64 = 250_000;
                 let (r0, c0, r1, c1) = self.selection_bounds();
@@ -450,11 +492,10 @@ impl StudioState {
                         MAX_CLIPBOARD_CELLS
                     )));
                 }
-                if is_cut {
-                    if let Err(e) = self.check_not_protected() {
-                        return Some(Err(e));
-                    }
-                    self.push_undo();
+                if is_cut
+                    && let Err(e) = self.check_not_protected()
+                {
+                    return Some(Err(e));
                 }
                 let mut buf = Vec::new();
                 let mut tsv_lines = Vec::new();
@@ -483,23 +524,15 @@ impl StudioState {
                             source_col_w,
                             meta,
                         });
-                        if is_cut {
-                            let ex = self.active_extra_mut();
-                            ex.raw_cells.remove(&(r, c));
-                            ex.meta.remove(&(r, c));
-                        }
                     }
                     tsv_lines.push(row_cols.join("\t"));
                 }
                 let tsv = tsv_lines.join("\n");
                 self.clipboard = buf;
                 self.clip_origin = (r0, c0);
+                // Defer source deletion for cut until home.paste; Ctrl+C resets cut mode.
                 self.clip_is_cut = is_cut;
                 self.clip_tsv = tsv.clone();
-                if is_cut {
-                    self.dirty = true;
-                    self.recalc_all();
-                }
                 msg = format!("{} {}", if is_cut { "Cut" } else { "Copied" }, range_a1(r0, c0, r1, c1));
                 return Some(Ok(CommandResultDto {
                     ok: true,
@@ -600,6 +633,24 @@ impl StudioState {
                         )));
                     }
                 }
+                let mode_check = match mode {
+                    "home.paste_format" | "format" => "format",
+                    "home.paste_link" | "link" => "link",
+                    _ => "all",
+                };
+                if self.clip_is_cut && mode_check != "link" && mode_check != "format" {
+                    for item in &self.clipboard {
+                        if skip_blanks && item.raw.is_empty() {
+                            continue;
+                        }
+                        if self.extras.get(&item.source_sheet).is_some_and(|e| e.protected) {
+                            return Some(Err(format!(
+                                "Source sheet '{}' is protected. Unprotect before cutting.",
+                                item.source_sheet
+                            )));
+                        }
+                    }
+                }
                 self.push_undo();
                 let items = self.clipboard.clone();
                 let is_cut = self.clip_is_cut;
@@ -642,12 +693,33 @@ impl StudioState {
                     _ => "all",
                 };
                 let single_fill = items.len() == 1 && (sr1 > sr0 || sc1 > sc0);
+                let mut move_map: BTreeMap<(String, u32, u32), (String, u32, u32)> = BTreeMap::new();
+                // For deferred cut-paste: clear source cells before writing destinations
+                // so overlapping moves never lose data.
+                if is_cut && norm_mode != "link" && norm_mode != "format" {
+                    for (item, nr, nc) in &targets {
+                        if skip_blanks && item.raw.is_empty() {
+                            continue;
+                        }
+                        if let Some(src_ex) = self.extras.get_mut(&item.source_sheet) {
+                            src_ex.raw_cells.remove(&(item.source_r, item.source_c));
+                            src_ex.meta.remove(&(item.source_r, item.source_c));
+                        }
+                        move_map.insert(
+                            (item.source_sheet.to_lowercase(), item.source_r, item.source_c),
+                            (active_sheet.clone(), *nr, *nc),
+                        );
+                    }
+                    self.bump_content_generation();
+                }
                 for (item, nr, nc) in targets {
                     if skip_blanks && item.raw.is_empty() {
                         continue;
                     }
                     let (drow, dcol) = if single_fill {
                         (nr as i64 - origin.0 as i64, nc as i64 - origin.1 as i64)
+                    } else if transpose {
+                        (nr as i64 - item.source_r as i64, nc as i64 - item.source_c as i64)
                     } else {
                         (tr as i64 - origin.0 as i64, tc as i64 - origin.1 as i64)
                     };
@@ -766,6 +838,13 @@ impl StudioState {
                             self.active_extra_mut().meta.insert((nr, nc), item.meta.clone());
                         }
                     }
+                }
+                if !move_map.is_empty() {
+                    self.rewrite_moved_cell_refs(&move_map);
+                }
+                if is_cut {
+                    self.clipboard.clear();
+                    self.clip_tsv.clear();
                 }
                 self.clip_is_cut = false;
                 self.dirty = true;
@@ -1203,23 +1282,7 @@ impl StudioState {
                 self.dirty = true;
                 msg = format!("AutoFit column {} to {}px", col_to_letters(col), width);
             }
-            "home.set_col_width" => {
-                if let Err(e) = self.check_not_protected() {
-                    return Some(Err(e));
-                }
-                let col = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
-                    Ok(v) => v,
-                    Err(e) => return Some(Err(e)),
-                };
-                let w = payload.get("width").and_then(Value::as_u64).unwrap_or(DEFAULT_COL_W as u64).clamp(40, 480) as u32;
-                if self.active_extra().col_widths.get(&col).copied() != Some(w) {
-                    self.push_undo();
-                    self.active_extra_mut().col_widths.insert(col, w);
-                    self.dirty = true;
-                }
-                msg = format!("Column {} width {}px", col_to_letters(col), w);
-            }
-            "home.set_row_height" => {
+            "home.autofit_row" => {
                 if let Err(e) = self.check_not_protected() {
                     return Some(Err(e));
                 }
@@ -1227,13 +1290,92 @@ impl StudioState {
                     Ok(v) => v,
                     Err(e) => return Some(Err(e)),
                 };
-                let h = payload.get("height").and_then(Value::as_u64).unwrap_or(DEFAULT_ROW_H as u64).clamp(16, 160) as u32;
-                if self.active_extra().row_heights.get(&row).copied() != Some(h) {
+                let sheet = self.active_sheet.clone();
+                let mut max_lines = 1usize;
+                let mut max_font_pt = 11u16;
+                let cols: Vec<u32> = self.active_extra().raw_cells.keys().filter(|(r, _)| *r == row).map(|(_, c)| *c).collect();
+                for c in cols {
+                    let (disp, _, _, _) = self.format_display(&sheet, (row, c));
+                    let lines = disp.split('\n').count().max(1);
+                    max_lines = max_lines.max(lines);
+                    if let Some(m) = self.active_extra().meta.get(&(row, c)) {
+                        max_font_pt = max_font_pt.max(m.font_size.max(8));
+                    }
+                }
+                let line_h = ((max_font_pt as u32) * 14 / 10).max(16);
+                let height = (line_h * (max_lines as u32) + 6).clamp(20, 160);
+                self.push_undo();
+                self.active_extra_mut().row_heights.insert(row, height);
+                self.dirty = true;
+                msg = format!("AutoFit row {} to {}px", row + 1, height);
+            }
+            "home.set_col_width" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
+                let w = payload.get("width").and_then(Value::as_u64).unwrap_or(DEFAULT_COL_W as u64).clamp(40, 480) as u32;
+                let cols: Vec<u32> = if let Some(arr) = payload.get("cols").and_then(Value::as_array) {
+                    arr.iter()
+                        .filter_map(Value::as_u64)
+                        .filter(|&v| v < MAX_EXCEL_COLS as u64)
+                        .map(|v| v as u32)
+                        .collect()
+                } else {
+                    let col = match parse_bounded_coord(payload.get("col"), self.active_col, MAX_EXCEL_COLS, "col") {
+                        Ok(v) => v,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    vec![col]
+                };
+                let changed = cols.iter().any(|c| self.active_extra().col_widths.get(c).copied() != Some(w));
+                if changed {
                     self.push_undo();
-                    self.active_extra_mut().row_heights.insert(row, h);
+                    let ex = self.active_extra_mut();
+                    for c in &cols {
+                        ex.col_widths.insert(*c, w);
+                    }
                     self.dirty = true;
                 }
-                msg = format!("Row {} height {}px", row + 1, h);
+                msg = if cols.len() > 1 {
+                    format!("Set {} columns width {}px", cols.len(), w)
+                } else {
+                    let col = cols.first().copied().unwrap_or(self.active_col);
+                    format!("Column {} width {}px", col_to_letters(col), w)
+                };
+            }
+            "home.set_row_height" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
+                let h = payload.get("height").and_then(Value::as_u64).unwrap_or(DEFAULT_ROW_H as u64).clamp(16, 160) as u32;
+                let rows: Vec<u32> = if let Some(arr) = payload.get("rows").and_then(Value::as_array) {
+                    arr.iter()
+                        .filter_map(Value::as_u64)
+                        .filter(|&v| v < MAX_EXCEL_ROWS as u64)
+                        .map(|v| v as u32)
+                        .collect()
+                } else {
+                    let row = match parse_bounded_coord(payload.get("row"), self.active_row, MAX_EXCEL_ROWS, "row") {
+                        Ok(v) => v,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    vec![row]
+                };
+                let changed = rows.iter().any(|r| self.active_extra().row_heights.get(r).copied() != Some(h));
+                if changed {
+                    self.push_undo();
+                    let ex = self.active_extra_mut();
+                    for r in &rows {
+                        ex.row_heights.insert(*r, h);
+                    }
+                    self.dirty = true;
+                }
+                msg = if rows.len() > 1 {
+                    format!("Set {} rows height {}px", rows.len(), h)
+                } else {
+                    let row = rows.first().copied().unwrap_or(self.active_row);
+                    format!("Row {} height {}px", row + 1, h)
+                };
             }
             "home.hide_row" => {
                 if let Err(e) = self.check_not_protected() {
@@ -1266,8 +1408,215 @@ impl StudioState {
                 }
                 msg = format!("Column {} hidden", col_to_letters(col));
             }
+            "home.unhide_row" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
+                let target_rows: Vec<u32> = if let Some(r) = payload.get("row").and_then(Value::as_u64) {
+                    if r >= MAX_EXCEL_ROWS as u64 {
+                        return Some(Err(format!("row coordinate {r} out of Excel bounds (0..{MAX_EXCEL_ROWS})")));
+                    }
+                    let row = r as u32;
+                    let (r0, _, r1, _) = self.selection_bounds();
+                    if r1 > r0 && row >= r0 && row <= r1 {
+                        (r0..=r1).collect()
+                    } else {
+                        vec![row]
+                    }
+                } else {
+                    self.active_extra().hidden_rows.iter().copied().collect()
+                };
+                let mut unhidden = 0usize;
+                let unhide_all = payload.get("all").and_then(Value::as_bool).unwrap_or(false);
+                if !self.active_extra().hidden_rows.is_empty() {
+                    self.push_undo();
+                    let ex = self.active_extra_mut();
+                    if unhide_all {
+                        unhidden = ex.hidden_rows.len();
+                        ex.hidden_rows.clear();
+                    } else {
+                        for r in &target_rows {
+                            if ex.hidden_rows.remove(r) {
+                                unhidden += 1;
+                            }
+                        }
+                        if unhidden == 0 {
+                            unhidden = ex.hidden_rows.len();
+                            ex.hidden_rows.clear();
+                        }
+                    }
+                    self.dirty = true;
+                    self.recalc_all();
+                }
+                msg = if unhidden > 0 { format!("Unhid {unhidden} row(s)") } else { "No hidden rows".to_owned() };
+            }
+            "home.unhide_col" => {
+                if let Err(e) = self.check_not_protected() {
+                    return Some(Err(e));
+                }
+                let target_cols: Vec<u32> = if let Some(c) = payload.get("col").and_then(Value::as_u64) {
+                    if c >= MAX_EXCEL_COLS as u64 {
+                        return Some(Err(format!("col coordinate {c} out of Excel bounds (0..{MAX_EXCEL_COLS})")));
+                    }
+                    let col = c as u32;
+                    let (_, c0, _, c1) = self.selection_bounds();
+                    if c1 > c0 && col >= c0 && col <= c1 {
+                        (c0..=c1).collect()
+                    } else {
+                        vec![col]
+                    }
+                } else {
+                    self.active_extra().hidden_cols.iter().copied().collect()
+                };
+                let mut unhidden = 0usize;
+                let unhide_all = payload.get("all").and_then(Value::as_bool).unwrap_or(false);
+                if !self.active_extra().hidden_cols.is_empty() {
+                    self.push_undo();
+                    let ex = self.active_extra_mut();
+                    if unhide_all {
+                        unhidden = ex.hidden_cols.len();
+                        ex.hidden_cols.clear();
+                    } else {
+                        for c in &target_cols {
+                            if ex.hidden_cols.remove(c) {
+                                unhidden += 1;
+                            }
+                        }
+                        if unhidden == 0 {
+                            unhidden = ex.hidden_cols.len();
+                            ex.hidden_cols.clear();
+                        }
+                    }
+                    self.dirty = true;
+                }
+                msg = if unhidden > 0 { format!("Unhid {unhidden} column(s)") } else { "No hidden columns".to_owned() };
+            }
             _ => return None,
         }
         Some(self.finish_cmd(msg, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn blank_state() -> StudioState {
+        let mut st = StudioState::new_demo();
+        st.create_from_template("file.new_blank");
+        st
+    }
+
+    #[test]
+    fn cell_set_respects_sheet_payload_and_wrap() {
+        let mut st = blank_state();
+        st.dispatch("insert.sheet", json!({})).unwrap();
+        let s1 = st.sheets_order[0].clone();
+        let s2 = st.sheets_order[1].clone();
+        assert_eq!(st.active_sheet, s2);
+
+        st.dispatch(
+            "cell.set",
+            json!({ "sheet": s1, "row": 0, "col": 0, "value": "line1\nline2", "wrap": true }),
+        )
+        .unwrap();
+        assert_eq!(
+            st.extras.get(&s1).unwrap().raw_cells.get(&(0, 0)).map(String::as_str),
+            Some("line1\nline2")
+        );
+        assert!(st.extras.get(&s1).unwrap().meta.get(&(0, 0)).unwrap().wrap);
+        assert!(!st.extras.get(&s2).unwrap().raw_cells.contains_key(&(0, 0)));
+    }
+
+    #[test]
+    fn cut_defers_delete_and_rewrites_incoming_formulas() {
+        let mut st = blank_state();
+        let sh = st.active_sheet.clone();
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "10" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 0, "col": 1, "value": "=A1*2" })).unwrap();
+
+        st.dispatch("cell.select", json!({ "row": 0, "col": 0 })).unwrap();
+        st.dispatch("home.cut", json!({})).unwrap();
+        // Source cell must still exist before paste.
+        assert_eq!(
+            st.extras.get(&sh).unwrap().raw_cells.get(&(0, 0)).map(String::as_str),
+            Some("10")
+        );
+
+        // Cancel via Esc clears cut flag and preserves source.
+        st.dispatch("home.cancel_cut", json!({})).unwrap();
+        assert!(!st.clip_is_cut);
+        assert_eq!(
+            st.extras.get(&sh).unwrap().raw_cells.get(&(0, 0)).map(String::as_str),
+            Some("10")
+        );
+
+        // Cut again, then Ctrl+C resets cut mode so pasting copies instead of moving.
+        st.dispatch("home.cut", json!({})).unwrap();
+        assert!(st.clip_is_cut);
+        st.dispatch("home.copy", json!({})).unwrap();
+        assert!(!st.clip_is_cut);
+
+        // Real cut -> paste to C1 rewrites B1 from =A1*2 to =C1*2.
+        st.dispatch("home.cut", json!({})).unwrap();
+        st.dispatch("cell.select", json!({ "row": 0, "col": 2 })).unwrap();
+        st.dispatch("home.paste", json!({})).unwrap();
+        assert!(!st.extras.get(&sh).unwrap().raw_cells.contains_key(&(0, 0)));
+        assert_eq!(
+            st.extras.get(&sh).unwrap().raw_cells.get(&(0, 2)).map(String::as_str),
+            Some("10")
+        );
+        assert_eq!(
+            st.extras.get(&sh).unwrap().raw_cells.get(&(0, 1)).map(String::as_str),
+            Some("=C1*2")
+        );
+        assert_eq!(
+            st.calc_cache.get(&sh).and_then(|m| m.get(&(0, 1))),
+            Some(&CellValue::Number(20.0))
+        );
+    }
+
+    #[test]
+    fn paste_transpose_shifts_formulas_by_actual_target() {
+        let mut st = blank_state();
+        let sh = st.active_sheet.clone();
+        st.dispatch("cell.set", json!({ "row": 0, "col": 0, "value": "5" })).unwrap();
+        st.dispatch("cell.set", json!({ "row": 0, "col": 1, "value": "=A1+1" })).unwrap();
+        st.dispatch("cell.select", json!({ "row": 0, "col": 0, "rowEnd": 0, "colEnd": 1 })).unwrap();
+        st.dispatch("home.copy", json!({})).unwrap();
+        st.dispatch("cell.select", json!({ "row": 2, "col": 3 })).unwrap();
+        st.dispatch("home.paste_transpose", json!({})).unwrap();
+
+        assert_eq!(
+            st.extras.get(&sh).unwrap().raw_cells.get(&(2, 3)).map(String::as_str),
+            Some("5")
+        );
+        // Source B1=(0,1) -> target D4=(3,3): drow=+3, dcol=+2 -> A1=(0,0) shifts to C4=(3,2).
+        assert_eq!(
+            st.extras.get(&sh).unwrap().raw_cells.get(&(3, 3)).map(String::as_str),
+            Some("=C4+1")
+        );
+    }
+
+    #[test]
+    fn multi_resize_and_unhide_rows_cols() {
+        let mut st = blank_state();
+        st.dispatch("home.set_col_width", json!({ "cols": [0, 1, 2], "width": 120 })).unwrap();
+        assert_eq!(st.active_extra().col_widths.get(&1), Some(&120));
+        assert_eq!(st.active_extra().col_widths.get(&2), Some(&120));
+
+        st.dispatch("home.set_row_height", json!({ "rows": [1, 2], "height": 36 })).unwrap();
+        assert_eq!(st.active_extra().row_heights.get(&1), Some(&36));
+        assert_eq!(st.active_extra().row_heights.get(&2), Some(&36));
+
+        st.dispatch("home.hide_row", json!({ "row": 1 })).unwrap();
+        assert!(st.active_extra().hidden_rows.contains(&1));
+        st.dispatch("home.unhide_row", json!({ "all": true })).unwrap();
+        assert!(st.active_extra().hidden_rows.is_empty());
+
+        st.dispatch("home.hide_col", json!({ "col": 2 })).unwrap();
+        assert!(st.active_extra().hidden_cols.contains(&2));
+        st.dispatch("home.unhide_col", json!({ "all": true })).unwrap();
+        assert!(st.active_extra().hidden_cols.is_empty());
     }
 }
